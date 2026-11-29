@@ -2745,7 +2745,10 @@ class UsageExplorer(QDialog):
             self._notes.setStyleSheet("QTextEdit { background: transparent; }")
 
     def _show_breadcrumb(self, levels: tuple[Level, ...]) -> None:
-        self._breadcrumb.set_levels([level.label for level in levels])
+        self._breadcrumb.set_levels(
+            [level.label for level in levels],
+            [level.description for level in levels],
+        )
         self._back.setEnabled(len(levels) > 1)
         self._forward.setEnabled(bool(self._forward_levels))
         self._show_total_by(levels)

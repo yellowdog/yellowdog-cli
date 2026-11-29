@@ -28,6 +28,7 @@ from yellowdog_cli.commander.usage_report_layout import (
     sort_text,
     wrap_text,
     wrapped_figure,
+    wrapped_scope,
 )
 from yellowdog_cli.commander.usage_views import Level
 
@@ -552,3 +553,33 @@ def test_a_figure_is_never_shortened_by_wrapping():
         lines = wrapped_figure(figure, measure, 10.0, True, 100.0).split("\n")
         assert "".join(lines) == figure
         assert all(measure(line, 10.0, True) <= 100.0 for line in lines)
+
+
+def test_within_names_every_value_drilled_into():
+    level = Level(
+        ("cr",),
+        tuple(("namespace", f"team-{n}") for n in "abcd"),
+        "team-a, team-b and 2 more",
+        full_label="team-a, team-b, team-c, team-d",
+    )
+    report = made(levels=(TOP, level))
+    assert "Within: team-a, team-b, team-c, team-d" in report.scope_lines
+
+
+def test_a_long_scope_line_is_wrapped_never_shortened():
+    within = "Within: " + ", ".join(f"namespace-{n}" for n in range(60))
+    short = content()
+    long = content()
+    long.scope_lines.insert(2, within)
+    lines = wrapped_scope(long, measure, WIDTH)
+    assert len(lines) > len(long.scope_lines)
+    assert all(measure(line, 7.5, False) <= WIDTH for line in lines)
+    assert " ".join(lines).split() == " ".join(long.scope_lines).split()
+    # The wrapped lines take their room above the table
+    rows = [[f"ns-{n}", "1", "1:00", "0:00", "1:00"] for n in range(200)]
+    first = []
+    for report in (short, long):
+        report.rows[:] = rows
+        fit = fit_table(report, measure, WIDTH)
+        first.append(len(plan_pages(report, fit, A4, measure)[0].rows))
+    assert first[1] < first[0]

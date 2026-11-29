@@ -51,6 +51,7 @@ class Breadcrumb(QWidget):
         self._layout.setContentsMargins(0, 0, 0, 0)
         self._layout.setSpacing(CRUMB_SPACING)
         self._labels: list[str] = []
+        self._descriptions: list[str] = []
         # Each crumb with the separator before it (None for the first)
         self._crumbs: list[tuple[QLabel | None, QWidget]] = []
         self.buttons: list[QToolButton] = []
@@ -65,9 +66,13 @@ class Breadcrumb(QWidget):
         self.more.setStyleSheet("QToolButton::menu-indicator { image: none; }")
         self._more_separator = QLabel(CRUMB_SEPARATOR.strip(), self)
 
-    def set_levels(self, labels: list[str]) -> None:
+    def set_levels(
+        self, labels: list[str], descriptions: list[str] | None = None
+    ) -> None:
         """
-        A crumb for each level's label, the last the level shown.
+        A crumb for each level's label, the last the level shown, each named
+        in its tooltip by its description (every value it is filtered to),
+        else its label.
         """
         for separator, crumb in self._crumbs:
             for widget in (separator, crumb):
@@ -76,6 +81,7 @@ class Breadcrumb(QWidget):
         while self._layout.count():
             self._layout.takeAt(0)
         self._labels = list(labels)
+        self._descriptions = list(descriptions or labels)
         self._crumbs = []
         self.buttons = []
         for depth, label in enumerate(labels):
@@ -88,7 +94,9 @@ class Breadcrumb(QWidget):
                 button = QToolButton(self)
                 button.setText(shown)
                 button.setAutoRaise(True)
-                button.setToolTip(BACK_TO_LEVEL_TOOLTIP.format(label=label))
+                button.setToolTip(
+                    BACK_TO_LEVEL_TOOLTIP.format(label=self._descriptions[depth])
+                )
                 button.clicked.connect(partial(self._chosen, depth))
                 self.buttons.append(button)
                 crumb = button
@@ -170,7 +178,8 @@ class Breadcrumb(QWidget):
         text = elide_middle(label, chars)
         self.current.setText(text)
         # Named whole where shortened
-        self.current.setToolTip(label if text != label else "")
+        description = self._descriptions[-1]
+        self.current.setToolTip(description if text != description else "")
         least = widths[0] + CRUMB_SPACING
         if last:
             least += (more if last > 1 else 0) + width(

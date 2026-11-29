@@ -234,8 +234,9 @@ class Level:
     exact filters the row drilled into gave it, how it sorts: the '--sort'
     keys, the first the most significant ('total' when none), and whether
     '--reverse' turns them all round; whether every row is shown, or the
-    first VIEW_TOP_ROWS with the rest summed; and the text Find looks for
-    in its first key's values ('' for none).
+    first VIEW_TOP_ROWS with the rest summed; the text Find looks for in
+    its first key's values ('' for none); and, where the label names some
+    of several values and counts the rest, every one (full_label).
     """
 
     by: tuple[str, ...]
@@ -245,6 +246,15 @@ class Level:
     reverse: bool = False
     all_rows: bool = False
     match: str = ""
+    full_label: str = ""
+
+    @property
+    def description(self) -> str:
+        """
+        The level named with every value it is filtered to, as the PDF
+        report's Within line states it; the label where that names them all.
+        """
+        return self.full_label or self.label
 
     @property
     def leaf(self) -> bool:
@@ -354,10 +364,11 @@ def values_label(values: list[str]) -> str:
     return f"{named} and {len(values) - LABEL_VALUES_NAMED} more"
 
 
-def _key_filters(key: str, rows: list[dict]) -> tuple[list[tuple[str, str]], str]:
+def _key_filters(key: str, rows: list[dict]) -> tuple[list[tuple[str, str]], str, str]:
     """
     The exact filters matching the rows' values of a key, each value once in
-    the rows' order (yd usage matching any of a key's), and its crumb.
+    the rows' order (yd usage matching any of a key's), its crumb, and every
+    value named.
     """
     filters: list[tuple[str, str]] = []
     shown: list[str] = []
@@ -366,7 +377,7 @@ def _key_filters(key: str, rows: list[dict]) -> tuple[list[tuple[str, str]], str
         if filter_ not in filters:
             filters.append(filter_)
             shown.append(str(row.get(key, filter_[1])))
-    return filters, values_label(shown)
+    return filters, values_label(shown), ", ".join(shown)
 
 
 def narrowed(levels: list[Level], key: str, row: dict) -> list[Level]:
@@ -383,7 +394,7 @@ def narrowed_rows(levels: list[Level], key: str, rows: list[dict]) -> list[Level
     before less that key.
     """
     current = levels[-1]
-    filters, label = _key_filters(key, rows)
+    filters, label, full = _key_filters(key, rows)
     sort = tuple(k for k in current.sort if k != key)
     return [
         *levels,
@@ -393,6 +404,7 @@ def narrowed_rows(levels: list[Level], key: str, rows: list[dict]) -> list[Level
             label,
             sort=sort,
             reverse=current.reverse if sort else False,
+            full_label=full if full != label else "",
         ),
     ]
 
@@ -418,10 +430,12 @@ def drill_rows(levels: list[Level], rows: list[dict]) -> list[Level] | None:
         return None
     filters: list[tuple[str, str]] = []
     shown: list[str] = []
+    named: list[str] = []
     for key in current.by:
-        key_filters, label = _key_filters(key, rows)
+        key_filters, label, full = _key_filters(key, rows)
         filters.extend(key_filters)
         shown.append(label)
+        named.append(full)
     fixed = _fixed_keys([*levels, Level(current.by, tuple(filters))])
     fixed.update(current.by)
     places = [DRILL_PATH.index(key) for key in current.by if key in DRILL_PATH]
@@ -437,7 +451,11 @@ def drill_rows(levels: list[Level], rows: list[dict]) -> list[Level] | None:
         )
     )
     label = KEY_VALUE_SEPARATOR.join(shown)
-    return [*levels, Level(by, tuple(filters), label)]
+    full = KEY_VALUE_SEPARATOR.join(named)
+    return [
+        *levels,
+        Level(by, tuple(filters), label, full_label=full if full != label else ""),
+    ]
 
 
 # The options every run is given for the explorer to read its output, which

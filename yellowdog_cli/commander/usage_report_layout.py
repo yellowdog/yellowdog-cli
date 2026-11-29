@@ -198,17 +198,30 @@ def heading_height(size: float) -> float:
     return 2 * size * HEADING_LEADING + size * 0.75
 
 
-def top_height(first: bool, content: ReportContent) -> float:
+def wrapped_scope(content: ReportContent, measure: Measure, width: float) -> list[str]:
     """
-    The height above the table: the full header, the scope lines and the
-    tiles on the first page; the slim header on the others.
+    The scope lines as drawn: each wrapped to the width, never shortened,
+    so that a Within line naming many values names every one.
+    """
+    return [
+        line
+        for scope_line in content.scope_lines
+        for line in wrap_text(scope_line, measure, SCOPE_SIZE, width)
+    ]
+
+
+def top_height(first: bool, content: ReportContent, scope_lines: int) -> float:
+    """
+    The height above the table: the full header, the scope lines (as many
+    as wrapped_scope() makes) and the tiles on the first page; the slim
+    header on the others.
     """
     if not first:
         return SLIM_HEADER_HEIGHT + SECTION_GAP
     return (
         HEADER_HEIGHT
         + SECTION_GAP
-        + len(content.scope_lines) * SCOPE_LINE_HEIGHT
+        + scope_lines * SCOPE_LINE_HEIGHT
         + SECTION_GAP
         + (TILES_HEIGHT + SECTION_GAP if content.tiles else 0.0)
     )
@@ -432,6 +445,7 @@ def plan_pages(
     bottom = geometry.height - geometry.margin - FOOTER_HEIGHT
     step = row_height(fit.size)
     pages: list[dict] = []
+    scope_lines = len(wrapped_scope(content, measure, geometry.content_width))
 
     def new_page(first: bool) -> dict:
         page = {
@@ -442,7 +456,7 @@ def plan_pages(
             "empty": False,
             "notes": [],
             "notes_title": False,
-            "y": geometry.margin + top_height(first, content),
+            "y": geometry.margin + top_height(first, content, scope_lines),
         }
         pages.append(page)
         return page
@@ -596,7 +610,7 @@ def report_content(
     ]
     if len(levels) > 1:
         scope_lines.append(
-            "Within: " + DRILL_SEPARATOR.join(level.label for level in levels[1:])
+            "Within: " + DRILL_SEPARATOR.join(level.description for level in levels[1:])
         )
     if levels and levels[-1].match:
         scope_lines.append(

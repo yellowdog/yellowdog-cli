@@ -3139,3 +3139,14 @@ def test_estimated_cost_sits_beside_refresh_report(explorer):
     cost, refresh = explorer._cost, explorer._refresh
     gap = refresh.mapTo(explorer, QPoint()).x() - _right_edge(explorer, cost)
     assert 0 <= gap <= 20
+
+
+def test_a_crumb_of_several_values_names_every_one_in_its_tooltip(explorer):
+    many = Level(
+        ("cr",),
+        tuple(("namespace", f"team-{n}") for n in "abcd"),
+        "team-a, team-b and 2 more",
+        full_label="team-a, team-b, team-c, team-d",
+    )
+    explorer._show_breadcrumb((Level(("namespace",)), many, LONG_TRAIL[-1]))
+    assert "team-a, team-b, team-c, team-d" in explorer._breadcrumb.buttons[1].toolTip()

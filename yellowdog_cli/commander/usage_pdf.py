@@ -50,6 +50,7 @@ from yellowdog_cli.commander.usage_report_layout import (
     plan_pages,
     row_height,
     wrapped_figure,
+    wrapped_scope,
 )
 
 # A unit is a point
@@ -318,7 +319,7 @@ class _Drawing:
 
     def _scope(self, top: float) -> float:
         y = top
-        for line in self.content.scope_lines:
+        for line in wrapped_scope(self.content, self.measure, self.width):
             self._text(
                 QRectF(self.left, y, self.width, SCOPE_LINE_HEIGHT),
                 line,

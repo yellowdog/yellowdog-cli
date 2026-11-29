@@ -502,3 +502,24 @@ def test_a_breadcrumb_too_long_keeps_its_ends_and_the_crumbs_before_the_last():
 def test_a_breadcrumb_with_no_room_still_shows_its_ends():
     assert shown_crumbs([30, 100, 100, 80], 20, 50) == [0, 3]
     assert shown_crumbs([30, 80], 20, 50) == [0, 1]
+
+
+def test_a_level_of_many_values_is_described_by_every_one():
+    rows = [{"namespace": name} for name in ("a", "b", "c", "d", "e")]
+    levels = drill_rows([Level(("namespace",))], rows)
+    assert levels is not None
+    # The crumb short, the description whole (the PDF's Within line)
+    assert levels[-1].label == "a, b and 3 more"
+    assert levels[-1].description == "a, b, c, d, e"
+    narrower = narrowed_rows(
+        [Level(("provider", "region"))],
+        "region",
+        [{"provider": "aws", "region": r} for r in ("r1", "r2", "r3", "r4")],
+    )
+    assert narrower[-1].description == "r1, r2, r3, r4"
+
+
+def test_a_level_of_one_value_is_described_by_its_label():
+    levels = drill([Level(("namespace",))], {"namespace": "team-render"})
+    assert levels is not None
+    assert levels[-1].description == levels[-1].label == "team-render"

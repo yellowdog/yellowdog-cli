@@ -10,7 +10,7 @@ The user-visible changes in each release of the YellowDog CLI, the newest first.
 - **The Usage Explorer's Total row is bold in every column**, not only its label.
 - **The Usage Explorer's Namespace box is sized for a namespace** rather than stretched across the window; its list opens wide enough for the longest namespace, and **Estimated cost** and **Refresh**, renamed **Refresh Report**, sit at the right, beneath Kept Reports.
 - **A long breadcrumb no longer widens the Usage Explorer's window**: a long crumb is shortened, named whole in its tooltip, and where the trail has no room its middle levels gather behind **…**, whose menu goes back to them.
-- **The Usage Explorer drills into several rows together**: select them and right-click one for **Drill Into** or **Filter to** their values, shown as one crumb.
+- **The Usage Explorer drills into several rows together**: select them and right-click one for **Drill Into** or **Filter to** their values, shown as one crumb. The crumb names a few and counts the rest; its tooltip and the PDF report's **Within** line name every one, the PDF wrapping the line as long as it needs.
 - **The Usage Explorer's Export menu saves the report's zip** as the Platform sent it (**Save Report Zip…**), and its Window has a **This week** preset, from Monday in UTC.
 - **Cancel & Abort is an Abort Tasks checkbox beside Cancel Work Requirements**, saving a row of the window: with it ticked, Cancel Work Requirements also aborts the running tasks, confirmed as Cancel & Abort was.
 
