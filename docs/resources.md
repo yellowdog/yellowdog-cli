@@ -251,7 +251,7 @@ However, this means that **caution is required** when updating or removing resou
 
 The JSON specification for each type of resource is given by the YellowDog Platform REST API documentation at https://docs.yellowdog.ai/api, or as a schema, built from the installed SDK, by `yd schema resources`.
 
-For example, the models for creating a Compute Source Template are in the REST API documentation for the Compute API: https://docs.yellowdog.ai/api?spec=Compute%20API.
+For example, the models for creating a Compute Source Template are in the REST API documentation for the Compute API: https://docs.yellowdog.ai/api/?spec=Compute%20API.
 
 Every specification used with `yd resource create` and `yd resource remove` also carries a `resource` property, which identifies the type of resource. It takes one of these values:
 
@@ -464,7 +464,7 @@ The sections below give example specifications for each resource type.
 
 ## Keyrings
 
-The Keyring models can be found in the Account API at: https://docs.yellowdog.ai/api?spec=Account%20API.
+The Keyring models can be found in the Account API at: https://docs.yellowdog.ai/api/?spec=Account%20API.
 
 A Keyring needs a `name` and a `description`:
 
@@ -501,7 +501,7 @@ Re-running `yd resource create` on an existing Keyring **updates its description
 
 ## Credentials
 
-The Credential models can be found in the Account API at: https://docs.yellowdog.ai/api?spec=Account%20API.
+The Credential models can be found in the Account API at: https://docs.yellowdog.ai/api/?spec=Account%20API.
 
 To add an AWS credential to a Keyring:
 
@@ -523,7 +523,7 @@ To **update** a Credential, edit its specification and run `yd resource create` 
 
 ## Compute Source Templates
 
-The Compute Source Template models can be found in the Compute API at: https://docs.yellowdog.ai/api?spec=Compute%20API.
+The Compute Source Template models can be found in the Compute API at: https://docs.yellowdog.ai/api/?spec=Compute%20API.
 
 An example Compute Source Template:
 
@@ -562,7 +562,7 @@ The `userData` property inside the `source` object takes an inline script. Alter
 
 ## Compute Requirement Templates
 
-The Compute Requirement Template models can be found in the Compute API at: https://docs.yellowdog.ai/api?spec=Compute%20API.
+The Compute Requirement Template models can be found in the Compute API at: https://docs.yellowdog.ai/api/?spec=Compute%20API.
 
 A **static** template:
 
@@ -645,7 +645,7 @@ A **dynamic** template:
 
 ## Image Families
 
-The Image Family models can be found in the Image API: https://docs.yellowdog.ai/api?spec=Images%20API.
+The Image Family models can be found in the Image API: https://docs.yellowdog.ai/api/?spec=Images%20API.
 
 An Image Family holds Image Groups, which hold Images:
 
@@ -695,7 +695,7 @@ When an Image Family is updated, its Image Groups and Images are matched to the 
 
 ## Configured Worker Pools
 
-The Configured Worker Pool models can be found in the Scheduler API at: https://docs.yellowdog.ai/api?spec=Scheduler%20API. `yd resource create` requires its `namespace`, which the API leaves optional.
+The Configured Worker Pool models can be found in the Scheduler API at: https://docs.yellowdog.ai/api/?spec=Scheduler%20API. `yd resource create` requires its `namespace`, which the API leaves optional.
 
 ```json
 {
@@ -745,7 +745,7 @@ A CLI variable substitution within them is therefore written `__{{variable}}__`,
 
 ## Allowances
 
-The Allowance models can be found in the Usage API at: https://docs.yellowdog.ai/api?spec=Usage%20API.
+The Allowance models can be found in the Usage API at: https://docs.yellowdog.ai/api/?spec=Usage%20API.
 
 ```json
 {
@@ -814,7 +814,7 @@ Allowances can be **boosted** (have extra hours added) with the `yd allowance bo
 
 ## Attribute Definitions
 
-The Attribute Definition models can be found in the Compute API at: https://docs.yellowdog.ai/api?spec=Compute%20API.
+The Attribute Definition models can be found in the Compute API at: https://docs.yellowdog.ai/api/?spec=Compute%20API.
 
 ### String Attribute Definitions
 
