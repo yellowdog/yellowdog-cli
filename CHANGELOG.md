@@ -21,6 +21,7 @@ The user-visible changes in each release of the YellowDog CLI, the newest first.
 
 - **`--status <status>[,...]` counts only the time in the statuses given** (`--status running`), and only the Instances that spent time in one of them: the total, share, sort and `--top` count it alone, the table and `--csv` show those statuses' columns (a status counted alone heading the total column), and `--json` names them in `statuses`. `--cost` needs `running` among them, the cost being of running time.
 - **With `--top`, `yd usage`'s total line says how many rows are shown of them all**: `Total: 5 of 872 rows, …`.
+- **The first read of a report kept by an earlier version takes a little longer**: its Instances are summed again, once, so that `--status` can count them; later reads are as quick as before.
 
 ## 15.23.0 — 2026-11-27
 
