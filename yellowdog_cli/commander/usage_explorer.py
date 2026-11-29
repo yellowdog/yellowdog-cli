@@ -1055,7 +1055,8 @@ class UsageExplorer(QDialog):
         self._refresh = QPushButton("Refresh", self)
         self._refresh.setToolTip(
             "Fetch the usage report again, bringing a window that ends now up to"
-            " the present (--refresh)"
+            " the present, and with Estimated cost search for list prices again"
+            " (--refresh)"
         )
         self._refresh.setAutoDefault(False)
         self._refresh.clicked.connect(lambda: self._resolve(refresh=True))
