@@ -223,7 +223,7 @@ Use the confirmation dialog's listing of affected items to check exactly what wi
 
 ### Matching by Name
 
-When the default convention does not fit, because you have named entities your own way, the **Name** field is the escape hatch. Enter a glob pattern (`*`, `?`, `[…]`), such as `render-*`, and Cancel Work Requirements, Cancel & Abort, Shutdown Worker Pools, and Terminate Compute Requirements select entities whose **name** matches that pattern within the namespace, instead of matching by tag.
+When the default convention does not fit, because you have named entities your own way, the **Name** field is the escape hatch. Enter a glob pattern (`*`, `?`, `[…]`), such as `render-*`, and Cancel Work Requirements (with or without Abort Tasks), Shutdown Worker Pools, and Terminate Compute Requirements select entities whose **name** matches that pattern within the namespace, instead of matching by tag.
 
 A value without wildcards matches the name exactly, so use `*` for partial matches. The confirmation dialog still lists exactly what the pattern matched before anything is acted on, and you can untick individual matches there, so the pattern only has to get you close.
 
@@ -308,7 +308,7 @@ To submit a Work Requirement, choose its definition with **Select Work Requireme
 - **Follow…** — runs `yd workrequirement follow` on an active Work Requirement you choose, showing its events as it runs (see [Following a Work Requirement](#following-a-work-requirement)).
 - **Resubmit Tasks…** — runs `yd workrequirement resubmit`, submitting the failed, aborted or cancelled Tasks of a Work Requirement you choose as a new Work Requirement (see [Resubmitting Tasks](#resubmitting-tasks)).
 - **Cancel Work Requirements** — cancels all matching Work Requirements.
-- **Cancel Work Requirements & Abort Tasks** — cancels all matching Work Requirements and aborts their running tasks.
+- **Abort Tasks** — when ticked, **Cancel Work Requirements** also aborts the matching Work Requirements' running tasks, and asks for confirmation separately from a plain cancel.
 
 ### Adding to a Work Requirement
 
@@ -437,10 +437,9 @@ A path matching nothing reads the same either way: Commander lists what matches 
 
 The **Namespace** and **Tag** fields override the values from the configuration file for every command. The default values discovered from the configuration are shown as placeholder text, so you can see what will be used if you leave a field blank.
 
-The **Name** field is different in scope: it is a glob pattern, such as `render-*`, that selects entities by name rather than by tag (see [Naming and Matching Assumptions](#naming-and-matching-assumptions)). Leave it blank to keep the default tag-based matching. It applies only to these six actions, and a single Name field is shared by all of them, so it applies to whichever one you run:
+The **Name** field is different in scope: it is a glob pattern, such as `render-*`, that selects entities by name rather than by tag (see [Naming and Matching Assumptions](#naming-and-matching-assumptions)). Leave it blank to keep the default tag-based matching. It applies only to these five actions, and a single Name field is shared by all of them, so it applies to whichever one you run:
 
-- Cancel Work Requirements
-- Cancel & Abort
+- Cancel Work Requirements, with or without Abort Tasks
 - Shutdown Worker Pools
 - Terminate Compute Requirements
 - the Work Requirements **Add to…** offers

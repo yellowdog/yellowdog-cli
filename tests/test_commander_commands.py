@@ -313,7 +313,7 @@ def test_destructive_action_runs_when_confirmed(window, captured, monkeypatch):
             ["-y", "ydid:x:1"],
         ),
         (
-            "_cancel_work_requirements_and_abort_action",
+            "_cancel_and_abort_work_requirements",
             "yd workrequirement cancel",
             ["-ay", "ydid:x:1"],
         ),
@@ -367,7 +367,7 @@ def test_empty_name_glob_adds_no_positional(window, captured, monkeypatch):
         # Listed by 'yd workrequirement cancel -D' without '--abort', it would
         # leave out a Work Requirement already CANCELLING, the very kind Cancel
         # & Abort is for once Cancel has run, and find nothing to abort
-        ("_cancel_work_requirements_and_abort_action", ["--abort"]),
+        ("_cancel_and_abort_work_requirements", ["--abort"]),
     ],
 )
 def test_the_listing_asks_what_the_action_will_do(
@@ -395,7 +395,7 @@ def test_destructive_action_declined_does_not_run(window, captured, monkeypatch)
     )
     for method in (
         "_cancel_work_requirements_action",
-        "_cancel_work_requirements_and_abort_action",
+        "_cancel_and_abort_work_requirements",
         "_shutdown_all_worker_pools_action",
         "_terminate_all_compute_requirements_action",
     ):
@@ -1285,3 +1285,46 @@ def test_the_newest_offered_row_is_preselected():
     ]
     assert newest_entity_id(parsed) == "newer-finishing"
     assert newest_entity_id(parsed, {"older"}) == "older"
+
+
+def test_abort_tasks_starts_unticked(window):
+    assert window.abort_tasks.isChecked() is False
+
+
+def test_cancel_with_abort_tasks_ticked_cancels_and_aborts(
+    window, captured, monkeypatch
+):
+    entity = EntitySummary(id="ydid:x:1", name="x", status="RUNNING")
+    listed: list = []
+    titles: list[str] = []
+    monkeypatch.setattr(
+        window,
+        "_capture_dry_run_summaries",
+        lambda command, extra_args=None: listed.append(extra_args) or [entity],
+    )
+    monkeypatch.setattr(
+        window,
+        "_confirm_destructive",
+        lambda key, title, *a, **k: (
+            titles.append(title) or Confirmation(proceed=True, handles=[entity.id])
+        ),
+    )
+    window.abort_tasks.setChecked(True)
+    window.cancel_work_requirements.click()
+    assert listed == [["--abort"]]
+    assert titles == ["Cancel and Abort Work Requirements"]
+    assert captured == [("yd workrequirement cancel", ["-ay", "ydid:x:1"])]
+
+
+def test_a_plain_cancels_dont_ask_again_still_asks_before_aborting(
+    window, captured, monkeypatch
+):
+    # 'Don't Ask Again' on Cancel alone must not let an abort through unasked
+    monkeypatch.setattr(
+        window, "_capture_dry_run_summaries", lambda command, extra_args=None: []
+    )
+    window._skip_confirmations = {"cancel"}
+    window.abort_tasks.setChecked(True)
+    window._cancel_work_requirements_action()
+    assert captured == []
+    assert "No matching Work Requirements" in window.log_output.toPlainText()

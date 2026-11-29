@@ -228,9 +228,6 @@ class YellowDogApp(WorkPanel, ComputePanel, ResultsPanel):
         self.cancel_work_requirements.clicked.connect(
             self._cancel_work_requirements_action
         )
-        self.cancel_work_requirements_and_abort.clicked.connect(
-            self._cancel_work_requirements_and_abort_action
-        )
         self.select_worker_pool.clicked.connect(self._select_worker_pool_action)
         self.create_worker_pool.clicked.connect(self._create_worker_pool_action)
         self.resize_worker_pool.clicked.connect(self._resize_worker_pool_action)
@@ -546,7 +543,6 @@ class YellowDogApp(WorkPanel, ComputePanel, ResultsPanel):
         colour = DESTRUCTIVE_TEXT_DARK if is_dark else DESTRUCTIVE_TEXT_LIGHT
         for button in (
             self.cancel_work_requirements,
-            self.cancel_work_requirements_and_abort,
             self.shutdown_all_worker_pools,
             self.terminate_all_compute_requirements,
             self.delete_objects,

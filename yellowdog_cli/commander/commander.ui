@@ -6,13 +6,13 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>1206</width>
-    <height>776</height>
+    <width>1215</width>
+    <height>755</height>
    </rect>
   </property>
   <property name="minimumSize">
    <size>
-    <width>1195</width>
+    <width>1204</width>
     <height>720</height>
    </size>
   </property>
@@ -328,26 +328,32 @@ chosen from a list, as a new one (yd workrequirement resubmit)</string>
        </layout>
       </item>
       <item>
-       <widget class="QPushButton" name="cancel_work_requirements">
-        <property name="toolTip">
-         <string>Cancel the matching Work Requirements
-(by tag, or by the Name field if it is set)</string>
+       <layout class="QHBoxLayout" name="horizontalLayout_cancel" stretch="1,0">
+        <property name="spacing">
+         <number>12</number>
         </property>
-        <property name="text">
-         <string>Cancel Work Requirements</string>
-        </property>
-       </widget>
-      </item>
-      <item>
-       <widget class="QPushButton" name="cancel_work_requirements_and_abort">
-        <property name="toolTip">
-         <string>Cancel the matching Work Requirements and abort their running tasks
-(by tag, or by the Name field if it is set)</string>
-        </property>
-        <property name="text">
-         <string>Cancel Work Requirements &amp;&amp; Abort Tasks</string>
-        </property>
-       </widget>
+        <item>
+         <widget class="QPushButton" name="cancel_work_requirements">
+          <property name="toolTip">
+           <string>Cancel the matching Work Requirements, and with Abort Tasks ticked
+abort their running tasks (by tag, or by the Name field if it is set)</string>
+          </property>
+          <property name="text">
+           <string>Cancel Work Requirements</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QCheckBox" name="abort_tasks">
+          <property name="toolTip">
+           <string>Cancel Work Requirements also aborts their running tasks</string>
+          </property>
+          <property name="text">
+           <string>Abort Tasks</string>
+          </property>
+         </widget>
+        </item>
+       </layout>
       </item>
       <item>
        <spacer name="spacer_above_line_6">

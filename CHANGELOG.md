@@ -8,6 +8,7 @@ The user-visible changes in each release of the YellowDog CLI, the newest first.
 
 - **The Usage Explorer's PDF report shows the total time in every status** in a tile beside the running time, and sets a long figure in smaller type, wrapping it if it still does not fit, rather than shortening it.
 - **The Usage Explorer's Total row is bold in every column**, not only its label.
+- **Cancel & Abort is an Abort Tasks checkbox beside Cancel Work Requirements**, saving a row of the window: with it ticked, Cancel Work Requirements also aborts the running tasks, confirmed as Cancel & Abort was.
 
 ### yd usage
 

@@ -31,10 +31,6 @@ WIRING = [
     ("resubmit_tasks", "_resubmit_tasks_action"),
     ("follow_work_requirement", "_follow_work_requirement_action"),
     ("cancel_work_requirements", "_cancel_work_requirements_action"),
-    (
-        "cancel_work_requirements_and_abort",
-        "_cancel_work_requirements_and_abort_action",
-    ),
     ("select_worker_pool", "_select_worker_pool_action"),
     ("create_worker_pool", "_create_worker_pool_action"),
     ("resize_worker_pool", "_resize_worker_pool_action"),

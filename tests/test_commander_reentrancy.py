@@ -20,7 +20,7 @@ from yellowdog_cli.commander.selection import Confirmation, EntitySummary, Objec
 ACTIONS = [
     ("_cancel_work_requirements_action", "Cancel Work Requirements"),
     (
-        "_cancel_work_requirements_and_abort_action",
+        "_cancel_and_abort_work_requirements",
         "Cancel and Abort Work Requirements",
     ),
     ("_shutdown_all_worker_pools_action", "Shut Down Worker Pools"),
@@ -116,7 +116,7 @@ def test_the_depth_is_a_counter_not_a_flag(window):
 
 def test_the_action_buttons_are_greyed_and_restored(window):
     buttons = window._action_buttons()
-    assert len(buttons) == 10
+    assert len(buttons) == 9
     assert all(b.isEnabled() for b in buttons)
 
     window._set_action_buttons_enabled(False)
