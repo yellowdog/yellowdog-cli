@@ -82,6 +82,16 @@ FETCHED_LEAD = "Report fetched"
 SCOPE_LEADS = (WINDOW_LEAD, TOTALLED_LEAD, WITHIN_LEAD, WHERE_LEAD, FETCHED_LEAD)
 SCOPE_LINE_HEIGHT = 11.0
 TILES_HEIGHT = 50.0
+TILE_GAP = 8.0
+# A tile's text's inset from its border, either side
+TILE_PADDING = 8.0
+# A tile's figure, in points: smaller, to the floor, where it is too long;
+# the room it has on one line, and a line's height for its size, room for
+# any platform's font (Windows' Segoe UI is 1.33 its size, macOS's 1.18)
+TILE_VALUE_SIZE = 14.0
+TILE_VALUE_FLOOR = 8.0
+TILE_FIGURE_HEIGHT = 20.0
+TILE_FIGURE_LEADING = 1.35
 SECTION_GAP = 12.0
 NOTE_SIZE = 7.5
 NOTE_LINE_HEIGHT = 11.0
@@ -247,11 +257,63 @@ def wrapped_scope(
     return wrapped
 
 
-def top_height(first: bool, content: ReportContent, scope_lines: int) -> float:
+@dataclass(frozen=True)
+class TileFigures:
+    """
+    The tiles' figures as drawn: each tile's width, each figure's size and
+    its text on the lines wrapped_figure() gives it, the room the tallest
+    takes, and the tiles' height, alike for all, grown to hold it.
+    """
+
+    width: float
+    sizes: list[float]
+    texts: list[str]
+    figure_height: float
+    height: float
+
+
+def tile_figures(content: ReportContent, measure: Measure, width: float) -> TileFigures:
+    """
+    The tiles' figures fitted to their tiles across 'width': each in smaller
+    type where it is long, wrapped at the floor where even that is too wide
+    (never shortened), and the tiles made taller where a figure's lines need
+    more room than TILE_FIGURE_HEIGHT, so it never runs into its note.
+    """
+    tiles = content.tiles
+    count = max(len(tiles), 1)
+    tile_width = (width - TILE_GAP * (count - 1)) / count
+    inner = tile_width - 2 * TILE_PADDING
+    sizes: list[float] = []
+    texts: list[str] = []
+    for tile in tiles:
+        size = fitting_size(
+            tile.value, measure, TILE_VALUE_SIZE, TILE_VALUE_FLOOR, True, inner
+        )
+        sizes.append(size)
+        texts.append(wrapped_figure(tile.value, measure, size, True, inner))
+    figure_height = max(
+        [TILE_FIGURE_HEIGHT]
+        + [
+            (text.count("\n") + 1) * size * TILE_FIGURE_LEADING
+            for text, size in zip(texts, sizes, strict=True)
+        ]
+    )
+    return TileFigures(
+        width=tile_width,
+        sizes=sizes,
+        texts=texts,
+        figure_height=figure_height,
+        height=TILES_HEIGHT - TILE_FIGURE_HEIGHT + figure_height,
+    )
+
+
+def top_height(
+    first: bool, content: ReportContent, scope_lines: int, tiles_height: float
+) -> float:
     """
     The height above the table: the full header, the scope lines (as many
-    as wrapped_scope() makes) and the tiles on the first page; the slim
-    header on the others.
+    as wrapped_scope() makes) and the tiles (as tall as tile_figures()
+    makes them) on the first page; the slim header on the others.
     """
     if not first:
         return SLIM_HEADER_HEIGHT + SECTION_GAP
@@ -260,7 +322,7 @@ def top_height(first: bool, content: ReportContent, scope_lines: int) -> float:
         + SECTION_GAP
         + scope_lines * SCOPE_LINE_HEIGHT
         + SECTION_GAP
-        + (TILES_HEIGHT + SECTION_GAP if content.tiles else 0.0)
+        + (tiles_height + SECTION_GAP if content.tiles else 0.0)
     )
 
 
@@ -483,6 +545,7 @@ def plan_pages(
     step = row_height(fit.size)
     pages: list[dict] = []
     scope_lines = len(wrapped_scope(content, measure, geometry.content_width))
+    tiles_height = tile_figures(content, measure, geometry.content_width).height
 
     def new_page(first: bool) -> dict:
         page = {
@@ -493,7 +556,8 @@ def plan_pages(
             "empty": False,
             "notes": [],
             "notes_title": False,
-            "y": geometry.margin + top_height(first, content, scope_lines),
+            "y": geometry.margin
+            + top_height(first, content, scope_lines, tiles_height),
         }
         pages.append(page)
         return page

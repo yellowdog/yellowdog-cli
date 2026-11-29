@@ -15,6 +15,9 @@ from yellowdog_cli.commander.usage_report_layout import (
     NO_MATCHING_INSTANCES,
     TABLE_FLOOR,
     TABLE_SIZE,
+    TILE_FIGURE_LEADING,
+    TILE_VALUE_FLOOR,
+    TILES_HEIGHT,
     PageGeometry,
     ReportContent,
     Tile,
@@ -26,6 +29,7 @@ from yellowdog_cli.commander.usage_report_layout import (
     plan_pages,
     report_content,
     sort_text,
+    tile_figures,
     wrap_text,
     wrapped_figure,
     wrapped_scope,
@@ -610,3 +614,24 @@ def test_a_scope_lines_continuation_has_no_lead():
     within = [n for n, (lead, _) in enumerate(lines) if lead == "Within:"]
     assert len(within) == 1
     assert lines[within[0] + 1].lead == ""
+
+
+def test_tiles_are_their_usual_height_for_figures_on_one_line():
+    report = made()
+    assert tile_figures(report, measure, WIDTH).height == TILES_HEIGHT
+
+
+def test_tiles_grow_to_hold_a_figure_wrapped_onto_many_lines():
+    report = made()
+    long = "$" + "123," * 20 + "45+"
+    report.tiles[-1] = Tile("Estimated cost", long, "USD, list prices")
+    figures = tile_figures(report, measure, WIDTH)
+    lines = figures.texts[-1].count("\n") + 1
+    assert lines >= 3
+    assert figures.sizes[-1] == TILE_VALUE_FLOOR
+    assert figures.figure_height >= lines * TILE_VALUE_FLOOR * TILE_FIGURE_LEADING
+    assert figures.height > TILES_HEIGHT
+    # The table starts the lower for it
+    usual = plan_pages(made(), fit_table(made(), measure, WIDTH), A4, measure)
+    taller = plan_pages(report, fit_table(report, measure, WIDTH), A4, measure)
+    assert len(taller[0].rows) <= len(usual[0].rows)

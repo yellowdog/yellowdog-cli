@@ -36,7 +36,8 @@ from yellowdog_cli.commander.usage_report_layout import (
     SECTION_GAP,
     SLIM_HEADER_HEIGHT,
     SUBTITLE_SIZE,
-    TILES_HEIGHT,
+    TILE_GAP,
+    TILE_PADDING,
     TITLE_SIZE,
     Measure,
     Page,
@@ -45,11 +46,10 @@ from yellowdog_cli.commander.usage_report_layout import (
     TableFit,
     fit_table,
     fitted_text,
-    fitting_size,
     heading_height,
     plan_pages,
     row_height,
-    wrapped_figure,
+    tile_figures,
     wrapped_scope,
 )
 
@@ -73,11 +73,7 @@ SLIM_LOGO_WIDTH = 22.0
 LOGO_GAP = 12.0
 # The logo's height for its width, as the SVG is drawn
 LOGO_ASPECT = 44 / 49
-TILE_GAP = 8.0
 TILE_RADIUS = 4.0
-# A tile's figure, in points: smaller, to the floor, where it is too long
-TILE_VALUE_SIZE = 14.0
-TILE_VALUE_FLOOR = 8.0
 
 
 def system_locale() -> QLocale:
@@ -350,40 +346,39 @@ class _Drawing:
         tiles = self.content.tiles
         if not tiles:
             return top
-        width = (self.width - TILE_GAP * (len(tiles) - 1)) / len(tiles)
+        # A figure is never shortened: smaller type where it is long, wrapped
+        # at the floor where even that is too wide, the tiles as tall as the
+        # tallest needs
+        figures = tile_figures(self.content, self.measure, self.width)
+        width = figures.width
         for index, tile in enumerate(tiles):
             x = self.left + index * (width + TILE_GAP)
-            box = QRectF(x, top, width, TILES_HEIGHT)
+            box = QRectF(x, top, width, figures.height)
             self.painter.setPen(QPen(QColor(TILE_BORDER), 0.8))
             self.painter.setBrush(Qt.BrushStyle.NoBrush)
             self.painter.drawRoundedRect(box, TILE_RADIUS, TILE_RADIUS)
-            inner = x + 8
-            inner_width = width - 16
+            inner = x + TILE_PADDING
+            inner_width = width - 2 * TILE_PADDING
             self._text(
                 QRectF(inner, top + 5, inner_width, 10),
                 tile.label.upper(),
                 6.5,
                 "#777777",
             )
-            # A figure is never shortened: smaller type where it is long, and
-            # wrapped at the floor where even that is too wide for the tile
-            size = fitting_size(
-                tile.value,
-                self.measure,
-                TILE_VALUE_SIZE,
-                TILE_VALUE_FLOOR,
-                True,
-                inner_width,
-            )
             self._text(
-                QRectF(inner, top + 15, inner_width, 20),
-                wrapped_figure(tile.value, self.measure, size, True, inner_width),
-                size,
+                QRectF(inner, top + 15, inner_width, figures.figure_height),
+                figures.texts[index],
+                figures.sizes[index],
                 bold=True,
                 whole=True,
             )
-            self._text(QRectF(inner, top + 35, inner_width, 10), tile.note, 6.5, FAINT)
-        return top + TILES_HEIGHT + SECTION_GAP
+            self._text(
+                QRectF(inner, top + 15 + figures.figure_height, inner_width, 10),
+                tile.note,
+                6.5,
+                FAINT,
+            )
+        return top + figures.height + SECTION_GAP
 
     def _cells(self, top: float, height: float, texts: list[str], bold: bool) -> None:
         x = self.left

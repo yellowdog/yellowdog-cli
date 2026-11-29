@@ -6,7 +6,7 @@ The user-visible changes in each release of the YellowDog CLI, the newest first.
 
 ### Commander
 
-- **The Usage Explorer's PDF report shows the total time in every status** in a tile beside the running time, and sets a long figure in smaller type, wrapping it if it still does not fit, rather than shortening it.
+- **The Usage Explorer's PDF report shows the total time in every status** in a tile beside the running time, and sets a long figure in smaller type, wrapping it if it still does not fit and making the tiles taller to hold it, rather than shortening it.
 - **The Usage Explorer's Total row is bold in every column**, not only its label.
 - **The PDF report's scope lines lead with their labels in bold** (**Window:**, **Totalled by**, **Within:**, **Where:**, **Report fetched**).
 - **The Usage Explorer's Namespace box is sized for a namespace** rather than stretched across the window; its list opens wide enough for the longest namespace, and **Estimated cost** and **Refresh**, renamed **Refresh Report**, sit at the right, beneath Kept Reports.

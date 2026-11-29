@@ -19,6 +19,8 @@ from yellowdog_cli.commander import usage_pdf
 from yellowdog_cli.commander.usage_pdf import page_size, write_pdf
 from yellowdog_cli.commander.usage_report_layout import (
     COST_CAVEAT,
+    TILE_VALUE_FLOOR,
+    TILE_VALUE_SIZE,
     ReportContent,
     Tile,
 )
@@ -198,7 +200,7 @@ def test_a_tiles_long_figure_is_drawn_whole_in_smaller_type(
     [(_, width, room, size)] = _tile_figures_drawn(
         tmp_path, monkeypatch, "$12,345,678.90+"
     )
-    assert size < usage_pdf.TILE_VALUE_SIZE
+    assert size < TILE_VALUE_SIZE
     assert width <= room + 0.5
 
 
@@ -208,7 +210,7 @@ def test_a_tiles_figure_too_long_for_the_floor_is_wrapped_whole(
     [(text, width, room, size)] = _tile_figures_drawn(
         tmp_path, monkeypatch, "$123,456,789,012,345,678.90+"
     )
-    assert size == usage_pdf.TILE_VALUE_FLOOR
+    assert size == TILE_VALUE_FLOOR
     # Two lines here, three in the Windows runner's wider font
     lines = text.split("\n")
     assert len(lines) >= 2
@@ -229,3 +231,34 @@ def test_each_scope_lines_label_is_bold(qapp, tmp_path, monkeypatch):
     for lead in ("Window:", "Totalled by", "Report fetched"):
         assert (lead, True) in drawn
     assert ("Compute Requirement", False) in drawn
+
+
+def test_a_figure_on_many_lines_keeps_clear_of_its_tiles_note(
+    qapp, tmp_path, monkeypatch
+):
+    from dataclasses import replace
+
+    from PyQt6.QtGui import QFontMetricsF
+
+    long = "$" + "123," * 20 + "45+"
+    content = replace(
+        report(), tiles=[Tile("Estimated cost", long, "USD, list prices")] * 4
+    )
+    drawn: list[tuple[str, object, float]] = []
+    real = usage_pdf._Drawing._draw
+
+    def recorded(self, rect, flags, text, wrap):
+        metrics = QFontMetricsF(self.painter.font(), self.painter.device())
+        drawn.append((text, rect, metrics.lineSpacing()))
+        real(self, rect, flags, text, wrap)
+
+    monkeypatch.setattr(usage_pdf._Drawing, "_draw", recorded)
+    write_pdf(str(tmp_path / "usage.pdf"), content, landscape=False)
+    figure = next(d for d in drawn if d[0].replace("\n", "") == long)
+    note = next(d for d in drawn if d[0] == "USD, list prices")
+    text, rect, spacing = figure
+    lines = text.count("\n") + 1
+    assert lines >= 3
+    # Room for every line in the platform's own font, and the note beneath
+    assert rect.height() >= lines * spacing
+    assert note[1].top() >= rect.bottom()
