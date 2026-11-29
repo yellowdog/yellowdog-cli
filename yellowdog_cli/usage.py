@@ -11,7 +11,6 @@ said above the table. '--json' prints one document holding the same.
 """
 
 import csv
-import shlex
 import sys
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -26,6 +25,7 @@ from yellowdog_cli.utils.printing import (
     print_json,
     print_warning,
 )
+from yellowdog_cli.utils.shell_command import shell_command
 from yellowdog_cli.utils.tables import print_table
 from yellowdog_cli.utils.usage_cost import (
     COST_CURRENCY,
@@ -73,13 +73,13 @@ def main(ctx: RunContext):
 def reuse_command(kept: KeptReport) -> str:
     """
     The yd usage command that uses a kept report again: its own window, and
-    its namespace if it was fetched for one.
+    its namespace if it was fetched for one, quoted for the platform's shell.
     """
     words = ["yd", "usage", "--from", kept.report.from_time]
     words += ["--until", kept.report.until_time]
     if kept.namespace:
         words += ["-n", kept.namespace]
-    return " ".join(shlex.quote(word) for word in words)
+    return shell_command(words)
 
 
 def show_reports(ctx: RunContext) -> None:

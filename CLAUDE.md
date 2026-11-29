@@ -88,6 +88,7 @@ utils/paths.py                      # relative_if_possible(); default_config_fil
 utils/load_resources.py             # Resource spec loading, substitution, dependency ordering (RESOURCE_CREATION_ORDER, test-held to sdk_models); '-' read from standard input, and the resource '--type' and '--set' give (each value as load_config.parse_property_value() reads a '--property' one), through the same checks as a file's
 utils/version_info.py               # sdk_version() from metadata (no SDK import), docs_url()
 utils/atomic_write.py               # write_text_atomically(); stdlib only
+utils/shell_command.py              # shell_command(): a command line for the user to paste (the Usage Explorer's, yd usage --reports'), shlex-quoted, or double-quoted on Windows, whose cmd.exe reads no single quotes; never shlex.join() for one; stdlib only
 utils/user_agent.py                 # cli_product(), the CLI as the SDK's Product, given to every PlatformClient.create() (the SDK's own User-Agent, the CLI last); CLI_USER_AGENT, the direct requests' (yd/1.1.0 yellowdog-cli/<ver> python/<ver>: the CLI as the client, so the Platform never adapts the JSON it reads itself)
 utils/direct_http.py                # The CLI's direct requests: get()/post()/put()/delete() send CLI_USER_AGENT; pac_context() fetches the PAC file with it; no SDK
 utils/dataclient/                   # yd-upload/download/delete/ls/copy; imports no SDK

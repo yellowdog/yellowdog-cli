@@ -292,7 +292,13 @@ def test_months_are_utc_whatever_the_clock():
 
 
 def test_command_line_quotes():
-    assert command_line(["--where", "cr==a b"]) == "yd usage --where 'cr==a b'"
+    assert command_line(["--where", "cr==a b"], windows=False) == (
+        "yd usage --where 'cr==a b'"
+    )
+    # cmd.exe reads no single quotes: double quotes on Windows
+    assert command_line(["--from", "2026-10-01 00:00 UTC"], windows=True) == (
+        'yd usage --from "2026-10-01 00:00 UTC"'
+    )
 
 
 def test_command_line_leaves_out_the_explorers_output_options():

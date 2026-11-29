@@ -7,7 +7,6 @@ CLI's, read from its `--json` document.
 
 import fnmatch
 import re
-import shlex
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 
@@ -16,6 +15,7 @@ from yellowdog_cli.utils.command_registry import (
     USAGE_SORT_VALUE_KEYS,
     USAGE_STATUSES,
 )
+from yellowdog_cli.utils.shell_command import shell_command
 from yellowdog_cli.utils.usage_text import (
     cost_text_of,
     duration_text,
@@ -543,10 +543,12 @@ EXPLORER_OUTPUT_OPTIONS = frozenset({"--nf", "-q", "--json"})
 EXPLORER_VALUE_OPTIONS = frozenset({"--top"})
 
 
-def command_line(arguments: list[str]) -> str:
+def command_line(arguments: list[str], windows: bool | None = None) -> str:
     """
     The command as typed in a shell, for display and copying, less
-    EXPLORER_OUTPUT_OPTIONS and EXPLORER_VALUE_OPTIONS with their values.
+    EXPLORER_OUTPUT_OPTIONS and EXPLORER_VALUE_OPTIONS with their values:
+    quoted for the platform's shell (shell_command(), 'windows' None for the
+    platform this runs on).
     """
     shown: list[str] = []
     skip = False
@@ -557,7 +559,7 @@ def command_line(arguments: list[str]) -> str:
             skip = True
         elif argument not in EXPLORER_OUTPUT_OPTIONS:
             shown.append(argument)
-    return " ".join(["yd usage", *(shlex.quote(a) for a in shown)])
+    return shell_command(["yd", "usage", *shown], windows)
 
 
 def figure_keys(cost: bool, statuses: tuple[str, ...] | None = None) -> list[str]:
