@@ -890,9 +890,11 @@ def test_the_command_line_is_the_views_and_can_be_copied(explorer, children, qap
 
 
 def test_a_fetch_is_logged_and_a_regroup_is_not(explorer, children):
+    # Quoted for this platform's shell: double quotes on Windows
+    quote = '"' if sys.platform == "win32" else "'"
     assert explorer.log_lines == [
         "Fetched the usage report: yd usage -c config.toml"
-        " --from '7 days ago' --until now --by namespace --cost"
+        f" --from {quote}7 days ago{quote} --until now --by namespace --cost"
     ]
     assert "fetched" in explorer._report.text()
     double_click_row(explorer, 0)
