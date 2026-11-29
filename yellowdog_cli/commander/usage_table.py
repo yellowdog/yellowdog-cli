@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import QWidget
 from yellowdog_cli.commander.usage_report_layout import COST_NOTE, direction_text
 from yellowdog_cli.commander.usage_views import (
     INSTANCE_LEVEL,
+    figure_keys,
     heading,
     row_cells,
     share_basis,
@@ -38,14 +39,12 @@ SHARE_OF_TIME_HEADING = "Share of time"
 RAW_SHARE_HEADING = "{heading} (fraction)"
 # What the estimate leaves out, said on its heading
 COST_TOOLTIP = COST_NOTE
-# The status columns after the cost, in row_cells()'s order, hidden at first
+# The statuses' columns after running and stopped, hidden at first
 STATUS_COLUMNS: tuple[str, ...] = ("pending", "stopping", "terminating", "unknown")
 # The figure columns a right-click may hide, in the order shown: all but the
 # cost, which the Estimated cost checkbox adds and removes
-HIDEABLE_COLUMNS: tuple[str, ...] = (
-    *(key for _, key in VALUE_COLUMNS),
-    SHARE_KEY,
-    *STATUS_COLUMNS,
+HIDEABLE_COLUMNS: tuple[str, ...] = tuple(
+    key for key in figure_keys(cost=False) if key != COST_SORT_KEY
 )
 TOTAL_LABEL = "Total"
 # The row summing the groups '--top' left out, as yd usage's own table labels it
@@ -153,19 +152,9 @@ class UsageTableModel(QAbstractTableModel):
             cells[: len(by)] = [TOTAL_LABEL] + [""] * (len(by) - 1)
             rows.append(cells)
             sources.append(dict(total))
+        # In row_cells()'s order, which figure_keys() gives both
         figures = [
-            key
-            for _, key in VALUE_COLUMNS
-            if (counts or key != "instances")
-            and (statuses is None or key in ("instances", "total") or key in statuses)
-            and key != alone
-        ]
-        figures += [COST_SORT_KEY] if cost else []
-        figures += [SHARE_KEY]
-        figures += [
-            key
-            for key in STATUS_COLUMNS
-            if (statuses is None or key in statuses) and key != alone
+            key for key in figure_keys(cost, statuses) if counts or key != "instances"
         ]
         self.beginResetModel()
         self._by, self._cost, self._groups, self._rows = by, cost, groups, rows

@@ -632,14 +632,10 @@ def test_the_top_level_shows_namespaces_and_the_total(explorer, children):
         "--cost",
     ]
     assert explorer._model.rowCount() == 3
-    assert cells(explorer, 0)[:6] == [
-        "team-render",
-        "17",
-        "47:12",
-        "12:00",
-        "59:12",
-        "248.10+",
-    ]
+    assert cells(explorer, 0)[:4] == ["team-render", "17", "47:12", "12:00"]
+    by_heading = dict(zip(headings_shown(explorer), cells(explorer, 0)))
+    assert by_heading["Total (h:mm)"] == "59:12"
+    assert by_heading["Est. cost (USD)"] == "248.10+"
     assert cells(explorer, 1)[0] == "team-sim"
     assert cells(explorer, 2)[:2] == ["Total", "20"]
     assert all(
@@ -2069,8 +2065,9 @@ def test_a_raw_status_column_is_in_hours(explorer, tmp_path, monkeypatch):
     target = tmp_path / "raw.csv"
     export_to(explorer, target, monkeypatch, raw=True)
     rows = read_csv(target)
-    assert rows[0][-1] == "Pending (hours)"
-    assert rows[1][-1] == "0.0"
+    at = rows[0].index("Pending (hours)")
+    assert at < rows[0].index("Total (hours)")
+    assert rows[1][at] == "0.0"
 
 
 def test_a_raw_export_without_cost_has_no_cost_columns(explorer, tmp_path, monkeypatch):
@@ -2101,7 +2098,11 @@ def test_export_saves_the_table_as_shown(explorer, tmp_path, monkeypatch):
         "Share of cost",
     ]
     assert rows[1:] == [
-        cells(explorer, row)[: len(rows[0])]
+        [
+            cell
+            for column, cell in enumerate(cells(explorer, row))
+            if not explorer._table.isColumnHidden(column)
+        ]
         for row in range(explorer._model.rowCount())
     ]
     assert rows[-1][0] == "Total"
@@ -2114,7 +2115,8 @@ def test_export_includes_a_status_column_shown(explorer, tmp_path, monkeypatch):
     target = tmp_path / "out.csv"
     export_to(explorer, target, monkeypatch)
     with open(target, encoding="utf-8", newline="") as file:
-        assert next(csv.reader(file))[-1] == "Pending (h:mm)"
+        header = next(csv.reader(file))
+    assert header.index("Pending (h:mm)") < header.index("Total (h:mm)")
 
 
 def test_a_dismissed_export_writes_nothing(explorer, tmp_path, monkeypatch):
@@ -2155,24 +2157,25 @@ def test_the_column_menu_offers_every_figure_but_the_cost(explorer):
         "Instances",
         "Running",
         "Stopped",
-        "Total",
-        "Share",
         "",
         "Pending",
         "Stopping",
         "Terminating",
         "Unknown",
+        "",
+        "Total",
+        "Share",
     ]
     assert [a.isChecked() for a in menu.actions() if not a.isSeparator()] == [
         True,
         True,
         True,
+        False,
+        False,
+        False,
+        False,
         True,
         True,
-        False,
-        False,
-        False,
-        False,
     ]
 
 
@@ -3289,3 +3292,20 @@ def test_a_sort_by_the_status_counted_alone_is_dropped(explorer, children):
     tick_statuses(explorer, "Stopped", "Pending", "Stopping", "Terminating", "Unknown")
     settle(explorer)
     assert "running" not in (value_of(usage_args(children), "--sort") or "")
+
+
+def test_the_total_column_follows_the_status_columns(explorer):
+    for key in STATUS_COLUMNS:
+        explorer._show_column(key, True)
+    shown = headings_shown(explorer)
+    total = shown.index("Total (h:mm)")
+    assert all(shown.index(f"{heading(k)} (h:mm)") < total for k in STATUS_COLUMNS)
+    assert shown.index("Stopped (h:mm)") < shown.index("Pending (h:mm)")
+    labels = [a.text() for a in _column_menu_actions(explorer)]
+    assert labels.index("Unknown") < labels.index("Total")
+
+
+def _column_menu_actions(explorer):
+    menu = explorer._columns.menu()
+    menu.aboutToShow.emit()
+    return [a for a in menu.actions() if not a.isSeparator()]

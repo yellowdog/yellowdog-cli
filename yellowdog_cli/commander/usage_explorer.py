@@ -2272,7 +2272,8 @@ class UsageExplorer(QDialog):
         """
         menu.clear()
         for key in HIDEABLE_COLUMNS:
-            if key == STATUS_COLUMNS[0]:
+            # The statuses hidden at first, apart, then the total and share
+            if key in (STATUS_COLUMNS[0], "total"):
                 menu.addSeparator()
             action = cast(QAction, menu.addAction(figure_heading(key)))
             action.setCheckable(True)

@@ -24,6 +24,7 @@ from yellowdog_cli.commander.usage_views import (
     drill,
     drill_rows,
     eligible_keys,
+    figure_keys,
     heading,
     narrowed,
     narrowed_rows,
@@ -326,20 +327,20 @@ def test_row_cells_format_as_the_cli():
         "share": {"hours": 0.4123, "cost": 0.25},
     }
     assert row_cells(row, ["namespace"], True) == [
-        "team-a", "1,234", "41:10", "<0:01", "1,500:00", "216.40+", "25.0%",
-        "0:00", "<0:01", "0:00", "0:01",
+        "team-a", "1,234", "41:10", "<0:01", "0:00", "<0:01", "0:00", "0:01",
+        "1,500:00", "216.40+", "25.0%",
     ]  # fmt: skip
     row["unpricedRunningHours"] = 0
     row["estimatedCost"] = None
-    assert row_cells(row, ["namespace"], True)[5] == "-"
+    assert row_cells(row, ["namespace"], True)[9] == "-"
     # Without the cost, the share of the time
     assert len(row_cells(row, ["namespace"], False)) == 10
-    assert row_cells(row, ["namespace"], False)[5] == "41.2%"
+    assert row_cells(row, ["namespace"], False)[9] == "41.2%"
     # No share to give: none of anything
     row["share"] = {"hours": None, "cost": None}
-    assert row_cells(row, ["namespace"], True)[6] == "-"
+    assert row_cells(row, ["namespace"], True)[10] == "-"
     del row["share"]
-    assert row_cells(row, ["namespace"], False)[5] == "-"
+    assert row_cells(row, ["namespace"], False)[9] == "-"
 
 
 def test_heading_reads_as_the_command():
@@ -635,3 +636,40 @@ def test_a_scope_is_costed_only_where_running_is_counted():
     assert not pending.costed
     assert "--cost" not in view_args(pending, [Level(("namespace",))])
     assert not Scope("a", "b", None, False).costed
+
+
+def test_the_total_comes_after_every_status():
+    assert figure_keys(True) == [
+        "instances",
+        "running",
+        "stopped",
+        "pending",
+        "stopping",
+        "terminating",
+        "unknown",
+        "total",
+        "cost",
+        "share",
+    ]
+    assert figure_keys(False, ("pending", "running")) == [
+        "instances",
+        "running",
+        "pending",
+        "total",
+        "share",
+    ]
+    # A status counted alone is the total
+    assert figure_keys(False, ("pending",)) == ["instances", "total", "share"]
+
+
+def test_a_rows_cells_follow_the_figure_keys():
+    row = {
+        "namespace": "a",
+        "instances": 1,
+        "seconds": {"running": 60, "pending": 120, "total": 180},
+        "share": {"hours": 1.0},
+    }
+    cells = row_cells(row, ["namespace"], False)
+    keys = figure_keys(False)
+    assert cells[1 + keys.index("pending")] == "0:02"
+    assert cells[1 + keys.index("total")] == "0:03"

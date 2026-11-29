@@ -13,6 +13,7 @@ The user-visible changes in each release of the YellowDog CLI, the newest first.
 - **A long breadcrumb no longer widens the Usage Explorer's window**: a long crumb is shortened, named whole in its tooltip, and where the trail has no room its middle levels gather behind **…**, whose menu goes back to them.
 - **The Usage Explorer drills into several rows together**: select them and right-click one for **Drill Into** or **Filter to** their values, shown as one crumb. The crumb names a few and counts the rest; its tooltip and the PDF report's **Within** line name every one, the PDF wrapping the line as long as it needs. The key stays in **Total by** and as a column of the Instances, and **Find** on it searches the values chosen.
 - **The Usage Explorer's Export menu saves the report's zip** as the Platform sent it (**Save Report Zip…**), and its Window has a **This week** preset, from Monday in UTC.
+- **The Usage Explorer's Total column follows every status column**, the pending, stopping, terminating and unknown times shown included, with the cost and share after it.
 - **A Statuses menu in the Usage Explorer** chooses the statuses whose time is counted (`yd usage --status`), leaving out Instances with no time in any of them; the PDF report says what it counts. Without **Running** no cost is estimated, and a note says why.
 - **Cancel & Abort is an Abort Tasks checkbox beside Cancel Work Requirements**, saving a row of the window: with it ticked, Cancel Work Requirements also aborts the running tasks, confirmed as Cancel & Abort was.
 

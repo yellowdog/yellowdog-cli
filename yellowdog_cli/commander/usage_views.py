@@ -43,6 +43,7 @@ __all__ = [
     "drill",
     "drill_rows",
     "eligible_keys",
+    "figure_keys",
     "heading",
     "narrowed",
     "narrowed_rows",
@@ -102,6 +103,8 @@ _RELATIVE_PRESETS = {
 
 # The seconds columns after Total, hidden until asked for, in the order shown
 _OTHER_STATE_KEYS = ("pending", "stopping", "terminating", "unknown")
+# The statuses' columns in the order shown, running and stopped first
+_STATUS_ORDER = ("running", "stopped", *_OTHER_STATE_KEYS)
 
 
 # How a fixed time is written in --from and --until: UTC, to the minute, as
@@ -557,40 +560,48 @@ def command_line(arguments: list[str]) -> str:
     return " ".join(["yd usage", *(shlex.quote(a) for a in shown)])
 
 
+def figure_keys(cost: bool, statuses: tuple[str, ...] | None = None) -> list[str]:
+    """
+    The figure columns in the order shown: the Instances, each status's time
+    (running and stopped first), then the total, the cost when asked for and
+    the share; of the statuses, only those 'statuses' names where it is
+    given (those the document counted), and none where it names one alone,
+    whose time is the total.
+    """
+    counted = set(statuses) if statuses is not None else None
+    if counted is not None and len(counted) == 1:
+        counted = set()
+    keys = ["instances"]
+    keys += [key for key in _STATUS_ORDER if counted is None or key in counted]
+    keys.append("total")
+    if cost:
+        keys.append("cost")
+    keys.append("share")
+    return keys
+
+
 def row_cells(
     row: dict, by: list[str], cost: bool, statuses: tuple[str, ...] | None = None
 ) -> list[str]:
     """
     A row's cell texts, as `yd usage` writes them: the `--by` keys' values,
-    Instances, the running, stopped and total times, the cost when asked for,
-    its share of the total (share_text()), then the pending, stopping,
-    terminating and unknown times; of the statuses, only those 'statuses'
-    names where it is given (those the document counted), and none where it
-    names one alone, whose time is the total.
+    then a cell per figure_keys(), the share as share_text() gives it.
     """
     seconds = row.get("seconds", {})
-    counted = set(statuses) if statuses is not None else None
-    if counted is not None and len(counted) == 1:
-        counted = set()
     cells = [str(row.get(key, "-")) for key in by]
-    cells.append(f"{row.get('instances', 0):,}")
-    cells += [
-        duration_text(seconds.get(key, 0))
-        for key in ("running", "stopped", "total")
-        if key == "total" or counted is None or key in counted
-    ]
-    if cost:
-        cells.append(
-            cost_text_of(
-                row.get("estimatedCost"), row.get("unpricedRunningHours", 0) > 0
+    for key in figure_keys(cost, statuses):
+        if key == "instances":
+            cells.append(f"{row.get('instances', 0):,}")
+        elif key == "cost":
+            cells.append(
+                cost_text_of(
+                    row.get("estimatedCost"), row.get("unpricedRunningHours", 0) > 0
+                )
             )
-        )
-    cells.append(share_text(row, cost))
-    cells += [
-        duration_text(seconds.get(key, 0))
-        for key in _OTHER_STATE_KEYS
-        if counted is None or key in counted
-    ]
+        elif key == "share":
+            cells.append(share_text(row, cost))
+        else:
+            cells.append(duration_text(seconds.get(key, 0)))
     return cells
 
 
