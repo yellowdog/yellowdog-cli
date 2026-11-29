@@ -95,6 +95,7 @@ from yellowdog_cli.commander.output_pane import (
     copy_to_clipboard,
 )
 from yellowdog_cli.commander.processes import child_process
+from yellowdog_cli.commander.usage_breadcrumb import CRUMB_SEPARATOR, Breadcrumb
 from yellowdog_cli.commander.usage_pdf import write_pdf
 from yellowdog_cli.commander.usage_report_layout import (
     NO_INSTANCES,
@@ -455,8 +456,6 @@ CUSTOM_PRESET = "Custom"
 BACK_TEXT = "\u2039 Back"
 FORWARD_TEXT = "Forward \u203a"
 ALL_NAMESPACES = "All namespaces"
-# A single right-pointing angle quotation mark, spaced
-CRUMB_SEPARATOR = " \u203a "
 OVERLAY_TICK_MS = 1000
 OVERLAY_ALPHA = 190
 # The table's inset from its frame's left and top edges, in pixels
@@ -1085,9 +1084,8 @@ class UsageExplorer(QDialog):
         self._forward.setToolTip("Forward to the level Back left")
         self._forward.clicked.connect(self._step_forward)
         self._forward.setEnabled(False)
-        self._crumbs = QHBoxLayout()
-        self._crumbs.setSpacing(6)
-        self._crumb_buttons: list[QToolButton] = []
+        self._breadcrumb = Breadcrumb(self)
+        self._breadcrumb.clicked.connect(self._crumb_clicked)
         # A menu of the keys this level may total by, each ticked or not;
         # Find: the level's rows whose first key holds the text (--where)
         self._find = QLineEdit(self)
@@ -1359,9 +1357,9 @@ class UsageExplorer(QDialog):
         crumb_row = QHBoxLayout()
         crumb_row.addWidget(self._back)
         crumb_row.addWidget(self._forward)
-        crumb_row.addLayout(self._crumbs)
-        crumb_row.addStretch(1)
-        crumb_row.addWidget(self._find, 1)
+        # The breadcrumb takes the row's spare width, Find no more than it needs
+        crumb_row.addWidget(self._breadcrumb, 1)
+        crumb_row.addWidget(self._find)
         crumb_row.addWidget(QLabel("Total by:", self))
         crumb_row.addWidget(self._total_by)
         crumb_row.addWidget(self._columns)
@@ -2747,25 +2745,7 @@ class UsageExplorer(QDialog):
             self._notes.setStyleSheet("QTextEdit { background: transparent; }")
 
     def _show_breadcrumb(self, levels: tuple[Level, ...]) -> None:
-        while self._crumbs.count():
-            item = self._crumbs.takeAt(0)
-            widget = item.widget() if item is not None else None
-            if widget is not None:
-                widget.deleteLater()
-        self._crumb_buttons = []
-        for depth, level in enumerate(levels):
-            if depth:
-                self._crumbs.addWidget(QLabel(CRUMB_SEPARATOR.strip(), self))
-            if depth == len(levels) - 1:
-                self._crumbs.addWidget(QLabel(level.label, self))
-                continue
-            button = QToolButton(self)
-            button.setText(level.label)
-            button.setAutoRaise(True)
-            button.setToolTip("Back to this level")
-            button.clicked.connect(partial(self._crumb_clicked, depth))
-            self._crumbs.addWidget(button)
-            self._crumb_buttons.append(button)
+        self._breadcrumb.set_levels([level.label for level in levels])
         self._back.setEnabled(len(levels) > 1)
         self._forward.setEnabled(bool(self._forward_levels))
         self._show_total_by(levels)

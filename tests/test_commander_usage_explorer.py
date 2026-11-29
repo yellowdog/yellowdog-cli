@@ -12,6 +12,7 @@ import os
 import re
 import sys
 import time
+from dataclasses import replace
 
 import gui_harness
 import pytest
@@ -48,6 +49,10 @@ from yellowdog_cli.commander.output_pane import (
     TABLE_OUTLINE_RGB_DARK,
     TABLE_OUTLINE_RGB_LIGHT,
 )
+from yellowdog_cli.commander.usage_breadcrumb import (
+    CRUMB_LABEL_CHARS,
+    CRUMB_MIN_CHARS,
+)
 from yellowdog_cli.commander.usage_explorer import (
     CRUMB_SEPARATOR,
     DARK_SEPARATOR_STYLE,
@@ -71,6 +76,7 @@ from yellowdog_cli.commander.usage_table import DURATION_HEADING, STATUS_COLUMNS
 from yellowdog_cli.commander.usage_views import (
     KEY_VALUE_SEPARATOR,
     USAGE_GROUP_KEYS,
+    Level,
     heading,
 )
 
@@ -685,7 +691,7 @@ def test_the_breadcrumb_steps_back_to_the_same_view(explorer, children):
     settle(explorer)
     assert explorer.breadcrumb_text() == f"All{CRUMB_SEPARATOR}team-render"
     assert explorer._back.isEnabled()
-    explorer._crumb_buttons[0].click()
+    explorer._breadcrumb.buttons[0].click()
     settle(explorer)
     args = usage_args(children)
     assert wheres(args) == []
@@ -2780,7 +2786,7 @@ def test_forward_reenters_the_levels_a_crumb_left_one_at_a_time(explorer, childr
         double_click_row(explorer, 0)
         settle(explorer)
     deepest = explorer.breadcrumb_text()
-    explorer._crumb_buttons[0].click()
+    explorer._breadcrumb.buttons[0].click()
     settle(explorer)
     explorer._forward.click()
     settle(explorer)
@@ -3038,3 +3044,83 @@ def test_a_reports_zip_that_cannot_be_saved_is_said(explorer, tmp_path, monkeypa
     assert not (tmp_path / "saved.zip").exists()
     assert "Could not save the usage report's zip" in explorer.log_lines[-1]
     assert "Could not save the usage report's zip" in explorer._notes.toPlainText()
+
+
+LONG_TRAIL = (
+    Level(("namespace",)),
+    Level(("cr",), (("namespace", "x"),), "image-processing-production-eu-west"),
+    Level(
+        ("instance-type",),
+        (("cr", "x"),),
+        "thumbnails-nightly-render-batch-2026-11-28-overnight-run",
+    ),
+    Level(("instance-id",), (("instance-type", "x"),), "g4dn.xlarge, p3.2xlarge"),
+)
+
+
+def test_a_longer_breadcrumb_never_widens_the_window(explorer):
+    # A trail asks for its first crumb, '…' and CRUMB_MIN_CHARS of the level
+    # shown, however long its labels: three times as long asks for no more
+    explorer._show_breadcrumb(LONG_TRAIL)
+    QApplication.processEvents()
+    width = explorer.minimumSizeHint().width()
+    longer = (
+        LONG_TRAIL[0],
+        *(replace(level, label=level.label * 3) for level in LONG_TRAIL[1:]),
+    )
+    explorer._show_breadcrumb(longer)
+    QApplication.processEvents()
+    assert explorer.minimumSizeHint().width() == width
+
+
+def test_the_level_shown_stays_in_sight_at_the_narrowest(explorer):
+    explorer._show_breadcrumb(LONG_TRAIL)
+    explorer.resize(explorer.minimumSizeHint().width(), 640)
+    QApplication.processEvents()
+    bar = explorer._breadcrumb
+    assert bar.buttons[0].isVisible() and bar.more.isVisible()
+    assert bar.current.isVisible()
+    assert len(bar.current.text()) >= CRUMB_MIN_CHARS
+    assert LONG_TRAIL[-1].label in bar.current.toolTip()
+
+
+def test_a_long_crumb_is_shortened_and_named_whole_in_its_tooltip(explorer):
+    explorer._show_breadcrumb(LONG_TRAIL)
+    button = explorer._breadcrumb.buttons[2]
+    assert len(button.text()) == CRUMB_LABEL_CHARS
+    assert "…" in button.text()
+    assert LONG_TRAIL[2].label in button.toolTip()
+
+
+def test_a_breadcrumb_too_long_for_the_window_hides_its_middle(explorer, children):
+    explorer.resize(600, 640)
+    explorer._show_breadcrumb(LONG_TRAIL)
+    QApplication.processEvents()
+    bar = explorer._breadcrumb
+    assert bar.buttons[0].isVisible()  # All
+    assert bar.current.isVisible()  # where you are
+    assert bar.more.isVisible()
+    hidden = [b for b in bar.buttons if not b.isVisible()]
+    assert hidden
+    # The levels hidden are one click away, named whole, in order
+    actions = bar.more.menu().actions()
+    assert [a.text() for a in actions] == [
+        LONG_TRAIL[bar.buttons.index(b)].label for b in hidden
+    ]
+    explorer.resize(1600, 640)
+    QApplication.processEvents()
+    assert not bar.more.isVisible()
+    assert all(b.isVisible() for b in bar.buttons)
+
+
+def test_a_hidden_level_is_gone_back_to_from_the_more_menu(explorer):
+    bar = explorer._breadcrumb
+    clicked: list[int] = []
+    bar.clicked.connect(clicked.append)
+    explorer.resize(600, 640)
+    bar.set_levels(["All", "a" * 40, "b" * 40, "c" * 40])
+    QApplication.processEvents()
+    actions = bar.more.menu().actions()
+    assert actions[0].text() == "a" * 40
+    actions[0].trigger()
+    assert clicked == [1]

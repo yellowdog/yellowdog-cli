@@ -30,6 +30,7 @@ from yellowdog_cli.commander.usage_views import (
     preset_window,
     row_cells,
     row_count_text,
+    shown_crumbs,
     sort_order,
     toggled_by,
     view_args,
@@ -486,3 +487,18 @@ def test_a_key_of_several_filters_to_the_selected_rows_values():
     assert levels[-1] == Level(
         ("region",), (("provider", "aws"), ("provider", "gcp")), "aws, gcp"
     )
+
+
+def test_a_breadcrumb_that_fits_shows_every_crumb():
+    assert shown_crumbs([30, 100, 100, 80], 20, 310) == [0, 1, 2, 3]
+
+
+def test_a_breadcrumb_too_long_keeps_its_ends_and_the_crumbs_before_the_last():
+    # 30 + 20 (the more button) + 80 leaves room for one of the 100s: the
+    # one nearest the end
+    assert shown_crumbs([30, 100, 100, 80], 20, 250) == [0, 2, 3]
+
+
+def test_a_breadcrumb_with_no_room_still_shows_its_ends():
+    assert shown_crumbs([30, 100, 100, 80], 20, 50) == [0, 3]
+    assert shown_crumbs([30, 80], 20, 50) == [0, 1]

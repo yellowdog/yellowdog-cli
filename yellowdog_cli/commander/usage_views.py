@@ -48,6 +48,7 @@ __all__ = [
     "row_count_text",
     "share_basis",
     "share_text",
+    "shown_crumbs",
     "sort_order",
     "toggled_by",
     "view_args",
@@ -518,3 +519,21 @@ def share_text(row: dict, cost: bool) -> str:
     """
     share = (row.get("share") or {}).get(share_basis(cost))
     return f"{share * 100:.1f}%" if isinstance(share, int | float) else "-"
+
+
+def shown_crumbs(widths: list[int], more: int, room: int) -> list[int]:
+    """
+    The crumbs a breadcrumb of these widths shows in the room it has: every
+    one where they fit, else the first and the last, and as many before the
+    last as fit beside a button 'more' wide standing for the rest.
+    """
+    if len(widths) <= 2 or sum(widths) <= room:
+        return list(range(len(widths)))
+    shown = {0, len(widths) - 1}
+    used = widths[0] + widths[-1] + more
+    for depth in range(len(widths) - 2, 0, -1):
+        if used + widths[depth] > room:
+            break
+        used += widths[depth]
+        shown.add(depth)
+    return sorted(shown)

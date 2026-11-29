@@ -626,6 +626,8 @@ Everything else is as in Commander: the explorer's own preferences are shared wi
 
 **Several rows together.** Select several rows (Shift- or Cmd/Ctrl-click) and right-click one of them: **Drill Into** shows them together, as one crumb naming their values (`team-render, team-sim`), and **Filter to** keeps the selected rows' values of the column clicked. Where a level is totalled by several keys, only **Filter to** is offered, since each key's values matched separately would take in rows you did not select. A key filtered to several values is not offered in **Total by** beneath, as one drilled into is not.
 
+**A long breadcrumb.** A crumb longer than 24 characters is shortened in the middle, and named whole in its tooltip. Where the trail still has no room, its middle levels are gathered behind **…**, whose menu goes back to any of them: **All** and the level you are on always show, the level you are on shortened further if it must be.
+
 **Copying.** Cmd/Ctrl+C copies the selected cells as tab-separated text, with their headings. Esc does nothing in this window; close it with its own close button.
 
 **The Properties field.** `yd usage` takes `--property` but not `-v`, and the explorer has its own Namespace control, so the Namespace and Tag fields at the top of Commander and the Variables field are not passed. A Properties field that cannot be split refuses the button, and fails a run of an open window visibly in its notes line, running nothing.
