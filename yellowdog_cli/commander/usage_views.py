@@ -17,10 +17,12 @@ from yellowdog_cli.utils.command_registry import (
 )
 from yellowdog_cli.utils.shell_command import shell_command
 from yellowdog_cli.utils.usage_text import (
+    SHOWN_STATUS_ORDER,
     cost_text_of,
     duration_text,
     heading,
     report_time,
+    share_text_of,
 )
 
 __all__ = [
@@ -102,10 +104,8 @@ _RELATIVE_PRESETS = {
     "Last 30 days": "30 days ago",
 }
 
-# The seconds columns after Total, hidden until asked for, in the order shown
-_OTHER_STATE_KEYS = ("pending", "stopping", "terminating", "unknown")
-# The statuses' columns in the order shown, running and stopped first
-_STATUS_ORDER = ("running", "stopped", *_OTHER_STATE_KEYS)
+# The statuses' columns in the order shown, yd usage's own
+_STATUS_ORDER = SHOWN_STATUS_ORDER
 
 
 # How a fixed time is written in --from and --until: UTC, to the minute, as
@@ -646,8 +646,7 @@ def share_text(row: dict, cost: bool) -> str:
     A row's share of the total as a percentage to one place, '-' where it
     has none (nothing to share, or nothing priced).
     """
-    share = (row.get("share") or {}).get(share_basis(cost))
-    return f"{share * 100:.1f}%" if isinstance(share, int | float) else "-"
+    return share_text_of((row.get("share") or {}).get(share_basis(cost)))
 
 
 def shown_crumbs(widths: list[int], more: int, room: int) -> list[int]:
