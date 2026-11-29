@@ -5,6 +5,7 @@ text. Commander groups and adds up nothing itself: every figure shown is the
 CLI's, read from its `--json` document.
 """
 
+import fnmatch
 import re
 import shlex
 from dataclasses import dataclass
@@ -294,11 +295,24 @@ def view_args(scope: Scope, levels: list[Level], refresh: bool = False) -> list[
     if scope.namespace:
         args += ["-n", scope.namespace]
     args += ["--by", ",".join(current.by)]
-    for level in levels:
-        for key, value in level.filters:
+    values = _filter_values(levels)
+    match_key = current.by[0] if current.match else None
+    pattern = f"*{glob_literal(current.match)}*".casefold()
+    if match_key in values:
+        # Find among the values chosen, as yd usage would match them: a
+        # pattern beside them would be matched instead of them, widening
+        values[match_key] = [
+            value
+            for value in values[match_key]
+            if fnmatch.fnmatchcase(value.casefold(), pattern)
+        ]
+    for key, chosen in values.items():
+        # None left: '' is no Instance's value ('-' stands for none), so the
+        # view is empty
+        for value in chosen or [""]:
             args += ["--where", f"{key}=={value}"]
-    if current.match:
-        args += ["--where", f"{current.by[0]}=*{glob_literal(current.match)}*"]
+    if current.match and match_key not in values:
+        args += ["--where", f"{match_key}=*{glob_literal(current.match)}*"]
     if current.sort:
         args += ["--sort", ",".join(current.sort)]
         if current.reverse:
@@ -312,12 +326,35 @@ def view_args(scope: Scope, levels: list[Level], refresh: bool = False) -> list[
     return args
 
 
+def _filter_values(levels: list[Level] | tuple[Level, ...]) -> dict[str, list[str]]:
+    """
+    Each filtered key's values, in the order first given: within a level
+    any of its values (several rows drilled into together), across levels
+    those every level allows, so that drilling into one of several values
+    shows that one alone. yd usage matches any of a key's '--where'
+    patterns, so the levels are combined here rather than by it.
+    """
+    values: dict[str, list[str]] = {}
+    for level in levels:
+        level_values: dict[str, list[str]] = {}
+        for key, value in level.filters:
+            level_values.setdefault(key, []).append(value)
+        for key, chosen in level_values.items():
+            values[key] = (
+                [value for value in values[key] if value in chosen]
+                if key in values
+                else chosen
+            )
+    return values
+
+
 def _fixed_keys(levels: list[Level] | tuple[Level, ...]) -> set[str]:
     """
-    The keys the breadcrumb's filters fix, to one value or to several rows'
-    (a creator by its ID fixing its name too).
+    The keys the breadcrumb's filters decide, to one value (a creator by its
+    ID deciding its name too); a key filtered to several values is not, so
+    it may be totalled by, and shown at the Instance level.
     """
-    fixed = {key for level in levels for key, _ in level.filters}
+    fixed = {key for key, chosen in _filter_values(levels).items() if len(chosen) <= 1}
     if "creator-id" in fixed:
         fixed.add("creator")
     return fixed
@@ -437,10 +474,12 @@ def drill_rows(levels: list[Level], rows: list[dict]) -> list[Level] | None:
         shown.append(label)
         named.append(full)
     fixed = _fixed_keys([*levels, Level(current.by, tuple(filters))])
-    fixed.update(current.by)
+    # The next key down the path is never one of the rows' own keys, even
+    # one of several values
+    passed = fixed | set(current.by)
     places = [DRILL_PATH.index(key) for key in current.by if key in DRILL_PATH]
     after = max(places) + 1 if places else 0
-    next_by = next((key for key in DRILL_PATH[after:] if key not in fixed), None)
+    next_by = next((key for key in DRILL_PATH[after:] if key not in passed), None)
     # The path's end, the Instance level: ticked with the keys that say what
     # each Instance was, less those the filters fix
     by = (

@@ -447,8 +447,8 @@ def test_several_rows_drill_into_their_values_together():
     assert [
         arg for arg in view_args(Scope("a", "b", None, False), levels) if "==" in arg
     ] == ["namespace==team-render", "namespace==team-sim"]
-    # The key filtered stays out of Total by, as one drilled into does
-    assert "namespace" not in eligible_keys(levels)
+    # A key of several values may still be totalled by, as it is not decided
+    assert "namespace" in eligible_keys(levels)
 
 
 def test_many_rows_drilled_into_are_named_by_the_first_and_a_count():
@@ -523,3 +523,69 @@ def test_a_level_of_one_value_is_described_by_its_label():
     levels = drill([Level(("namespace",))], {"namespace": "team-render"})
     assert levels is not None
     assert levels[-1].description == levels[-1].label == "team-render"
+
+
+def wheres_of(levels) -> list[str]:
+    args = view_args(Scope("a", "b", None, False), levels)
+    return [args[i + 1] for i, arg in enumerate(args) if arg == "--where"]
+
+
+def test_a_key_drilled_into_one_value_is_decided():
+    levels = drill([Level(("namespace",))], {"namespace": "team-render"})
+    assert levels is not None
+    assert "namespace" not in eligible_keys(levels)
+
+
+def test_the_instance_level_keeps_a_key_of_several_values():
+    rows = [{"instance-type": t} for t in ("m7g.16xlarge", "m8g.16xlarge")]
+    levels = drill_rows([Level(("instance-type",))], rows)
+    assert levels is not None
+    assert levels[-1].leaf
+    assert "instance-type" in levels[-1].by
+    one = drill_rows([Level(("instance-type",))], rows[:1])
+    assert one is not None and "instance-type" not in one[-1].by
+
+
+def test_drilling_into_one_of_several_values_shows_that_one_alone():
+    rows = [{"namespace": "team-a"}, {"namespace": "team-b"}]
+    levels = drill_rows([Level(("namespace",))], rows)
+    assert levels is not None
+    # Totalled by the namespace again, then one of them drilled into
+    regrouped = [*levels[:-1], replace(levels[-1], by=("namespace",))]
+    deeper = drill(regrouped, {"namespace": "team-a"})
+    assert deeper is not None
+    assert wheres_of(deeper) == ["namespace==team-a"]
+    assert "namespace" not in eligible_keys(deeper)
+
+
+def test_find_narrows_a_key_of_several_values_never_widens_it():
+    levels = [
+        Level(("namespace",)),
+        Level(
+            ("namespace",),
+            tuple(("namespace", n) for n in ("team-a", "team-b", "other")),
+            "team-a, team-b and 1 more",
+            match="TEAM",
+        ),
+    ]
+    # Matched as yd usage matches '*team*': in any case
+    assert wheres_of(levels) == ["namespace==team-a", "namespace==team-b"]
+
+
+def test_find_matching_none_of_several_values_matches_nothing():
+    levels = [
+        Level(("namespace",)),
+        Level(
+            ("namespace",),
+            (("namespace", "team-a"), ("namespace", "team-b")),
+            "team-a, team-b",
+            match="zzz",
+        ),
+    ]
+    # No Instance's value is empty ('-' stands for none)
+    assert wheres_of(levels) == ["namespace=="]
+
+
+def test_find_on_a_key_with_no_filter_is_a_pattern():
+    levels = [Level(("namespace",), match="team")]
+    assert wheres_of(levels) == ["namespace=*team*"]

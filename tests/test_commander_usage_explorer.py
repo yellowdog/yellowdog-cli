@@ -3150,3 +3150,11 @@ def test_a_crumb_of_several_values_names_every_one_in_its_tooltip(explorer):
     )
     explorer._show_breadcrumb((Level(("namespace",)), many, LONG_TRAIL[-1]))
     assert "team-a, team-b, team-c, team-d" in explorer._breadcrumb.buttons[1].toolTip()
+
+
+def test_a_key_drilled_into_with_several_values_may_be_totalled_by(explorer, children):
+    select_rows(explorer, [0, 1])
+    row_menu(explorer, 0)["Drill Into 'team-render, team-sim'"].trigger()
+    settle(explorer)
+    offered = [a.text() for a in explorer._total_by.menu().actions()]
+    assert "Namespace" in offered
