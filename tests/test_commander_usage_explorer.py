@@ -44,6 +44,7 @@ from yellowdog_cli.commander.usage_explorer import (
     DARK_SEPARATOR_STYLE,
     EXPORTED_PDF_LOG,
     KEPT_SEPARATOR,
+    NAMESPACE_BOX_CHARS,
     SETTING_EXPLORER_COST,
     SETTING_EXPLORER_EXPORT_TOTAL,
     SETTING_EXPLORER_FONT_SIZE,
@@ -2892,3 +2893,48 @@ def test_an_empty_view_counts_no_rows(explorer, children):
     explorer._refresh.click()
     settle(explorer)
     assert not explorer._row_count.isVisible()
+
+
+def _right_edge(explorer, widget) -> int:
+    return widget.mapTo(explorer, QPoint(widget.width(), 0)).x()
+
+
+def test_the_namespace_box_is_sized_for_a_namespace_not_the_row(explorer):
+    box = explorer._namespace
+    width = box.width()
+    assert width >= box.fontMetrics().horizontalAdvance("x" * NAMESPACE_BOX_CHARS)
+
+    # A wider window widens the gap before Refresh, never the box
+    explorer.resize(1600, 640)
+    QApplication.processEvents()
+    assert box.width() == width
+
+
+def test_refresh_lines_up_under_kept_reports(explorer):
+    assert _right_edge(explorer, explorer._refresh) == _right_edge(
+        explorer, explorer._kept
+    )
+
+
+def test_the_namespace_list_opens_wide_enough_for_the_longest(explorer):
+    longest = "n" * 60
+    explorer._on_namespaces(
+        RunResult(
+            request=0,
+            document=[{"namespace": "team-render"}, {"namespace": longest}],
+            exit_code=0,
+            error="",
+            arguments=[],
+        )
+    )
+    view = explorer._namespace.view()
+    assert view.minimumWidth() >= view.fontMetrics().horizontalAdvance(longest)
+
+
+def test_a_namespace_too_long_for_the_box_is_named_in_its_tooltip(explorer):
+    box = explorer._namespace
+    longest = "n" * 60
+    box.setCurrentText(longest)
+    assert longest in box.toolTip()
+    box.setCurrentText("team-render")
+    assert "team-render" not in box.toolTip()

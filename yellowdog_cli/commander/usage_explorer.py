@@ -145,6 +145,11 @@ CALENDAR_ICON_SIZE = 16
 CALENDAR_ICON_LIGHT = "#5a5a5a"
 CALENDAR_ICON_DARK = "#c8c8c8"
 
+# The Namespace box's width in characters, a typical namespace's (one may
+# have 60): its list opens as wide as the longest, and the box scrolls
+NAMESPACE_BOX_CHARS = 30
+NAMESPACE_TOOLTIP = "The namespace to report on, or all of them"
+
 # The longest a value is named in a row's right-click menu, longer ones
 # shortened in the middle
 MENU_VALUE_CHARS = 40
@@ -1029,8 +1034,15 @@ class UsageExplorer(QDialog):
         self._namespace.setEditable(True)
         self._namespace.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         self._namespace.addItem(ALL_NAMESPACES)
-        self._namespace.setToolTip("The namespace to report on, or all of them")
-        self._namespace.setMinimumContentsLength(16)
+        self._namespace.setToolTip(NAMESPACE_TOOLTIP)
+        self._namespace.currentTextChanged.connect(self._name_long_namespace)
+        self._namespace.setMinimumContentsLength(NAMESPACE_BOX_CHARS)
+        self._namespace.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self._namespace.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
+        )
         self._namespace.activated.connect(lambda *_: self._namespace_chosen())
         line_edit = self._namespace.lineEdit()
         if line_edit is not None:
@@ -1041,7 +1053,10 @@ class UsageExplorer(QDialog):
         self._cost.setToolTip("Estimate each row's cost from list prices (--cost)")
         self._cost.clicked.connect(self._cost_toggled)
         self._refresh = QPushButton("Refresh", self)
-        self._refresh.setToolTip("Fetch the usage report again (--refresh)")
+        self._refresh.setToolTip(
+            "Fetch the usage report again, bringing a window that ends now up to"
+            " the present (--refresh)"
+        )
         self._refresh.setAutoDefault(False)
         self._refresh.clicked.connect(lambda: self._resolve(refresh=True))
 
@@ -1319,8 +1334,10 @@ class UsageExplorer(QDialog):
         window_row.addWidget(self._kept)
         scope_row = QHBoxLayout()
         scope_row.addWidget(QLabel("Namespace:", self))
-        scope_row.addWidget(self._namespace, 1)
+        scope_row.addWidget(self._namespace)
         scope_row.addWidget(self._cost)
+        # Refresh at the right, beneath Kept Reports
+        scope_row.addStretch(1)
         scope_row.addWidget(self._refresh)
         crumb_row = QHBoxLayout()
         crumb_row.addWidget(self._back)
@@ -2616,6 +2633,33 @@ class UsageExplorer(QDialog):
         self._namespace.addItems([ALL_NAMESPACES, *names])
         self._namespace.setCurrentText(text)
         self._namespace.blockSignals(False)
+        self._fit_namespace_list()
+
+    def _name_long_namespace(self, text: str) -> None:
+        """
+        Name a namespace too long for the box in its tooltip, in full.
+        """
+        box = self._namespace
+        line_edit = box.lineEdit()
+        room = line_edit.width() if line_edit is not None else box.width()
+        fits = box.fontMetrics().horizontalAdvance(text) <= room
+        box.setToolTip(NAMESPACE_TOOLTIP if fits else f"{NAMESPACE_TOOLTIP}\n\n{text}")
+
+    def _fit_namespace_list(self) -> None:
+        """
+        Open the Namespace list as wide as its longest namespace, which the
+        box, a typical namespace's width (NAMESPACE_BOX_CHARS), may not show
+        whole.
+        """
+        view = self._namespace.view()
+        if view is None:
+            return
+        scroll_bar = view.verticalScrollBar()
+        view.setMinimumWidth(
+            view.sizeHintForColumn(0)
+            + 2 * view.frameWidth()
+            + (scroll_bar.sizeHint().width() if scroll_bar is not None else 0)
+        )
 
     # Showing ----------------------------------------------------------------
 
