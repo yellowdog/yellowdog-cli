@@ -38,9 +38,11 @@ __all__ = [
     "day_of",
     "day_start_text",
     "drill",
+    "drill_rows",
     "eligible_keys",
     "heading",
     "narrowed",
+    "narrowed_rows",
     "preset_window",
     "row_cells",
     "row_count_text",
@@ -56,6 +58,9 @@ DRILL_PATH: tuple[str, ...] = ("namespace", "cr", "instance-type", "instance-id"
 
 # Between a multi-key row's values in its crumb (a spaced middle dot)
 KEY_VALUE_SEPARATOR = " \u00b7 "
+
+# A crumb of several values of a key names this many, and counts the rest
+LABEL_VALUES_NAMED = 2
 
 # The key that makes a level the Instance level, the last
 INSTANCE_LEVEL = "instance-id"
@@ -75,6 +80,7 @@ PRESETS: tuple[str, ...] = (
     "Last 24 hours",
     "Last 7 days",
     "Last 30 days",
+    "This week",
     "This month",
     "Last month",
 )
@@ -167,11 +173,15 @@ def window_time(iso: str) -> str:
 def preset_window(preset: str, now: datetime) -> tuple[str, str]:
     """
     The `--from` and `--until` texts of a preset: relative for the last hours
-    or days, UTC calendar months for this and last month.
+    or days, the UTC week from Monday for this week, UTC calendar months for
+    this and last month.
     """
     if preset in _RELATIVE_PRESETS:
         return _RELATIVE_PRESETS[preset], "now"
     now = now.astimezone(timezone.utc)
+    if preset == "This week":
+        monday = now.date() - timedelta(days=now.weekday())
+        return day_start_text(monday), "now"
     if preset == "This month":
         return _month_start(now.year, now.month), "now"
     if preset == "Last month":
@@ -293,8 +303,8 @@ def view_args(scope: Scope, levels: list[Level], refresh: bool = False) -> list[
 
 def _fixed_keys(levels: list[Level] | tuple[Level, ...]) -> set[str]:
     """
-    The keys the breadcrumb's filters fix to one value (a creator by its ID
-    fixing its name too).
+    The keys the breadcrumb's filters fix, to one value or to several rows'
+    (a creator by its ID fixing its name too).
     """
     fixed = {key for level in levels for key, _ in level.filters}
     if "creator-id" in fixed:
@@ -332,21 +342,54 @@ def _exact_filter(key: str, row: dict) -> tuple[str, str]:
     return key, str(row.get(key, ""))
 
 
+def values_label(values: list[str]) -> str:
+    """
+    A crumb naming several values of a key: each, or the first
+    LABEL_VALUES_NAMED and how many more.
+    """
+    if len(values) <= LABEL_VALUES_NAMED + 1:
+        return ", ".join(values)
+    named = ", ".join(values[:LABEL_VALUES_NAMED])
+    return f"{named} and {len(values) - LABEL_VALUES_NAMED} more"
+
+
+def _key_filters(key: str, rows: list[dict]) -> tuple[list[tuple[str, str]], str]:
+    """
+    The exact filters matching the rows' values of a key, each value once in
+    the rows' order (yd usage matching any of a key's), and its crumb.
+    """
+    filters: list[tuple[str, str]] = []
+    shown: list[str] = []
+    for row in rows:
+        filter_ = _exact_filter(key, row)
+        if filter_ not in filters:
+            filters.append(filter_)
+            shown.append(str(row.get(key, filter_[1])))
+    return filters, values_label(shown)
+
+
 def narrowed(levels: list[Level], key: str, row: dict) -> list[Level]:
     """
-    The levels after filtering to a row's value of one key of several: a
-    level totalled by the others, filtered to that value, sorted as before
-    less that key.
+    The levels after filtering to a row's value of one key of several.
+    """
+    return narrowed_rows(levels, key, [row])
+
+
+def narrowed_rows(levels: list[Level], key: str, rows: list[dict]) -> list[Level]:
+    """
+    The levels after filtering to the rows' values of one key of several: a
+    level totalled by the others, filtered to those values, sorted as
+    before less that key.
     """
     current = levels[-1]
-    filter_ = _exact_filter(key, row)
+    filters, label = _key_filters(key, rows)
     sort = tuple(k for k in current.sort if k != key)
     return [
         *levels,
         Level(
             tuple(k for k in current.by if k != key),
-            (filter_,),
-            str(row.get(key, filter_[1])),
+            tuple(filters),
+            label,
             sort=sort,
             reverse=current.reverse if sort else False,
         ),
@@ -355,20 +398,29 @@ def narrowed(levels: list[Level], key: str, row: dict) -> list[Level]:
 
 def drill(levels: list[Level], row: dict) -> list[Level] | None:
     """
-    The levels after drilling into a row: each of the row's keys as an
-    exact filter, and the next key down the default path, after the row's
-    keys and not fixed above, to total by. None at the Instance level, which
-    is a leaf. A creator is filtered by its ID.
+    The levels after drilling into a row.
+    """
+    return drill_rows(levels, [row])
+
+
+def drill_rows(levels: list[Level], rows: list[dict]) -> list[Level] | None:
+    """
+    The levels after drilling into rows: each of their keys as exact
+    filters, a key matching any of the rows' values, and the next key down
+    the default path, after the rows' keys and not fixed above, to total
+    by. None at the Instance level, which is a leaf, and for several rows of
+    several keys, whose values matched key by key would take in rows not
+    chosen. A creator is filtered by its ID.
     """
     current = levels[-1]
-    if current.leaf:
+    if current.leaf or (len(rows) > 1 and len(current.by) > 1):
         return None
     filters: list[tuple[str, str]] = []
     shown: list[str] = []
     for key in current.by:
-        filter_ = _exact_filter(key, row)
-        filters.append(filter_)
-        shown.append(str(row.get(key, filter_[1])))
+        key_filters, label = _key_filters(key, rows)
+        filters.extend(key_filters)
+        shown.append(label)
     fixed = _fixed_keys([*levels, Level(current.by, tuple(filters))])
     fixed.update(current.by)
     places = [DRILL_PATH.index(key) for key in current.by if key in DRILL_PATH]

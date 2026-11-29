@@ -20,7 +20,16 @@ import qt_guard
 qt_guard.require_qt()
 
 from PyQt6 import sip
-from PyQt6.QtCore import QDate, QObject, QPoint, QProcess, QRect, QSize, Qt
+from PyQt6.QtCore import (
+    QDate,
+    QItemSelectionModel,
+    QObject,
+    QPoint,
+    QProcess,
+    QRect,
+    QSize,
+    Qt,
+)
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPalette
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
@@ -1814,6 +1823,8 @@ def test_export_offers_raw_numbers_first_each_format_with_its_tick(explorer):
         "Save PDF Report…",
         "Portrait",
         "Landscape",
+        "",
+        "Save Report Zip…",
     ]
     # The Total row included unless unticked; portrait unless ticked
     assert explorer._export_total.isCheckable()
@@ -2938,3 +2949,92 @@ def test_a_namespace_too_long_for_the_box_is_named_in_its_tooltip(explorer):
     assert longest in box.toolTip()
     box.setCurrentText("team-render")
     assert "team-render" not in box.toolTip()
+
+
+def select_rows(explorer, rows: list[int]) -> None:
+    selection = explorer._table.selectionModel()
+    selection.clearSelection()
+    for row in rows:
+        selection.select(
+            explorer._model.index(row, 0), QItemSelectionModel.SelectionFlag.Select
+        )
+
+
+def test_several_rows_selected_are_drilled_into_together(explorer, children):
+    select_rows(explorer, [0, 1])
+    row_menu(explorer, 0)["Drill Into 'team-render, team-sim'"].trigger()
+    settle(explorer)
+    args = usage_args(children)
+    assert wheres(args) == ["namespace==team-render", "namespace==team-sim"]
+    assert value_of(args, "--by") == "cr"
+    assert explorer.breadcrumb_text() == f"All{CRUMB_SEPARATOR}team-render, team-sim"
+
+
+def test_a_row_outside_the_selection_is_drilled_into_alone(explorer):
+    select_rows(explorer, [1])
+    assert "Drill Into 'team-render'" in row_menu(explorer, 0)
+
+
+def test_the_total_row_selected_is_no_value_to_drill_into(explorer):
+    select_rows(explorer, [0, explorer._model.rowCount() - 1])
+    assert "Drill Into 'team-render'" in row_menu(explorer, 0)
+
+
+def test_a_key_of_several_filters_to_the_selected_rows_values(explorer, children):
+    def answer(command, args):
+        if value_of(args, "--by") == "namespace,region" and not wheres(args):
+            groups = [
+                group({"namespace": "team-render", "region": "eu"}, 1, 1.0, 0.0, 1.0),
+                group({"namespace": "team-sim", "region": "us"}, 1, 1.0, 0.0, 1.0),
+            ]
+            body = document(["namespace", "region"], groups)
+            return json.dumps(body), "", 0, 0
+        return usage_answer(command, args)
+
+    children.answer = answer
+    tick(explorer, "region")
+    settle(explorer)
+    select_rows(explorer, [0, 1])
+    menu = row_menu(explorer, 0, 1)
+    # Their keys' values matched key by key would take in rows not chosen
+    assert not any(text.startswith("Drill Into") for text in menu)
+    menu["Filter to 'eu, us'"].trigger()
+    settle(explorer)
+    args = usage_args(children)
+    assert value_of(args, "--by") == "namespace"
+    assert wheres(args) == ["region==eu", "region==us"]
+
+
+def save_zip_to(explorer, path, monkeypatch) -> list[dict]:
+    asked: list[dict] = []
+
+    def save_file(**kwargs):
+        asked.append(kwargs)
+        return None if path is None else str(path)
+
+    monkeypatch.setattr(explorer._file_dialogs, "save_file", save_file)
+    explorer._export_zip_action.trigger()
+    return asked
+
+
+def test_export_saves_the_reports_zip(explorer, tmp_path, monkeypatch):
+    kept = tmp_path / "kept" / "report.zip"
+    kept.parent.mkdir()
+    kept.write_bytes(b"the report")
+    explorer._shown_document["reportFile"] = str(kept)
+    target = tmp_path / "saved.zip"
+    asked = save_zip_to(explorer, target, monkeypatch)
+    assert target.read_bytes() == b"the report"
+    # Named by the report's window
+    assert os.path.basename(asked[0]["directory"]) == (
+        "usage-report-20261118-1502-to-20261125-1502.zip"
+    )
+    assert explorer.log_lines[-1] == f"Saved the usage report's zip to '{target}'"
+
+
+def test_a_reports_zip_that_cannot_be_saved_is_said(explorer, tmp_path, monkeypatch):
+    explorer._shown_document["reportFile"] = str(tmp_path / "gone.zip")
+    save_zip_to(explorer, tmp_path / "saved.zip", monkeypatch)
+    assert not (tmp_path / "saved.zip").exists()
+    assert "Could not save the usage report's zip" in explorer.log_lines[-1]
+    assert "Could not save the usage report's zip" in explorer._notes.toPlainText()

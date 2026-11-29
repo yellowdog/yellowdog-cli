@@ -11,6 +11,7 @@ import codecs
 import csv
 import json
 import os
+import shutil
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -120,9 +121,10 @@ from yellowdog_cli.commander.usage_views import (
     day_of,
     day_start_text,
     drill,
+    drill_rows,
     eligible_keys,
     heading,
-    narrowed,
+    narrowed_rows,
     preset_window,
     row_count_text,
     sort_order,
@@ -438,6 +440,12 @@ EXPORT_PDF_NAME_FORMAT = "usage-%Y%m%d-%H%M%S.pdf"
 EXPORT_PDF_FILTER = "PDF files (*.pdf);;All files (*)"
 EXPORTED_PDF_LOG = "Saved the Usage Explorer's report to '{path}'"
 EXPORT_PDF_FAILED = "Could not save the report to '{path}': {error}"
+# The report's zip saved as the Platform sent it, named by its window
+EXPORT_ZIP_NAME = "usage-report-{start:%Y%m%d-%H%M}-to-{end:%Y%m%d-%H%M}.zip"
+EXPORT_ZIP_FALLBACK_NAME = "usage-report.zip"
+EXPORT_ZIP_FILTER = "Zip files (*.zip);;All files (*)"
+EXPORTED_ZIP_LOG = "Saved the usage report's zip to '{path}'"
+EXPORT_ZIP_FAILED = "Could not save the usage report's zip to '{path}': {error}"
 
 EXPLORER_SIZE = (1000, 640)
 # A new scope's first level: every namespace, totalled by namespace
@@ -1230,7 +1238,7 @@ class UsageExplorer(QDialog):
         self._export.setAutoDefault(False)
         self._export.setToolTip(
             "Save the table's visible columns and rows as a CSV file,"
-            " or the view as a PDF report"
+            " the view as a PDF report, or the report's zip"
         )
         self._export.setEnabled(False)
         export_menu = QMenu(self._export)
@@ -1296,6 +1304,14 @@ class UsageExplorer(QDialog):
                 SETTING_EXPLORER_PDF_LANDSCAPE, checked
             )
         )
+        export_menu.addSeparator()
+        self._export_zip_action = QAction("Save Report Zip…", export_menu)
+        self._export_zip_action.setToolTip(
+            "The usage report as the Platform sent it: its summary, Compute"
+            " Requirement and Instance CSV files"
+        )
+        self._export_zip_action.triggered.connect(self._export_zip)
+        export_menu.addAction(self._export_zip_action)
         export_menu.setToolTipsVisible(True)
         self._export.setMenu(export_menu)
 
@@ -2043,27 +2059,28 @@ class UsageExplorer(QDialog):
         """
         A cell's right-click menu: drill into its row, filter to its value
         (a key of several), copy it or the selection, and, inside Commander,
-        show a YellowDog ID it holds.
+        show a YellowDog ID it holds; a row among several selected drills into
+        or filters to all of their values together.
         """
         menu = QMenu(self)
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         row, column = index.row(), index.column()
         model = self._model
-        group = model.group(row)
+        groups = self._menu_groups(row)
         current = self._shown
         idle = current is not None and not self._busy
-        if group is not None and current is not None:
-            levels = drill(list(current.levels), group)
+        if groups and current is not None:
+            levels = drill_rows(list(current.levels), groups)
             if levels is not None:
                 _menu_action(
                     menu,
                     f"Drill Into '{_menu_value(levels[-1].label)}'",
-                    partial(self._drill, row),
+                    partial(self._request_levels, levels),
                     idle,
                 )
             by = model.by
             if column < len(by) and len(by) > 1:
-                narrower = narrowed(list(current.levels), by[column], group)
+                narrower = narrowed_rows(list(current.levels), by[column], groups)
                 _menu_action(
                     menu,
                     f"Filter to '{_menu_value(narrower[-1].label)}'",
@@ -2088,6 +2105,23 @@ class UsageExplorer(QDialog):
                 partial(self._show_ydid, text),
             )
         return menu
+
+    def _menu_groups(self, row: int) -> list[dict]:
+        """
+        The groups a row's menu acts on: those of every row selected, in the
+        table's order, where the row is one of them, else its own; the Total
+        and summed rows, no groups, left out.
+        """
+        model = self._model
+        selection = self._table.selectionModel()
+        rows = sorted(
+            {index.row() for index in selection.selectedIndexes()}
+            if selection is not None
+            else set()
+        )
+        if row not in rows:
+            rows = [row]
+        return [group for r in rows if (group := model.group(r)) is not None]
 
     def _row_tooltip(self, levels: tuple[Level, ...]) -> str | None:
         """
@@ -2350,6 +2384,38 @@ class UsageExplorer(QDialog):
             self._say([message], error=True)
             return
         self.logged.emit(EXPORTED_PDF_LOG.format(path=path))
+
+    def _export_zip(self) -> None:
+        """
+        The shown view's report, the zip as the Platform sent it and yd usage
+        keeps it (the document's 'reportFile'), copied to a file the user
+        names; the outcome logged, and a failure shown too.
+        """
+        document = self._shown_document
+        if document is None:
+            return
+        try:
+            name = EXPORT_ZIP_NAME.format(
+                start=report_time(str(document.get("from"))),
+                end=report_time(str(document.get("until"))),
+            )
+        except ValueError:
+            name = EXPORT_ZIP_FALLBACK_NAME
+        path = self._file_dialogs.save_file(
+            caption="Save Report Zip",
+            directory=os.path.join(self._working_dir(), name),
+            file_pattern=EXPORT_ZIP_FILTER,
+        )
+        if path is None:
+            return
+        try:
+            shutil.copyfile(str(document.get("reportFile") or ""), path)
+        except OSError as error:
+            message = EXPORT_ZIP_FAILED.format(path=path, error=error)
+            self.logged.emit(message)
+            self._say([message], error=True)
+            return
+        self.logged.emit(EXPORTED_ZIP_LOG.format(path=path))
 
     def _copy_cells(self) -> None:
         """

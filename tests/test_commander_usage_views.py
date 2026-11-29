@@ -22,9 +22,11 @@ from yellowdog_cli.commander.usage_views import (
     day_of,
     day_start_text,
     drill,
+    drill_rows,
     eligible_keys,
     heading,
     narrowed,
+    narrowed_rows,
     preset_window,
     row_cells,
     row_count_text,
@@ -266,6 +268,8 @@ def test_presets():
         ("24 hours ago", "now"),
         ("7 days ago", "now"),
         ("30 days ago", "now"),
+        # NOW is a Wednesday: the week from Monday, in UTC
+        ("2026-11-23 00:00 UTC", "now"),
         ("2026-11-01 00:00 UTC", "now"),
         ("2026-10-01 00:00 UTC", "2026-11-01 00:00 UTC"),
     ]
@@ -418,3 +422,67 @@ def test_the_day_a_field_names(text, until, day):
 )
 def test_row_count_text(shown, total, text):
     assert row_count_text(shown, total) == text
+
+
+def test_this_week_starts_on_monday_in_utc():
+    monday = datetime(2026, 11, 23, 0, 0, 1, tzinfo=timezone.utc)
+    sunday = datetime(2026, 11, 29, 23, 59, tzinfo=timezone.utc)
+    assert preset_window("This week", monday)[0] == "2026-11-23 00:00 UTC"
+    assert preset_window("This week", sunday)[0] == "2026-11-23 00:00 UTC"
+    # 20:00 on Sunday in UTC-5 is already Monday in UTC
+    late = datetime(2026, 11, 29, 20, 0, tzinfo=timezone(timedelta(hours=-5)))
+    assert preset_window("This week", late)[0] == "2026-11-30 00:00 UTC"
+
+
+def test_several_rows_drill_into_their_values_together():
+    rows = [{"namespace": "team-render"}, {"namespace": "team-sim"}]
+    levels = drill_rows([Level(("namespace",))], rows)
+    assert levels is not None
+    assert levels[-1] == Level(
+        ("cr",),
+        (("namespace", "team-render"), ("namespace", "team-sim")),
+        "team-render, team-sim",
+    )
+    assert [
+        arg for arg in view_args(Scope("a", "b", None, False), levels) if "==" in arg
+    ] == ["namespace==team-render", "namespace==team-sim"]
+    # The key filtered stays out of Total by, as one drilled into does
+    assert "namespace" not in eligible_keys(levels)
+
+
+def test_many_rows_drilled_into_are_named_by_the_first_and_a_count():
+    rows = [{"namespace": name} for name in ("a", "b", "c", "d", "e")]
+    levels = drill_rows([Level(("namespace",))], rows)
+    assert levels is not None
+    assert levels[-1].label == "a, b and 3 more"
+    assert len(levels[-1].filters) == 5
+
+
+def test_rows_alike_in_the_value_drill_into_it_once():
+    rows = [{"namespace": "a"}, {"namespace": "a"}]
+    levels = drill_rows([Level(("namespace",))], rows)
+    assert levels is not None
+    assert levels[-1].filters == (("namespace", "a"),)
+    assert levels[-1].label == "a"
+
+
+def test_several_rows_of_several_keys_are_not_drilled_into_together():
+    # Each key's values matched separately would take in rows not chosen:
+    # (aws, eu) and (gcp, us) would bring in (aws, us) too
+    rows = [
+        {"provider": "aws", "region": "eu"},
+        {"provider": "gcp", "region": "us"},
+    ]
+    assert drill_rows([Level(("provider", "region"))], rows) is None
+
+
+def test_a_key_of_several_filters_to_the_selected_rows_values():
+    rows = [
+        {"provider": "aws", "region": "eu"},
+        {"provider": "gcp", "region": "us"},
+        {"provider": "aws", "region": "us"},
+    ]
+    levels = narrowed_rows([Level(("provider", "region"))], "provider", rows)
+    assert levels[-1] == Level(
+        ("region",), (("provider", "aws"), ("provider", "gcp")), "aws, gcp"
+    )
