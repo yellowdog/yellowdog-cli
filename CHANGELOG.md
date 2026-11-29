@@ -6,6 +6,7 @@ The user-visible changes in each release of the YellowDog CLI, the newest first.
 
 ### Commander
 
+- **A Usage Explorer heading's right-click menu moves or removes a grouping column** (**Move … Left**, **Move … Right**, **Remove …**), regrouping the level as `--by` would, and **hides a figure column** (**Hide …**).
 - **On Windows, the Usage Explorer's command line is quoted with double quotes**, so a copied command with a space in a value (`--from "2026-10-01 00:00 UTC"`) runs in Command Prompt, which reads no single quotes, as well as in PowerShell.
 
 ## 15.24.0 — 2026-11-29

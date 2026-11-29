@@ -26,6 +26,7 @@ from yellowdog_cli.commander.usage_views import (
     eligible_keys,
     figure_keys,
     heading,
+    moved_key,
     narrowed,
     narrowed_rows,
     preset_window,
@@ -679,3 +680,12 @@ def test_a_rows_cells_follow_the_figure_keys():
     keys = figure_keys(False)
     assert cells[1 + keys.index("pending")] == "0:02"
     assert cells[1 + keys.index("total")] == "0:03"
+
+
+def test_a_grouping_key_moves_within_the_keys():
+    assert moved_key(("namespace", "region", "cr"), "region", -1) == (
+        "region",
+        "namespace",
+        "cr",
+    )
+    assert moved_key(("namespace", "region"), "region", 1) is None

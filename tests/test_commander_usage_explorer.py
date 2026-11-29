@@ -3314,3 +3314,57 @@ def _column_menu_actions(explorer):
     menu = explorer._columns.menu()
     menu.aboutToShow.emit()
     return [a for a in menu.actions() if not a.isSeparator()]
+
+
+def heading_menu(explorer, name: str) -> dict:
+    """
+    The right-click menu of a heading, by its actions' texts.
+    """
+    menu = explorer._column_menu(column_of(explorer, name))
+    return {a.text(): a for a in menu.actions() if not a.isSeparator()}
+
+
+def visible_headings(explorer) -> list[str]:
+    return [
+        h
+        for column, h in enumerate(headings_shown(explorer))
+        if not explorer._table.isColumnHidden(column)
+    ]
+
+
+def test_a_figure_column_does_not_move_as_yd_usage_prints_them_in_order(explorer):
+    menu = heading_menu(explorer, "Running (h:mm)")
+    assert not any(text.startswith("Move") for text in menu)
+    assert "Remove 'Running (h:mm)'" not in menu
+
+
+def test_a_figure_column_is_hidden_from_its_headings_menu(explorer):
+    heading_menu(explorer, "Stopped (h:mm)")["Hide 'Stopped (h:mm)'"].trigger()
+    assert "Stopped (h:mm)" not in visible_headings(explorer)
+    assert "stopped" in explorer._hidden
+    # The cost column comes and goes with Estimated cost alone
+    assert not heading_menu(explorer, "Est. cost (USD)")[
+        "Hide 'Est. cost (USD)'"
+    ].isEnabled()
+
+
+def test_a_grouping_column_is_removed_by_regrouping(explorer, children):
+    tick(explorer, "region")
+    settle(explorer)
+    heading_menu(explorer, "Namespace")["Remove 'Namespace'"].trigger()
+    settle(explorer)
+    assert value_of(usage_args(children), "--by") == "region"
+    # The last key stays, as Total by keeps it
+    assert not heading_menu(explorer, "Region")["Remove 'Region'"].isEnabled()
+
+
+def test_a_grouping_column_moves_by_regrouping(explorer, children):
+    tick(explorer, "region")
+    settle(explorer)
+    heading_menu(explorer, "Region")["Move 'Region' Left"].trigger()
+    settle(explorer)
+    assert value_of(usage_args(children), "--by") == "region,namespace"
+    menu = heading_menu(explorer, "Region")
+    assert not menu["Move 'Region' Left"].isEnabled()
+    # A grouping column never moves among the figures
+    assert not heading_menu(explorer, "Namespace")["Move 'Namespace' Right"].isEnabled()

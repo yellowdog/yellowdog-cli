@@ -45,6 +45,7 @@ __all__ = [
     "eligible_keys",
     "figure_keys",
     "heading",
+    "moved_key",
     "narrowed",
     "narrowed_rows",
     "preset_window",
@@ -564,11 +565,11 @@ def command_line(arguments: list[str], windows: bool | None = None) -> str:
 
 def figure_keys(cost: bool, statuses: tuple[str, ...] | None = None) -> list[str]:
     """
-    The figure columns in the order shown: the Instances, each status's time
-    (running and stopped first), then the total, the cost when asked for and
-    the share; of the statuses, only those 'statuses' names where it is
-    given (those the document counted), and none where it names one alone,
-    whose time is the total.
+    The figure columns in the order shown, every status before the total as
+    yd usage prints them: the Instances, each status's time (running and
+    stopped first), then the total, the cost when asked for and the share; of the statuses, only those
+    'statuses' names where it is given (those the document counted), and
+    none where it names one alone, whose time is the total.
     """
     counted = set(statuses) if statuses is not None else None
     if counted is not None and len(counted) == 1:
@@ -580,6 +581,20 @@ def figure_keys(cost: bool, statuses: tuple[str, ...] | None = None) -> list[str
         keys.append("cost")
     keys.append("share")
     return keys
+
+
+def moved_key(by: tuple[str, ...], key: str, step: int) -> tuple[str, ...] | None:
+    """
+    The keys a level totals by with 'key' moved one place left (-1) or right
+    (1); None where it is at that end already.
+    """
+    at = by.index(key)
+    to = at + step
+    if not 0 <= to < len(by):
+        return None
+    keys = list(by)
+    keys[at], keys[to] = keys[to], keys[at]
+    return tuple(keys)
 
 
 def row_cells(

@@ -259,6 +259,12 @@ class UsageTableModel(QAbstractTableModel):
             rows.append(row)
         return rows
 
+    def figure_at(self, column: int) -> str | None:
+        """
+        The figure a column shows, None for a key column.
+        """
+        return self._figure(column)
+
     def _figure(self, column: int) -> str | None:
         """
         The figure a column shows ('instances', a state or 'total' for its

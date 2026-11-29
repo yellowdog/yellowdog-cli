@@ -622,7 +622,13 @@ Everything else is as in Commander: the explorer's own preferences are shared wi
 
 **Share.** The **Share** column gives each row's share of the **Total**: of the estimated cost while **Estimated cost** is ticked (`Share of cost`), else of the total time (`Share of time`), as `yd usage --json` gives it. Sorting by it sorts by the cost or the total time, and the raw CSV export gives it as a fraction.
 
-**Choosing columns.** **Columns**, beside **Total by**, shows or hides any figure column, as right-clicking a heading does; the menu stays open while you tick and untick: Instances, Running, Stopped, the pending, stopping, terminating and unknown times, which are hidden at first, then Total and Share. The columns keep that order, every status before the total. The cost column comes and goes with **Estimated cost**. A hidden column stays hidden at every level, and an export leaves it out.
+**Choosing columns.** **Columns**, beside **Total by**, shows or hides any figure column, as right-clicking a heading does; the menu stays open while you tick and untick: Instances, Running, Stopped, the pending, stopping, terminating and unknown times, which are hidden at first, then Total and Share. The columns keep that order, every status before the total, as `yd usage` prints them.
+
+**A heading's menu.** Right-click a heading for more:
+
+- **A grouping column** can be moved a place left or right (**Move … Left**, **Move … Right**), or removed (**Remove …**), among the keys the level is totalled by. Either regroups the level, as **Total by** does, and the command line shows it (`--by region,namespace`); Find looks in the first key. The last key cannot be removed.
+- **A figure column** can be hidden (**Hide …**), as unticking it does. Figure columns do not move, since `yd usage` prints them in its own order.
+ The cost column comes and goes with **Estimated cost**. A hidden column stays hidden at every level, and an export leaves it out.
 
 **Exporting.** **Export**'s menu saves the view in three forms, and the report itself, grouped by format, each format's settings beneath its exports. The CSV forms write the table's visible columns, with any hidden column left out, and every row in the order shown, ending with the **Total** row unless **Include Total Row**, under the CSV saves and ticked at first, is unticked. A PDF report always ends with it. A CSV file is UTF-8, suggested as `usage-<date>-<time>.csv` in the configuration file's directory, or the directory you last saved to this session.
 
