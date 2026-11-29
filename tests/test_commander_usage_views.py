@@ -589,3 +589,49 @@ def test_find_matching_none_of_several_values_matches_nothing():
 def test_find_on_a_key_with_no_filter_is_a_pattern():
     levels = [Level(("namespace",), match="team")]
     assert wheres_of(levels) == ["namespace=*team*"]
+
+
+def test_a_scope_counting_some_statuses_asks_for_them():
+    scope = Scope("a", "b", None, False, statuses=("running", "stopped"))
+    args = view_args(scope, [Level(("namespace",))])
+    assert args[args.index("--status") + 1] == "running,stopped"
+    assert "--status" not in view_args(
+        Scope("a", "b", None, False), [Level(("namespace",))]
+    )
+    pinned = scope.pinned_to("2026-11-01T00:00:00Z", "2026-11-08T00:00:00Z")
+    assert pinned.statuses == ("running", "stopped")
+
+
+def test_a_rows_cells_are_the_statuses_counted():
+    row = {
+        "namespace": "a",
+        "instances": 2,
+        "seconds": {"running": 3600, "total": 3600},
+        "share": {"hours": 1.0},
+    }
+    assert row_cells(row, ["namespace"], False, ("running", "stopped")) == [
+        "a",
+        "2",
+        "1:00",
+        "0:00",
+        "1:00",
+        "100.0%",
+    ]
+    # A status counted alone is the total: no cell of its own
+    assert row_cells(row, ["namespace"], False, ("running",)) == [
+        "a",
+        "2",
+        "1:00",
+        "100.0%",
+    ]
+    every = row_cells(row, ["namespace"], False)
+    assert len(every) == 1 + 1 + 3 + 1 + 4
+
+
+def test_a_scope_is_costed_only_where_running_is_counted():
+    assert Scope("a", "b", None, True).costed
+    assert Scope("a", "b", None, True, statuses=("running", "stopped")).costed
+    pending = Scope("a", "b", None, True, statuses=("pending",))
+    assert not pending.costed
+    assert "--cost" not in view_args(pending, [Level(("namespace",))])
+    assert not Scope("a", "b", None, False).costed

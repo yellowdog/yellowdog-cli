@@ -2350,14 +2350,15 @@ Key options:
 - `--refresh`/`-R` — fetch the report again (see below), and with `--cost` the list prices
 - `--reports` — list the reports kept from earlier runs for this account and Application, rather than show one (see below); it takes no other report option
 - `--cost` — add each group's estimated cost at the cloud providers' list prices (see **Cost** below)
-- `--sort <key>[,...]` — the order of the groups, one key or several separated by commas, the most significant first: any `--by` key, in alphabetical order, or `instances`, `running`, `stopped`, `total` or `cost` (with `--cost`), the most first; `total` if not given. A key that is not one of the `--by` keys, or `cost` without `--cost`, is a usage error (exit code 2)
+- `--status <status>[,...]` — count only the time in these statuses, one or several separated by commas: `pending`, `running`, `stopping`, `stopped`, `terminating`, `unknown`; every status if not given (see **Statuses** below)
+- `--sort <key>[,...]` — the order of the groups, one key or several separated by commas, the most significant first: any `--by` key, in alphabetical order, or `instances`, `running`, `stopped`, `total` or `cost` (with `--cost`), the most first; `total` if not given. A key that is not one of the `--by` keys, `cost` without `--cost`, or `running` or `stopped` when `--status` leaves it out, is a usage error (exit code 2)
 - `--reverse` — invert the whole order `--sort` gives
 - `--top <n>` — show the first `<n>` groups in the order `--sort` gives, the most total time first if not given, and the rest summed in one row, the total line saying how many are shown of them all (`Total: 5 of 872 rows, …`)
 - `--csv` — print the table's rows as CSV, with the hours as decimal hours; not with `--json`
 - `--json`/`-J` — print one JSON document holding the window, the account's name and the Platform's URL, when the report was fetched, whether it was reused from an earlier run (`reused`) and where it is kept, each group's Instance count, its time in every status, in hours and in exact seconds, and its `share` of the total, and `total`, every group summed:
 
 ```json
-{"from": "...", "until": "...", "accountName": "...", "url": "...", "namespace": null, "namespaces": null, "by": ["namespace"], "where": {}, "fetched": "...", "reused": false, "reportFile": "...", "groups": [{"namespace": "team-render", "instances": 1, "hours": {"pending": 0.0, "running": 0.0, "stopping": 0.0, "stopped": 168.0, "terminating": 0.0, "unknown": 0.0, "total": 168.0}, "seconds": {"pending": 0, "running": 0, "stopping": 0, "stopped": 604800, "terminating": 0, "unknown": 0, "total": 604800}, "share": {"hours": 1.0}}], "total": {"groups": 1, "instances": 1, "hours": {"pending": 0.0, "running": 0.0, "stopping": 0.0, "stopped": 168.0, "terminating": 0.0, "unknown": 0.0, "total": 168.0}, "seconds": {"pending": 0, "running": 0, "stopping": 0, "stopped": 604800, "terminating": 0, "unknown": 0, "total": 604800}, "share": {"hours": 1.0}}}
+{"from": "...", "until": "...", "accountName": "...", "url": "...", "namespace": null, "namespaces": null, "by": ["namespace"], "where": {}, "statuses": ["pending", "running", "stopping", "stopped", "terminating", "unknown"], "fetched": "...", "reused": false, "reportFile": "...", "groups": [{"namespace": "team-render", "instances": 1, "hours": {"pending": 0.0, "running": 0.0, "stopping": 0.0, "stopped": 168.0, "terminating": 0.0, "unknown": 0.0, "total": 168.0}, "seconds": {"pending": 0, "running": 0, "stopping": 0, "stopped": 604800, "terminating": 0, "unknown": 0, "total": 604800}, "share": {"hours": 1.0}}], "total": {"groups": 1, "instances": 1, "hours": {"pending": 0.0, "running": 0.0, "stopping": 0.0, "stopped": 168.0, "terminating": 0.0, "unknown": 0.0, "total": 168.0}, "seconds": {"pending": 0, "running": 0, "stopping": 0, "stopped": 604800, "terminating": 0, "unknown": 0, "total": 604800}, "share": {"hours": 1.0}}}
 ```
 
 Some uses:
@@ -2442,6 +2443,18 @@ What else to expect:
 - **Prices are kept** for 24 hours per region and used again, saying so, until `--refresh` fetches them afresh. Prices that could not be read are not kept.
 - **Under `--json`**, each group has `estimatedCost` (`null` where nothing in it has a price) and `unpricedRunningHours`, and the document has `currency`, `unpriced`, `unreadablePrices` and `pricesRefused`.
 
+**Statuses.** `--status running` answers which Instances ran, and for how long:
+
+```bash
+yd usage --status running --by cr
+```
+
+- **Only the time in the statuses given is counted**: the total, each group's share, `--sort total` and `--top` all count it alone.
+- **An Instance with no time in any of them is left out**, and a group of nothing but such Instances.
+- **The table shows the statuses counted**: its Running and Stopped columns only where counted, and the total line says what it counts (`… 11:12 in running`). `--csv` has a column per status counted, and `--json` holds those statuses alone in `hours` and `seconds`, naming them in `statuses`.
+- **A status counted alone is the total**: the table heads its total column with the status's name (`Pending (h:mm)`) rather than repeating it.
+- **The cost is of running time**: `--cost` needs `running` among the statuses counted, and is a usage error (exit code 2) without it.
+
 **`--sort`.** Ties on every `--sort` key keep the default order, the most total time first. A group whose cost has nothing priced (`-`) sorts after the others whichever the direction.
 
 **`--top` and `--csv`.**
@@ -2453,7 +2466,7 @@ What else to expect:
 
 The report is a zip of three CSV files (a summary, the Compute Requirements, and one row per Instance), kept as it arrives in a directory of your own under the system's temporary directory. The line above the table names the zip, the temporary directory written as the variable that names it (`$TMPDIR`, or `%TEMP%` on Windows), and `reportFile` under `--json` gives its full path.
 
-The first time a report is read, its Instances alike in everything but their IDs are summed into one row each, kept beside the zip (`summed-v1.csv`), so a report of a million Instances is read again in under a second. Only `--by instance-id`, or `--where instance-id=`, reads every Instance from the zip.
+The first time a report is read, its Instances alike in everything but their IDs, and in the statuses they spent time in, are summed into one row each, kept beside the zip (`summed-v2.csv`), so a report of a million Instances is read again in under a second. Only `--by instance-id`, or `--where instance-id=`, reads every Instance from the zip.
 
 A later run for the same `--namespace` uses a report kept rather than fetching the report again while its `--from` and `--until` cover that report's window to within ten minutes at each end, however they are written. A report fetched with `--from 24h --until now` is used again by `--from '2026-11-24 10:52 UTC' --until '2026-11-25 10:52 UTC'`, the window its summary showed.
 

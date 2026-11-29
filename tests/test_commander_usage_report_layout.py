@@ -635,3 +635,40 @@ def test_tiles_grow_to_hold_a_figure_wrapped_onto_many_lines():
     usual = plan_pages(made(), fit_table(made(), measure, WIDTH), A4, measure)
     taller = plan_pages(report, fit_table(report, measure, WIDTH), A4, measure)
     assert len(taller[0].rows) <= len(usual[0].rows)
+
+
+def test_a_report_counting_some_statuses_says_so():
+    document = dict(OCTOBER, namespace="team-render", statuses=["running", "stopped"])
+    report = made(document=document)
+    assert "Counting: running and stopped time" in report.scope_lines
+    total = tile(report, "Total time")
+    assert total.note == "hours:minutes, running and stopped"
+
+
+def test_a_report_counting_every_status_says_nothing_of_it():
+    report = made()
+    assert not any(line.startswith("Counting") for line in report.scope_lines)
+    assert tile(report, "Total time").note == "hours:minutes, all statuses"
+
+
+def test_without_running_time_there_is_no_running_tile():
+    # Nor a cost, which is of running time (the explorer asks for none)
+    document = dict(OCTOBER, namespace="team-render", statuses=["pending", "stopped"])
+    report = made(document=document, cost=False)
+    assert [t.label for t in report.tiles] == ["Instances", "Total time"]
+    assert tile(report, "Total time").note == "hours:minutes, pending and stopped"
+
+
+def test_a_status_counted_alone_is_one_time_tile():
+    document = dict(OCTOBER, namespace="team-render", statuses=["pending"])
+    headings = ["Compute Requirement", "Instances", "Pending (h:mm)", "Share of time"]
+    rows = [["render-nightly", "24", "3:00", "100.0%"]]
+    total = ["Total", "24", "3:00", "100.0%"]
+    report = made(
+        document=document, headings=headings, rows=rows, total=total, cost=False
+    )
+    assert [(t.label, t.value) for t in report.tiles] == [
+        ("Instances", "24"),
+        ("Pending time", "3:00"),
+    ]
+    assert "Counting: pending time" in report.scope_lines

@@ -14,6 +14,7 @@ from datetime import date, datetime, timedelta, timezone
 from yellowdog_cli.utils.command_registry import (
     USAGE_GROUP_KEYS,
     USAGE_SORT_VALUE_KEYS,
+    USAGE_STATUSES,
 )
 from yellowdog_cli.utils.usage_text import (
     cost_text_of,
@@ -31,6 +32,7 @@ __all__ = [
     "PRESETS",
     "USAGE_GROUP_KEYS",
     "USAGE_SORT_VALUE_KEYS",
+    "USAGE_STATUSES",
     "VIEW_TOP_ROWS",
     "Level",
     "Scope",
@@ -51,6 +53,7 @@ __all__ = [
     "share_text",
     "shown_crumbs",
     "sort_order",
+    "statuses_text",
     "toggled_by",
     "view_args",
 ]
@@ -60,6 +63,9 @@ DRILL_PATH: tuple[str, ...] = ("namespace", "cr", "instance-type", "instance-id"
 
 # Between a multi-key row's values in its crumb (a spaced middle dot)
 KEY_VALUE_SEPARATOR = " \u00b7 "
+
+# What the Statuses button says while every status is counted
+ALL_STATUSES_TEXT = "All statuses"
 
 # A crumb of several values of a key names this many, and counts the rest
 LABEL_VALUES_NAMED = 2
@@ -208,6 +214,16 @@ class Scope:
     namespace: str | None
     cost: bool
     pinned: bool = False
+    # The statuses whose time is counted (--status); none: every status
+    statuses: tuple[str, ...] = ()
+
+    @property
+    def costed(self) -> bool:
+        """
+        Whether the view has a cost: asked for, and running time counted,
+        the cost being of running time (yd usage refuses '--cost' without).
+        """
+        return self.cost and (not self.statuses or "running" in self.statuses)
 
     def pinned_to(self, from_iso: str, until_iso: str) -> "Scope":
         """
@@ -219,6 +235,7 @@ class Scope:
             self.namespace,
             self.cost,
             pinned=True,
+            statuses=self.statuses,
         )
 
 
@@ -285,6 +302,18 @@ def sort_order(level: Level | None) -> list[tuple[str, bool]]:
     return [(key, (key in USAGE_SORT_VALUE_KEYS) != reverse) for key in keys]
 
 
+def statuses_text(statuses: tuple[str, ...]) -> str:
+    """
+    The statuses counted, as the Statuses button names them: 'All statuses'
+    for none chosen (every one), the names of one or two, else how many.
+    """
+    if not statuses:
+        return ALL_STATUSES_TEXT
+    if len(statuses) <= 2:
+        return ", ".join(status.capitalize() for status in statuses)
+    return f"{len(statuses)} statuses"
+
+
 def view_args(scope: Scope, levels: list[Level], refresh: bool = False) -> list[str]:
     """
     The `yd usage` arguments of the view the last level describes (the
@@ -319,8 +348,10 @@ def view_args(scope: Scope, levels: list[Level], refresh: bool = False) -> list[
             args.append("--reverse")
     if not current.all_rows:
         args += ["--top", str(VIEW_TOP_ROWS)]
-    if scope.cost:
+    if scope.costed:
         args.append("--cost")
+    if scope.statuses:
+        args += ["--status", ",".join(scope.statuses)]
     if refresh:
         args.append("--refresh")
     return args
@@ -526,18 +557,27 @@ def command_line(arguments: list[str]) -> str:
     return " ".join(["yd usage", *(shlex.quote(a) for a in shown)])
 
 
-def row_cells(row: dict, by: list[str], cost: bool) -> list[str]:
+def row_cells(
+    row: dict, by: list[str], cost: bool, statuses: tuple[str, ...] | None = None
+) -> list[str]:
     """
     A row's cell texts, as `yd usage` writes them: the `--by` keys' values,
     Instances, the running, stopped and total times, the cost when asked for,
     its share of the total (share_text()), then the pending, stopping,
-    terminating and unknown times.
+    terminating and unknown times; of the statuses, only those 'statuses'
+    names where it is given (those the document counted), and none where it
+    names one alone, whose time is the total.
     """
     seconds = row.get("seconds", {})
+    counted = set(statuses) if statuses is not None else None
+    if counted is not None and len(counted) == 1:
+        counted = set()
     cells = [str(row.get(key, "-")) for key in by]
     cells.append(f"{row.get('instances', 0):,}")
     cells += [
-        duration_text(seconds.get(key, 0)) for key in ("running", "stopped", "total")
+        duration_text(seconds.get(key, 0))
+        for key in ("running", "stopped", "total")
+        if key == "total" or counted is None or key in counted
     ]
     if cost:
         cells.append(
@@ -546,7 +586,11 @@ def row_cells(row: dict, by: list[str], cost: bool) -> list[str]:
             )
         )
     cells.append(share_text(row, cost))
-    cells += [duration_text(seconds.get(key, 0)) for key in _OTHER_STATE_KEYS]
+    cells += [
+        duration_text(seconds.get(key, 0))
+        for key in _OTHER_STATE_KEYS
+        if counted is None or key in counted
+    ]
     return cells
 
 

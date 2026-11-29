@@ -152,6 +152,10 @@ def show_usage(ctx: RunContext) -> None:
         )
     namespace = ctx.args.namespace or None
     by = list(ctx.args.usage_by or ("namespace",))
+    # The statuses whose time is counted, in the report's order: every one
+    # without '--status'
+    chosen = ctx.args.usage_status or None
+    statuses = tuple(s for s in STATUS_COLUMNS if chosen is None or s in chosen)
 
     report = usage_report(
         ctx,
@@ -207,9 +211,11 @@ def show_usage(ctx: RunContext) -> None:
                 f"Could not read the account's {' or '.join(creators.unreadable)};"
                 " their creators are shown by ID"
             )
-    costing = _costing(ctx, report, where, creators) if ctx.args.usage_cost else None
+    costing = (
+        _costing(ctx, report, where, creators, chosen) if ctx.args.usage_cost else None
+    )
     groups = sorted_groups(
-        grouped_usage(report, by, where, creators, costing),
+        grouped_usage(report, by, where, creators, costing, chosen),
         ctx.args.usage_sort or ("total",),
         bool(ctx.args.reverse),
     )
@@ -227,13 +233,20 @@ def show_usage(ctx: RunContext) -> None:
                 "namespaces": report.namespaces,
                 "by": by,
                 "where": where,
+                "statuses": list(statuses),
                 "fetched": report.fetched.isoformat().replace("+00:00", "Z"),
                 "reused": report.from_cache,
                 "reportFile": str(report.path),
-                "groups": [_group_json(group, costing, whole) for group in shown],
-                "total": _total_json(whole, len(groups), costing),
+                "groups": [
+                    _group_json(group, costing, whole, statuses) for group in shown
+                ],
+                "total": _total_json(whole, len(groups), costing, statuses),
                 **(
-                    {"more": _more_json(rest, len(groups) - len(shown), costing, whole)}
+                    {
+                        "more": _more_json(
+                            rest, len(groups) - len(shown), costing, whole, statuses
+                        )
+                    }
                     if ctx.args.usage_top
                     else {}
                 ),
@@ -244,14 +257,14 @@ def show_usage(ctx: RunContext) -> None:
 
     if ctx.args.csv_output:
         csv.writer(sys.stdout, lineterminator="\n").writerows(
-            csv_rows(by, shown, rest, costing is not None)
+            csv_rows(by, shown, rest, costing is not None, statuses)
         )
         # A partial cost is the number alone in the CSV: what it leaves out
         # is warned of on standard error
         for line in _unpriced_lines(costing):
             print_warning(line)
         if not groups:
-            print_warning(_nothing_counted(where))
+            print_warning(_nothing_counted(where, chosen))
         return
 
     # The heading of the table beneath
@@ -260,26 +273,29 @@ def show_usage(ctx: RunContext) -> None:
         f"Instance usage{scope} from {_shown_text(report.from_time)} until"
         f" {_shown_text(report.until_time)}, by {', '.join(by)}"
         + (f", where {_filter_text(where)}" if where else "")
+        + (f", counting {', '.join(statuses)}" if chosen else "")
     )
     if not groups:
-        print_warning(_nothing_counted(where))
+        print_warning(_nothing_counted(where, chosen))
         return
+    # Running and stopped, the statuses the table shows, where counted; a
+    # status counted alone is the total, headed by its name
+    shown_statuses = [
+        s for s in ("running", "stopped") if s in statuses and len(statuses) > 1
+    ]
+    total_heading = statuses[0].capitalize() if len(statuses) == 1 else "Total"
     headers = (
         [heading(key) for key in by]
-        + [
-            "Instances",
-            "Running (h:mm)",
-            "Stopped (h:mm)",
-            "Total (h:mm)",
-        ]
+        + ["Instances"]
+        + [f"{status.capitalize()} (h:mm)" for status in shown_statuses]
+        + [f"{total_heading} (h:mm)"]
         + ([f"Est. cost ({COST_CURRENCY})"] if costing is not None else [])
     )
     rows = [
         [
             *group.keys.values(),
             f"{group.instances:,}",
-            duration_text(group.seconds["running"]),
-            duration_text(group.seconds["stopped"]),
+            *(duration_text(group.seconds[status]) for status in shown_statuses),
             duration_text(group.total_seconds),
             *([cost_text(group)] if costing is not None else []),
         ]
@@ -292,8 +308,13 @@ def show_usage(ctx: RunContext) -> None:
     print_info(
         f"Total: {_rows_text(len(shown), len(groups))},"
         f" {counted(total.instances, 'Instance')},"
-        f" {duration_text(total.seconds['running'])} running of"
-        f" {duration_text(total.total_seconds)} in all statuses"
+        + (
+            f" {duration_text(total.seconds['running'])} running of"
+            if "running" in statuses and len(statuses) > 1
+            else ""
+        )
+        + f" {duration_text(total.total_seconds)} in "
+        + (", ".join(statuses) if chosen else "all statuses")
         + (_total_cost_text(total) if costing is not None else "")
     )
 
@@ -331,7 +352,15 @@ def _unpriced_lines(costing: Costing | None) -> list[str]:
     return lines
 
 
-def _nothing_counted(where: dict[str, list[str]]) -> str:
+def _nothing_counted(
+    where: dict[str, list[str]], statuses: tuple[str, ...] | None = None
+) -> str:
+    if statuses:
+        return (
+            "No Instances in the window match the filters"
+            if where
+            else "No Instances in the window"
+        ) + f" spent time {' or '.join(statuses)}"
     return (
         "No Instances in the window match the filters"
         if where
@@ -344,10 +373,12 @@ def csv_rows(
     groups: list[UsageGroup],
     rest: UsageGroup | None,
     cost: bool,
+    statuses: tuple[str, ...] = tuple(STATUS_COLUMNS),
 ) -> list[list[str]]:
     """
     '--csv''s rows, the header first: the '--by' keys as '--json' names
-    them, the Instances, each status's hours and the total as decimal hours,
+    them, the Instances, each status counted's hours and the total as
+    decimal hours,
     and with '--cost' the estimate, a partial one as the number alone and
     one with nothing priced empty; '--top''s remainder last.
     """
@@ -360,7 +391,7 @@ def csv_rows(
             for k in ((key, "creatorId") if key == "creator" else (key,))
         ),
         "instances",
-        *(f"{status}_hours" for status in STATUS_COLUMNS),
+        *(f"{status}_hours" for status in statuses),
         "total_hours",
         *(["estimated_cost"] if cost else []),
     ]
@@ -381,7 +412,7 @@ def csv_rows(
                 str(group.instances),
                 *(
                     str(round(group.seconds[status] / _SECONDS_PER_HOUR, 3))
-                    for status in STATUS_COLUMNS
+                    for status in statuses
                 ),
                 str(round(group.total_seconds / _SECONDS_PER_HOUR, 3)),
                 *(
@@ -468,22 +499,31 @@ def _total_group(groups: list[UsageGroup], keys: dict[str, str]) -> UsageGroup:
     return total
 
 
-def _total_json(total: UsageGroup, count: int, costing: Costing | None) -> dict:
+def _total_json(
+    total: UsageGroup,
+    count: int,
+    costing: Costing | None,
+    statuses: tuple[str, ...] = tuple(STATUS_COLUMNS),
+) -> dict:
     """
     The document's 'total': every group, those '--top' cut included.
     """
-    return {"groups": count, **_group_json(total, costing, total)}
+    return {"groups": count, **_group_json(total, costing, total, statuses)}
 
 
 def _more_json(
-    rest: UsageGroup | None, count: int, costing: Costing | None, whole: UsageGroup
+    rest: UsageGroup | None,
+    count: int,
+    costing: Costing | None,
+    whole: UsageGroup,
+    statuses: tuple[str, ...] = tuple(STATUS_COLUMNS),
 ) -> dict | None:
     """
     '--top''s remainder in the document: the groups cut and their sums.
     """
     if rest is None:
         return None
-    summed = _group_json(rest, costing, whole)
+    summed = _group_json(rest, costing, whole, statuses)
     for key in rest.keys:
         summed.pop(key, None)
     summed.pop("creatorId", None)
@@ -495,6 +535,7 @@ def _costing(
     report: Report,
     where: dict[str, list[str]],
     creators: CreatorNames | None,
+    statuses: tuple[str, ...] | None = None,
 ) -> Costing:
     """
     The prices '--cost' needs, for the places the Instances counted ran in,
@@ -502,7 +543,7 @@ def _costing(
     Instances go unpriced, or one warning when the Application may not read
     cloud prices at all.
     """
-    places = counted_places(report, where, creators)
+    places = counted_places(report, where, creators, statuses)
     kept: dict = {}
     missing = places
     if not ctx.args.usage_refresh:
@@ -634,7 +675,10 @@ def _share_json(group: UsageGroup, whole: UsageGroup, cost: bool) -> dict:
 
 
 def _group_json(
-    group: UsageGroup, costing: Costing | None = None, whole: UsageGroup | None = None
+    group: UsageGroup,
+    costing: Costing | None = None,
+    whole: UsageGroup | None = None,
+    statuses: tuple[str, ...] = tuple(STATUS_COLUMNS),
 ) -> dict:
     keys: dict = {}
     for key, value in group.keys.items():
@@ -648,13 +692,13 @@ def _group_json(
         "hours": {
             **{
                 status: round(group.seconds[status] / _SECONDS_PER_HOUR, 3)
-                for status in STATUS_COLUMNS
+                for status in statuses
             },
             "total": round(group.total_seconds / _SECONDS_PER_HOUR, 3),
         },
         # Exact: the report's seconds, which 'hours' rounds
         "seconds": {
-            **{status: round(group.seconds[status]) for status in STATUS_COLUMNS},
+            **{status: round(group.seconds[status]) for status in statuses},
             "total": round(group.total_seconds),
         },
         **(_cost_json(group) if costing is not None else {}),

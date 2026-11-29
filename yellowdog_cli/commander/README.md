@@ -609,6 +609,15 @@ Everything else is as in Commander: the explorer's own preferences are shared wi
 
 **Estimated cost.** The **Estimated cost** checkbox, ticked when the window first opens and remembered after that, adds the cost column (`--cost`). Instance types with no list price are not costed: a line says how many, and **Details** lists them. An Application that may not read cloud prices gets no estimate, and says so.
 
+**Statuses.** **Statuses**, beside **Estimated cost**, chooses the statuses whose time is counted (`--status`): untick all but **Running**, for example, to see which Instances ran and for how long. The menu stays open while you tick, and the view is counted again, on the same report, when it closes.
+
+- **An Instance with no time in any status ticked is left out**, and a row of nothing but such Instances.
+- **Only the statuses ticked have columns**, the rest greyed out in **Columns**, and a sort by one no longer counted is dropped.
+- **The PDF report says what it counts** (**Counting:** in its scope lines and the **Total time** tile), and leaves out the **Running time** tile without running time.
+- **A status ticked alone is the total column**, headed by its name (`Pending (h:mm)`), and the PDF report has one tile for its time.
+- **No cost without Running**: the cost is of running time, so without **Running** ticked there is no cost column, and a note says why; **Estimated cost** stays ticked for when it is.
+- **The last status ticked stays ticked**, and every status is counted when the window opens.
+
 **Sorting by several columns.** Each column Shift-clicked is the next sort key, and Shift-clicking a sort key drops it. The first key's heading carries the sort arrow, and each later one its place as a small number (`Running (h:mm) ²`), with a tooltip giving its order. Names sort A to Z and figures the most first, as `yd usage --sort` sorts. Clicking the first key's heading again reverses every key together, since `--reverse` turns them all round. Clicking any other heading sorts by it alone. A key no longer totalled by leaves the sort.
 
 **Share.** The **Share** column gives each row's share of the **Total**: of the estimated cost while **Estimated cost** is ticked (`Share of cost`), else of the total time (`Share of time`), as `yd usage --json` gives it. Sorting by it sorts by the cost or the total time, and the raw CSV export gives it as a fraction.

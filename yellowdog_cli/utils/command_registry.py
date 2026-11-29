@@ -3799,6 +3799,39 @@ def usage_group_keys(value: str) -> tuple[str, ...]:
     return keys
 
 
+# The statuses yd-usage's '--status' counts the time in (utils/usage_report.py's
+# STATUS_COLUMNS, which a test holds to these), in the report's order
+USAGE_STATUSES: tuple[str, ...] = (
+    "pending",
+    "running",
+    "stopping",
+    "stopped",
+    "terminating",
+    "unknown",
+)
+
+
+def usage_statuses(value: str) -> tuple[str, ...]:
+    """
+    A '--status' value: one status, or several separated by commas, each one
+    of USAGE_STATUSES and none given twice.
+    """
+    statuses = tuple(status.strip().lower() for status in value.split(","))
+    for status in statuses:
+        if status not in USAGE_STATUSES:
+            raise ArgumentTypeError(
+                f"invalid status '{status}' ("
+                + (
+                    did_you_mean(status, USAGE_STATUSES)
+                    or f"choose from {', '.join(USAGE_STATUSES)}"
+                )
+                + ")"
+            )
+        if statuses.count(status) > 1:
+            raise ArgumentTypeError(f"status '{status}' given twice")
+    return statuses
+
+
 def usage_filter(value: str) -> tuple[str, str]:
     """
     A '--where' value: 'key=pattern', the key one of USAGE_GROUP_KEYS and
@@ -3848,9 +3881,11 @@ def usage_sort_keys(value: str) -> tuple[str, ...]:
 def check_usage_sort(args: Namespace, parser: ArgumentParser) -> None:
     """
     On yd-usage, refuse a '--sort' key the groups do not have: a grouping
-    key '--by' does not name, or 'cost' without '--cost'.
+    key '--by' does not name, 'cost' without '--cost', or a status '--status'
+    does not count.
     """
     by = getattr(args, "usage_by", None) or ("namespace",)
+    statuses = getattr(args, "usage_status", None) or USAGE_STATUSES
     for key in getattr(args, "usage_sort", None) or ():
         if key in USAGE_GROUP_KEYS and key not in by:
             parser.error(
@@ -3858,6 +3893,24 @@ def check_usage_sort(args: Namespace, parser: ArgumentParser) -> None:
             )
         if key == "cost" and not getattr(args, "usage_cost", False):
             parser.error("--sort cost needs --cost")
+        if key in USAGE_STATUSES and key not in statuses:
+            parser.error(
+                f"--sort {key} needs {key} in --status"
+                f" (the time counted is: {', '.join(statuses)})"
+            )
+
+
+def check_usage_cost_counts_running(args: Namespace, parser: ArgumentParser) -> None:
+    """
+    On yd-usage, refuse '--cost' with a '--status' that leaves out running:
+    the cost is of running time, which would then not be counted.
+    """
+    statuses = getattr(args, "usage_status", None)
+    if getattr(args, "usage_cost", False) and statuses and "running" not in statuses:
+        parser.error(
+            "--cost needs running in --status (the cost is of running time;"
+            f" the time counted is: {', '.join(statuses)})"
+        )
 
 
 # yd-usage's options that shape a report, each with its default: none of
@@ -3870,6 +3923,7 @@ _USAGE_REPORT_OPTIONS: tuple[tuple[str, str, object], ...] = (
     ("namespace", "--namespace", None),
     ("usage_refresh", "--refresh", False),
     ("usage_cost", "--cost", False),
+    ("usage_status", "--status", None),
     ("usage_sort", "--sort", "total"),
     ("reverse", "--reverse", False),
     ("usage_top", "--top", None),
@@ -3886,7 +3940,9 @@ def check_usage_reports_alone(args: Namespace, parser: ArgumentParser) -> None:
         return
     for dest, flag, default in _USAGE_REPORT_OPTIONS:
         given = getattr(args, dest, default)
-        if dest in ("usage_by", "usage_sort") and isinstance(given, tuple):
+        if dest in ("usage_by", "usage_sort", "usage_status") and isinstance(
+            given, tuple
+        ):
             given = ",".join(given)
         if given not in (default, None, False):
             parser.error(f"--reports lists the kept reports: it takes no {flag}")
@@ -3987,6 +4043,19 @@ COMMANDS["yd-usage"] = Command(
             ),
         ),
         option(
+            "--status",
+            dest="usage_status",
+            type=usage_statuses,
+            metavar="<status>[,...]",
+            required=False,
+            help=(
+                "count only the time in these statuses, one or several separated"
+                f" by commas: {', '.join(USAGE_STATUSES)}; an Instance with no"
+                " time in any of them is not counted (every status if not"
+                " given)"
+            ),
+        ),
+        option(
             "--sort",
             dest="usage_sort",
             type=usage_sort_keys,
@@ -4023,7 +4092,12 @@ COMMANDS["yd-usage"] = Command(
         ),
         JSON.variant(help="print one JSON document holding the window and the totals"),
     ),
-    validators=(check_csv_excludes_json, check_usage_sort, check_usage_reports_alone),
+    validators=(
+        check_csv_excludes_json,
+        check_usage_sort,
+        check_usage_cost_counts_running,
+        check_usage_reports_alone,
+    ),
     tool=ToolKind.READ_ONLY,
     tool_description=(
         "Show the hours Instances spent in each status (pending, running,"
@@ -4034,7 +4108,9 @@ COMMANDS["yd-usage"] = Command(
         " entry 'key=pattern' (a glob in any case) or 'key==value' (exactly,"
         " with its case), over the keys 'usage_by'"
         " takes: different keys must all match, the same key again matches"
-        " either. 'usage_from' and 'usage_until' take any date and time the"
+        " either. 'usage_status' counts only the time in the statuses it"
+        " lists, and only the Instances with time in one of them."
+        " 'usage_from' and 'usage_until' take any date and time the"
         " dateparser"
         " library reads ('2026-11-01', '3 days ago'; '7 days ago' and 'now'"
         " if not given); 'namespace' reports on one namespace, every namespace"
@@ -4095,6 +4171,7 @@ SORT_KEY_TYPES: dict[Callable[[str], tuple[str, ...]], tuple[str, ...]] = {
     cloud_info_sort_keys: _CLOUD_INFO_SORT_CHOICES,
     usage_group_keys: USAGE_GROUP_KEYS,
     usage_sort_keys: USAGE_SORT_KEYS,
+    usage_statuses: USAGE_STATUSES,
 }
 
 # The types each filter applies to, as (dest, flag, types); '--provider' and

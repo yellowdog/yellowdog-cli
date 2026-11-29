@@ -274,7 +274,9 @@ def _property_schema(option: Option) -> tuple[dict[str, Any], bool]:
         }
         schema["minItems"] = 1
         schema["uniqueItems"] = True
-        schema["default"] = [kwargs["default"]]
+        if "default" in kwargs:
+            # None for '--status', every status counted without it
+            schema["default"] = [kwargs["default"]]
     else:
         nargs = kwargs.get("nargs")
         item = _item_schema(option)

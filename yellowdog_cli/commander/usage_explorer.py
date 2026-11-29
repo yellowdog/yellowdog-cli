@@ -114,6 +114,7 @@ from yellowdog_cli.commander.usage_views import (
     DRILL_PATH,
     PRESETS,
     USAGE_SORT_VALUE_KEYS,
+    USAGE_STATUSES,
     VIEW_TOP_ROWS,
     Level,
     Scope,
@@ -129,6 +130,7 @@ from yellowdog_cli.commander.usage_views import (
     preset_window,
     row_count_text,
     sort_order,
+    statuses_text,
     toggled_by,
     view_args,
     window_time,
@@ -147,6 +149,12 @@ FIND_FIELD_ROOM = 40
 CALENDAR_ICON_SIZE = 16
 CALENDAR_ICON_LIGHT = "#5a5a5a"
 CALENDAR_ICON_DARK = "#c8c8c8"
+
+# Why a view with Estimated cost ticked has no cost
+NOT_COSTED_NOTE = (
+    "No cost is estimated: the cost is of running time, and Running is not"
+    " ticked in Statuses"
+)
 
 # The Namespace box's width in characters, a typical namespace's (one may
 # have 60): its list opens as wide as the longest, and the box scrolls
@@ -1055,6 +1063,26 @@ class UsageExplorer(QDialog):
         if line_edit is not None:
             line_edit.editingFinished.connect(self._namespace_chosen)
 
+        # The statuses whose time is counted (--status): ticks staged while
+        # the menu is open and applied as one run when it closes; none
+        # chosen counts every status
+        self._counted: tuple[str, ...] = ()
+        self._staged_statuses: tuple[str, ...] = USAGE_STATUSES
+        self._statuses = QPushButton(statuses_text(()), self)
+        self._statuses.setAutoDefault(False)
+        self._statuses.setToolTip(
+            "The statuses whose time is counted (--status): an Instance with"
+            " no time in any ticked is left out; applied when the menu closes"
+        )
+        statuses_menu = _TickMenu(self._statuses)
+        for status in USAGE_STATUSES:
+            action = cast(QAction, statuses_menu.addAction(status.capitalize()))
+            action.setData(status)
+            action.setCheckable(True)
+            action.setChecked(True)
+            action.triggered.connect(partial(self._stage_status, status))
+        statuses_menu.aboutToHide.connect(self._apply_statuses)
+        self._statuses.setMenu(statuses_menu)
         self._cost = QCheckBox("Estimated cost", self)
         self._cost.setChecked(cost)
         self._cost.setToolTip("Estimate each row's cost from list prices (--cost)")
@@ -1352,6 +1380,7 @@ class UsageExplorer(QDialog):
         scope_row.addWidget(self._namespace)
         # Estimated cost and Refresh Report at the right, beneath Kept Reports
         scope_row.addStretch(1)
+        scope_row.addWidget(self._statuses)
         scope_row.addWidget(self._cost)
         scope_row.addWidget(self._refresh)
         crumb_row = QHBoxLayout()
@@ -1772,7 +1801,13 @@ class UsageExplorer(QDialog):
         from_text, until_text, namespace = self._typed
         if window is not None:
             from_text, until_text = window
-        scope = Scope(from_text, until_text, namespace, self._cost.isChecked())
+        scope = Scope(
+            from_text,
+            until_text,
+            namespace,
+            self._cost.isChecked(),
+            statuses=self._counted,
+        )
         self._request(_View(scope, (TOP_LEVEL,)), refresh=refresh)
 
     def _namespace_chosen(self) -> None:
@@ -1948,6 +1983,54 @@ class UsageExplorer(QDialog):
             self._resolve(refresh=self._resolving and self._resolving_refresh)
             return
         self._request(_View(replace(shown.scope, cost=checked), shown.levels))
+
+    def _stage_status(self, status: str, *_checked: bool) -> None:
+        """
+        A status ticked or unticked in Statuses' menu, which stays open: the
+        ticks staged, the last one unticked staying ticked.
+        """
+        staged = set(self._staged_statuses) ^ {status}
+        if staged:
+            self._staged_statuses = tuple(s for s in USAGE_STATUSES if s in staged)
+        for action in cast(QMenu, self._statuses.menu()).actions():
+            action.setChecked(action.data() in self._staged_statuses)
+
+    def _apply_statuses(self) -> None:
+        """
+        Statuses' menu closed: the view shown counted again for the statuses
+        then ticked, on the same report, if they differ from those counted; a
+        sort by a status no longer counted dropped, as yd usage refuses it,
+        or by one counted alone, whose column the total is.
+        """
+        staged = self._staged_statuses
+        counted = () if len(staged) == len(USAGE_STATUSES) else staged
+        if counted == self._counted:
+            return
+        self._counted = counted
+        self._statuses.setText(statuses_text(counted))
+        shown = self._shown
+        if self._pending:
+            # Taken by the fetch to come
+            return
+        if shown is None or self._resolving:
+            # A new scope's first run, again with the new statuses
+            self._resolve(refresh=self._resolving and self._resolving_refresh)
+            return
+        # A status keeps its column while counted with others; counted
+        # alone, its time is the total column
+        columned = counted if len(counted) != 1 else ()
+        levels = []
+        for level in shown.levels:
+            sort = tuple(
+                key
+                for key in level.sort
+                if key not in USAGE_STATUSES
+                or key in (columned if counted else USAGE_STATUSES)
+            )
+            levels.append(
+                replace(level, sort=sort, reverse=level.reverse if sort else False)
+            )
+        self._request(_View(replace(shown.scope, statuses=counted), tuple(levels)))
 
     def _stage_total_by(self, key: str) -> None:
         """
@@ -2194,6 +2277,14 @@ class UsageExplorer(QDialog):
             action = cast(QAction, menu.addAction(figure_heading(key)))
             action.setCheckable(True)
             action.setChecked(key not in self._hidden)
+            if key in USAGE_STATUSES and key not in (self._counted or USAGE_STATUSES):
+                # No column to show: its time is not counted
+                action.setEnabled(False)
+                action.setToolTip("Not counted: tick it in Statuses")
+            elif self._counted == (key,):
+                # Counted alone: its time is the total column
+                action.setEnabled(False)
+                action.setToolTip("Counted alone: the total column is its time")
             action.toggled.connect(partial(self._show_column, key))
 
     def _show_column(self, key: str, shown: bool) -> None:
@@ -2362,7 +2453,7 @@ class UsageExplorer(QDialog):
             body,
             total,
             total_by_heading,
-            bool(shown.scope.cost),
+            shown.scope.costed,
             list(self._shown_notes),
             sort,
         )
@@ -2517,7 +2608,10 @@ class UsageExplorer(QDialog):
             for note in (*notes, *details)
             if note not in (NO_INSTANCES, NO_MATCHING_INSTANCES)
         ]
-        self._model.set_document(document, bool(view.scope.cost))
+        if view.scope.cost and not view.scope.costed:
+            notes.append(NOT_COSTED_NOTE)
+            shown_notes.append(NOT_COSTED_NOTE)
+        self._model.set_document(document, view.scope.costed)
         self._export.setEnabled(True)
         scope = (
             view.scope

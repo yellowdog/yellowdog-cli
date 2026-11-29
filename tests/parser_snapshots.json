@@ -41971,6 +41971,19 @@
     {
       "choices": null,
       "const": null,
+      "default": null,
+      "dest": "usage_status",
+      "kind": "_StoreAction",
+      "nargs": null,
+      "option_strings": [
+        "--status"
+      ],
+      "required": false,
+      "type": "usage_statuses"
+    },
+    {
+      "choices": null,
+      "const": null,
       "default": "total",
       "dest": "usage_sort",
       "kind": "_StoreAction",

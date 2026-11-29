@@ -184,6 +184,7 @@ def _ctx(**args) -> RunContext:
         "usage_where": None,
         "usage_cost": False,
         "usage_top": None,
+        "usage_status": None,
         "usage_sort": ("total",),
         "reverse": False,
         "csv_output": False,
@@ -2829,6 +2830,7 @@ def platform_root(platform) -> Path:
         (["-n", "team-a"], "--namespace"),
         (["--csv"], "--csv"),
         (["--refresh"], "--refresh"),
+        (["--status", "running"], "--status"),
     ],
 )
 def test_reports_takes_no_report_option(extra, flag, capsys):
@@ -2942,3 +2944,135 @@ class TestTheAccount:
         kept.write_text(dumps(data), encoding="utf-8")
         capsys.readouterr()
         assert self._document(capsys, self._ctx())["accountName"] is None
+
+
+def _document(capsys, **args) -> dict:
+    return loads(_show(capsys, json_output=True, json=True, **args)[0])
+
+
+class TestTheStatusFilter:
+    """
+    '--status' counts the time in the statuses given alone, and the
+    Instances that spent time in one of them: an Instance with none is not
+    counted, nor a group of nothing but such Instances.
+    """
+
+    def test_only_the_statuses_given_are_counted(self, platform, capsys):
+        document = _document(
+            capsys, usage_by=("instance-id",), usage_status=("running",)
+        )
+        # i-1 was only ever stopped
+        assert [g["instance-id"] for g in document["groups"]] == ["i-2", "i-3", "i-4"]
+        assert document["statuses"] == ["running"]
+        i2 = document["groups"][0]
+        assert i2["seconds"] == {"running": 3600, "total": 3600}
+        assert set(i2["hours"]) == {"running", "total"}
+        assert document["total"]["instances"] == 3
+        assert document["total"]["seconds"]["total"] == 3600 + 1800 + 900
+
+    def test_every_status_is_counted_without_it(self, platform, capsys):
+        document = _document(capsys)
+        assert document["statuses"] == list(usage_report.STATUS_COLUMNS)
+        assert set(document["groups"][0]["seconds"]) == {
+            *usage_report.STATUS_COLUMNS,
+            "total",
+        }
+
+    def test_a_group_of_none_counted_is_left_out(self, platform, capsys):
+        document = _document(capsys, usage_status=("running",))
+        # team-render's one Instance was only ever stopped
+        assert [g["namespace"] for g in document["groups"]] == ["team-train"]
+
+    def test_instances_alike_but_in_their_statuses_are_counted_apart(
+        self, platform, capsys
+    ):
+        # i-1 (running, pending) and i-2 (running, stopped) are alike in
+        # every column the summed copy keeps, so would be one row
+        platform.content = _zip(instances=ALIKE)
+        document = _document(capsys, usage_by=("cr",), usage_status=("stopped",))
+        train = next(g for g in document["groups"] if g["cr"] == "train-1")
+        assert train["instances"] == 1
+        assert train["seconds"]["total"] == 60
+        # and again, from the summed copy kept by the first read
+        again = _document(capsys, usage_by=("cr",), usage_status=("stopped",))
+        assert next(g for g in again["groups"] if g["cr"] == "train-1") == train
+
+    def test_the_table_shows_the_statuses_counted(self, platform, capsys):
+        out, _ = _show(capsys, usage_status=("running",))
+        assert "Running (h:mm)" in out and "Stopped (h:mm)" not in out
+        assert "in running" in out and "in all statuses" not in out
+        out, _ = _show(capsys)
+        assert "Stopped (h:mm)" in out and "in all statuses" in out
+
+    def test_the_csv_has_the_statuses_counted(self, platform, capsys):
+        out, _ = _show(capsys, csv_output=True, usage_status=("running", "stopped"))
+        header = out.splitlines()[0].split(",")
+        assert header == [
+            "namespace",
+            "instances",
+            "running_hours",
+            "stopped_hours",
+            "total_hours",
+        ]
+
+    def test_nothing_in_the_statuses_given_says_so(self, platform, capsys):
+        out, err = _show(capsys, usage_status=("unknown",))
+        assert "No Instances in the window spent time unknown" in out + err
+
+
+class TestTheStatusOption:
+    def test_statuses_are_read_in_any_case_separated_by_commas(self):
+        parsed = _parsed_usage("--status", "Running,STOPPED")
+        assert parsed.usage_status == ("running", "stopped")
+
+    @pytest.mark.parametrize(
+        "argv, message",
+        [
+            (["--status", "runing"], "did you mean 'running'"),
+            (["--status", "running,running"], "'running' given twice"),
+            (
+                ["--status", "running", "--sort", "stopped"],
+                "--sort stopped needs stopped in --status",
+            ),
+            (
+                ["--status", "pending", "--cost"],
+                "--cost needs running in --status",
+            ),
+        ],
+    )
+    def test_a_status_is_refused(self, argv, message, capsys):
+        with pytest.raises(SystemExit) as raised:
+            _parsed_usage(*argv)
+        assert raised.value.code == 2
+        assert message in capsys.readouterr().err
+
+
+def test_the_registrys_statuses_are_the_reports():
+    from yellowdog_cli.utils.command_registry import USAGE_STATUSES
+
+    assert USAGE_STATUSES == tuple(usage_report.STATUS_COLUMNS)
+
+
+def test_the_mcp_tool_takes_statuses_as_a_list_with_no_default():
+    from yellowdog_cli.mcp.tools import tool_named
+
+    tool = tool_named("yd_usage")
+    assert tool is not None
+    schema = tool.input_schema["properties"]["usage_status"]
+    assert schema["type"] == "array"
+    assert schema["items"]["enum"] == list(usage_report.STATUS_COLUMNS)
+    assert "default" not in schema
+
+
+def test_a_status_counted_alone_is_the_total_column(platform, capsys):
+    out, _ = _show(capsys, usage_status=("pending",))
+    header = next(line for line in out.splitlines() if "Instances" in line)
+    assert "Pending (h:mm)" in header and "Total (h:mm)" not in header
+    out, _ = _show(capsys, usage_status=("running", "pending"))
+    header = next(line for line in out.splitlines() if "Instances" in line)
+    assert "Running (h:mm)" in header and "Total (h:mm)" in header
+
+
+def test_cost_with_running_counted_is_accepted():
+    parsed = _parsed_usage("--status", "running,pending", "--cost")
+    assert parsed.usage_cost is True

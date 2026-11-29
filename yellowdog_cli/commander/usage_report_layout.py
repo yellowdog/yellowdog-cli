@@ -14,7 +14,12 @@ from datetime import timezone
 from typing import NamedTuple
 
 from yellowdog_cli.commander.elision import elide_middle
-from yellowdog_cli.commander.usage_views import Level, heading, window_time
+from yellowdog_cli.commander.usage_views import (
+    USAGE_STATUSES,
+    Level,
+    heading,
+    window_time,
+)
 from yellowdog_cli.utils.usage_text import report_time
 
 # Width in points of a text at a point size, bold or not
@@ -79,7 +84,15 @@ TOTALLED_LEAD = "Totalled by"
 WITHIN_LEAD = "Within:"
 WHERE_LEAD = "Where:"
 FETCHED_LEAD = "Report fetched"
-SCOPE_LEADS = (WINDOW_LEAD, TOTALLED_LEAD, WITHIN_LEAD, WHERE_LEAD, FETCHED_LEAD)
+COUNTING_LEAD = "Counting:"
+SCOPE_LEADS = (
+    WINDOW_LEAD,
+    TOTALLED_LEAD,
+    WITHIN_LEAD,
+    WHERE_LEAD,
+    COUNTING_LEAD,
+    FETCHED_LEAD,
+)
 SCOPE_LINE_HEIGHT = 11.0
 TILES_HEIGHT = 50.0
 TILE_GAP = 8.0
@@ -718,6 +731,9 @@ def report_content(
         scope_lines.append(
             f"{WHERE_LEAD} {heading(levels[-1].by[0])} contains '{levels[-1].match}'"
         )
+    counted = counted_statuses(document)
+    if counted:
+        scope_lines.append(f"{COUNTING_LEAD} {_and_joined(counted)} time")
     scope_lines.append(
         f"{FETCHED_LEAD} {window_time(str(document.get('fetched', '')))}"
     )
@@ -775,19 +791,53 @@ def _tiles(
         by_name.get("Instances", f"{groups:,}"),
         f"in {groups:,} row{'' if groups == 1 else 's'}",
     )
-    running = Tile("Running time", by_name.get("Running", "0:00"), "hours:minutes")
-    # Beside the running time, the time in every status
-    total_time = Tile(
-        "Total time", by_name.get("Total", "0:00"), "hours:minutes, all statuses"
+    counted = counted_statuses(document)
+    costed = [_cost_tile(document, by_name)] if cost else []
+    if len(counted) == 1:
+        # A status counted alone: its time is the total, one tile
+        name = counted[0].capitalize()
+        alone = Tile(f"{name} time", by_name.get(name, "0:00"), "hours:minutes")
+        return [instances, alone, *costed]
+    # The running time, where it is counted
+    running = (
+        [Tile("Running time", by_name.get("Running", "0:00"), "hours:minutes")]
+        if not counted or "running" in counted
+        else []
     )
-    if not cost:
-        return [instances, running, total_time]
+    # Beside it, the time in every status counted
+    total_time = Tile(
+        "Total time",
+        by_name.get("Total", "0:00"),
+        f"hours:minutes, {_and_joined(counted) if counted else 'all statuses'}",
+    )
+    return [instances, *running, total_time, *costed]
+
+
+def _cost_tile(document: dict, by_name: dict[str, str]) -> Tile:
+    """
+    The estimated cost's tile, from the Total row's cost cell.
+    """
     currency = str(document.get("currency") or "USD")
     figure = by_name.get("Est. cost", "0.00")
     value = f"${figure}" if currency == "USD" else f"{figure} {currency}"
-    return [
-        instances,
-        running,
-        total_time,
-        Tile("Estimated cost", value, f"{currency}, list prices"),
-    ]
+    return Tile("Estimated cost", value, f"{currency}, list prices")
+
+
+def counted_statuses(document: dict) -> list[str]:
+    """
+    The statuses whose time the document counts, where it counts some of
+    them (`yd usage --status`); [] where it counts every one.
+    """
+    named = document.get("statuses")
+    if not isinstance(named, list) or len(named) >= len(USAGE_STATUSES):
+        return []
+    return [str(status) for status in named]
+
+
+def _and_joined(words: list[str]) -> str:
+    """
+    'running', 'running and stopped', 'pending, running and stopped'.
+    """
+    if len(words) <= 1:
+        return "".join(words)
+    return f"{', '.join(words[:-1])} and {words[-1]}"

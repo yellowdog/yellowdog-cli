@@ -59,6 +59,7 @@ from yellowdog_cli.commander.usage_explorer import (
     EXPORTED_PDF_LOG,
     KEPT_SEPARATOR,
     NAMESPACE_BOX_CHARS,
+    NOT_COSTED_NOTE,
     SETTING_EXPLORER_COST,
     SETTING_EXPLORER_EXPORT_TOTAL,
     SETTING_EXPLORER_FONT_SIZE,
@@ -72,7 +73,11 @@ from yellowdog_cli.commander.usage_explorer import (
     UsageRunner,
     grid_colour,
 )
-from yellowdog_cli.commander.usage_table import DURATION_HEADING, STATUS_COLUMNS
+from yellowdog_cli.commander.usage_table import (
+    DURATION_HEADING,
+    STATUS_COLUMNS,
+    figure_heading,
+)
 from yellowdog_cli.commander.usage_views import (
     KEY_VALUE_SEPARATOR,
     USAGE_GROUP_KEYS,
@@ -3158,3 +3163,129 @@ def test_a_key_drilled_into_with_several_values_may_be_totalled_by(explorer, chi
     settle(explorer)
     offered = [a.text() for a in explorer._total_by.menu().actions()]
     assert "Namespace" in offered
+
+
+def counting_answer(command, args):
+    """
+    The fake CLI, '--status' honoured: the document names the statuses
+    counted and its figures hold those alone.
+    """
+    out, err, code, delay = usage_answer(command, args)
+    chosen = value_of(args, "--status")
+    if command == "yd list" or "--reports" in args or not chosen:
+        return out, err, code, delay
+    body = json.loads(out)
+    statuses = chosen.split(",")
+    body["statuses"] = statuses
+    for row in [*body["groups"], body["total"]]:
+        for figures in (row["seconds"], row["hours"]):
+            for key in list(figures):
+                if key != "total" and key not in statuses:
+                    del figures[key]
+    return json.dumps(body), err, code, delay
+
+
+def tick_statuses(explorer, *labels: str) -> None:
+    menu = explorer._statuses.menu()
+    for label in labels:
+        [action] = [a for a in menu.actions() if a.text() == label]
+        action.trigger()
+    menu.aboutToHide.emit()
+
+
+def headings_shown(explorer) -> list[str]:
+    model = explorer._model
+    return [
+        model.headerData(c, Qt.Orientation.Horizontal)
+        for c in range(model.columnCount())
+    ]
+
+
+def test_every_status_is_counted_at_first(explorer, children):
+    assert "--status" not in usage_args(children)
+    assert explorer._statuses.text() == "All statuses"
+    assert all(a.isChecked() for a in explorer._statuses.menu().actions())
+
+
+def test_unticking_statuses_counts_the_rest_on_the_same_report(explorer, children):
+    children.answer = counting_answer
+    tick_statuses(explorer, "Stopped", "Pending", "Stopping", "Terminating", "Unknown")
+    settle(explorer)
+    args = usage_args(children)
+    assert value_of(args, "--status") == "running"
+    # The report shown regrouped, not fetched again
+    assert (value_of(args, "--from"), value_of(args, "--until")) == (
+        FROM_TEXT,
+        UNTIL_TEXT,
+    )
+    assert explorer._statuses.text() == "Running"
+    shown = headings_shown(explorer)
+    assert "Running (h:mm)" in shown and "Stopped (h:mm)" not in shown
+
+
+def test_the_last_status_stays_ticked(explorer, children):
+    labels = ["Pending", "Running", "Stopping", "Stopped", "Terminating", "Unknown"]
+    tick_statuses(explorer, *labels)
+    settle(explorer)
+    ticked_now = [
+        a.text() for a in explorer._statuses.menu().actions() if a.isChecked()
+    ]
+    assert ticked_now == ["Unknown"]
+
+
+def test_a_sort_by_a_status_no_longer_counted_is_dropped(explorer, children):
+    children.answer = counting_answer
+    click_heading(explorer, "Stopped")
+    settle(explorer)
+    assert value_of(usage_args(children), "--sort") == "stopped"
+    tick_statuses(explorer, "Stopped")
+    settle(explorer)
+    args = usage_args(children)
+    assert "stopped" not in (value_of(args, "--sort") or "")
+
+
+def test_a_status_not_counted_cannot_be_shown_as_a_column(explorer, children):
+    children.answer = counting_answer
+    tick_statuses(explorer, "Stopped")
+    settle(explorer)
+    menu = explorer._columns.menu()
+    menu.aboutToShow.emit()
+    [stopped] = [a for a in menu.actions() if a.text() == figure_heading("stopped")]
+    assert not stopped.isEnabled()
+    [running] = [a for a in menu.actions() if a.text() == figure_heading("running")]
+    assert running.isEnabled()
+
+
+def test_without_running_time_no_cost_is_asked_for_and_the_notes_say_why(
+    explorer, children
+):
+    children.answer = counting_answer
+    tick_statuses(explorer, "Running", "Stopped", "Stopping", "Terminating", "Unknown")
+    settle(explorer)
+    args = usage_args(children)
+    assert value_of(args, "--status") == "pending"
+    assert "--cost" not in args
+    assert not any(h.startswith("Est. cost") for h in headings_shown(explorer))
+    assert NOT_COSTED_NOTE in explorer._notes.toPlainText()
+    # The checkbox keeps what was chosen, for when Running is counted again
+    assert explorer._cost.isChecked()
+
+
+def test_a_status_counted_alone_heads_the_total_column(explorer, children):
+    children.answer = counting_answer
+    tick_statuses(explorer, "Running", "Stopped", "Stopping", "Terminating", "Unknown")
+    settle(explorer)
+    shown = headings_shown(explorer)
+    assert "Pending (h:mm)" in shown
+    assert "Total (h:mm)" not in shown
+    assert shown.count("Pending (h:mm)") == 1
+
+
+def test_a_sort_by_the_status_counted_alone_is_dropped(explorer, children):
+    children.answer = counting_answer
+    click_heading(explorer, "Running")
+    settle(explorer)
+    assert value_of(usage_args(children), "--sort") == "running"
+    tick_statuses(explorer, "Stopped", "Pending", "Stopping", "Terminating", "Unknown")
+    settle(explorer)
+    assert "running" not in (value_of(usage_args(children), "--sort") or "")
