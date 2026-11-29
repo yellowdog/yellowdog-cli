@@ -3107,7 +3107,10 @@ def test_a_breadcrumb_too_long_for_the_window_hides_its_middle(explorer, childre
     assert [a.text() for a in actions] == [
         LONG_TRAIL[bar.buttons.index(b)].label for b in hidden
     ]
-    explorer.resize(1600, 640)
+    # Room for every crumb at its longest, in this platform's font (the
+    # Windows runner's is far wider than macOS's)
+    longest = bar.fontMetrics().horizontalAdvance("W" * CRUMB_LABEL_CHARS)
+    explorer.resize(explorer.width() + len(LONG_TRAIL) * longest, 640)
     QApplication.processEvents()
     assert not bar.more.isVisible()
     assert all(b.isVisible() for b in bar.buttons)
