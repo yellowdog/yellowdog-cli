@@ -254,8 +254,10 @@ def test_a_figure_on_many_lines_keeps_clear_of_its_tiles_note(
 
     monkeypatch.setattr(usage_pdf._Drawing, "_draw", recorded)
     write_pdf(str(tmp_path / "usage.pdf"), content, landscape=False)
-    figure = next(d for d in drawn if d[0].replace("\n", "") == long)
-    note = next(d for d in drawn if d[0] == "USD, list prices")
+    at = next(n for n, d in enumerate(drawn) if d[0].replace("\n", "") == long)
+    # The tile's note is drawn next, shortened where the tile is narrow for
+    # the platform's font (the Windows runner's is wide)
+    figure, note = drawn[at], drawn[at + 1]
     text, rect, spacing = figure
     lines = text.count("\n") + 1
     assert lines >= 3
