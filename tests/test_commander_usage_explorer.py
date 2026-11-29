@@ -2921,7 +2921,7 @@ def test_the_namespace_box_is_sized_for_a_namespace_not_the_row(explorer):
     width = box.width()
     assert width >= box.fontMetrics().horizontalAdvance("x" * NAMESPACE_BOX_CHARS)
 
-    # A wider window widens the gap before Refresh, never the box
+    # A wider window widens the gap after it, never the box
     explorer.resize(1600, 640)
     QApplication.processEvents()
     assert box.width() == width
@@ -3124,3 +3124,15 @@ def test_a_hidden_level_is_gone_back_to_from_the_more_menu(explorer):
     assert actions[0].text() == "a" * 40
     actions[0].trigger()
     assert clicked == [1]
+
+
+def test_refresh_says_what_it_refreshes(explorer):
+    assert explorer._refresh.text() == "Refresh Report"
+
+
+def test_estimated_cost_sits_beside_refresh_report(explorer):
+    explorer.resize(1600, 640)
+    QApplication.processEvents()
+    cost, refresh = explorer._cost, explorer._refresh
+    gap = refresh.mapTo(explorer, QPoint()).x() - _right_edge(explorer, cost)
+    assert 0 <= gap <= 20

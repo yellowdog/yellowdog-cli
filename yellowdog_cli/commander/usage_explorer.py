@@ -1059,7 +1059,7 @@ class UsageExplorer(QDialog):
         self._cost.setChecked(cost)
         self._cost.setToolTip("Estimate each row's cost from list prices (--cost)")
         self._cost.clicked.connect(self._cost_toggled)
-        self._refresh = QPushButton("Refresh", self)
+        self._refresh = QPushButton("Refresh Report", self)
         self._refresh.setToolTip(
             "Fetch the usage report again, bringing a window that ends now up to"
             " the present, and with Estimated cost search for list prices again"
@@ -1350,9 +1350,9 @@ class UsageExplorer(QDialog):
         scope_row = QHBoxLayout()
         scope_row.addWidget(QLabel("Namespace:", self))
         scope_row.addWidget(self._namespace)
-        scope_row.addWidget(self._cost)
-        # Refresh at the right, beneath Kept Reports
+        # Estimated cost and Refresh Report at the right, beneath Kept Reports
         scope_row.addStretch(1)
+        scope_row.addWidget(self._cost)
         scope_row.addWidget(self._refresh)
         crumb_row = QHBoxLayout()
         crumb_row.addWidget(self._back)
