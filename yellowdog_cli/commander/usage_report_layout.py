@@ -7,12 +7,19 @@ tested without a screen; usage_pdf.py measures with Qt and draws the plan.
 All lengths are points.
 """
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timezone
+from typing import NamedTuple
 
 from yellowdog_cli.commander.elision import elide_middle
-from yellowdog_cli.commander.usage_views import Level, heading, window_time
+from yellowdog_cli.commander.usage_views import (
+    USAGE_STATUSES,
+    Level,
+    heading,
+    window_time,
+)
 from yellowdog_cli.utils.usage_text import report_time
 
 # Width in points of a text at a point size, bold or not
@@ -71,8 +78,33 @@ ACCOUNT_SIZE = 8.5
 HEADER_HEIGHT = 60.0
 SLIM_HEADER_HEIGHT = 30.0
 SCOPE_SIZE = 7.5
+# The labels the scope lines lead with, drawn bold
+WINDOW_LEAD = "Window:"
+TOTALLED_LEAD = "Totalled by"
+WITHIN_LEAD = "Within:"
+WHERE_LEAD = "Where:"
+FETCHED_LEAD = "Report fetched"
+COUNTING_LEAD = "Counting:"
+SCOPE_LEADS = (
+    WINDOW_LEAD,
+    TOTALLED_LEAD,
+    WITHIN_LEAD,
+    WHERE_LEAD,
+    COUNTING_LEAD,
+    FETCHED_LEAD,
+)
 SCOPE_LINE_HEIGHT = 11.0
 TILES_HEIGHT = 50.0
+TILE_GAP = 8.0
+# A tile's text's inset from its border, either side
+TILE_PADDING = 8.0
+# A tile's figure, in points: smaller, to the floor, where it is too long;
+# the room it has on one line, and a line's height for its size, room for
+# any platform's font (Windows' Segoe UI is 1.33 its size, macOS's 1.18)
+TILE_VALUE_SIZE = 14.0
+TILE_VALUE_FLOOR = 8.0
+TILE_FIGURE_HEIGHT = 20.0
+TILE_FIGURE_LEADING = 1.35
 SECTION_GAP = 12.0
 NOTE_SIZE = 7.5
 NOTE_LINE_HEIGHT = 11.0
@@ -197,19 +229,113 @@ def heading_height(size: float) -> float:
     return 2 * size * HEADING_LEADING + size * 0.75
 
 
-def top_height(first: bool, content: ReportContent) -> float:
+class ScopeLine(NamedTuple):
     """
-    The height above the table: the full header, the scope lines and the
-    tiles on the first page; the slim header on the others.
+    A scope line as drawn: its label in bold ('' on a line it wraps onto),
+    then its text.
+    """
+
+    lead: str
+    text: str
+
+
+def scope_lead(line: str) -> str:
+    """
+    The label a scope line leads with (SCOPE_LEADS), or '' for none.
+    """
+    return next((lead for lead in SCOPE_LEADS if line.startswith(f"{lead} ")), "")
+
+
+def wrapped_scope(
+    content: ReportContent, measure: Measure, width: float
+) -> list[ScopeLine]:
+    """
+    The scope lines as drawn: each its bold label, then its text wrapped to
+    the width (the first line the narrower by the label), never shortened,
+    so that a Within line naming many values names every one.
+    """
+    wrapped: list[ScopeLine] = []
+    for line in content.scope_lines:
+        lead = scope_lead(line)
+        text = " ".join(line[len(lead) :].split())
+        room = width
+        if lead:
+            room -= measure(lead, SCOPE_SIZE, True) + measure(" ", SCOPE_SIZE, False)
+        first = wrap_text(text, measure, SCOPE_SIZE, room)[:1] or [""]
+        wrapped.append(ScopeLine(lead, first[0]))
+        rest = text[len(first[0]) :].strip()
+        wrapped.extend(
+            ScopeLine("", part) for part in wrap_text(rest, measure, SCOPE_SIZE, width)
+        )
+    return wrapped
+
+
+@dataclass(frozen=True)
+class TileFigures:
+    """
+    The tiles' figures as drawn: each tile's width, each figure's size and
+    its text on the lines wrapped_figure() gives it, the room the tallest
+    takes, and the tiles' height, alike for all, grown to hold it.
+    """
+
+    width: float
+    sizes: list[float]
+    texts: list[str]
+    figure_height: float
+    height: float
+
+
+def tile_figures(content: ReportContent, measure: Measure, width: float) -> TileFigures:
+    """
+    The tiles' figures fitted to their tiles across 'width': each in smaller
+    type where it is long, wrapped at the floor where even that is too wide
+    (never shortened), and the tiles made taller where a figure's lines need
+    more room than TILE_FIGURE_HEIGHT, so it never runs into its note.
+    """
+    tiles = content.tiles
+    count = max(len(tiles), 1)
+    tile_width = (width - TILE_GAP * (count - 1)) / count
+    inner = tile_width - 2 * TILE_PADDING
+    sizes: list[float] = []
+    texts: list[str] = []
+    for tile in tiles:
+        size = fitting_size(
+            tile.value, measure, TILE_VALUE_SIZE, TILE_VALUE_FLOOR, True, inner
+        )
+        sizes.append(size)
+        texts.append(wrapped_figure(tile.value, measure, size, True, inner))
+    figure_height = max(
+        [TILE_FIGURE_HEIGHT]
+        + [
+            (text.count("\n") + 1) * size * TILE_FIGURE_LEADING
+            for text, size in zip(texts, sizes, strict=True)
+        ]
+    )
+    return TileFigures(
+        width=tile_width,
+        sizes=sizes,
+        texts=texts,
+        figure_height=figure_height,
+        height=TILES_HEIGHT - TILE_FIGURE_HEIGHT + figure_height,
+    )
+
+
+def top_height(
+    first: bool, content: ReportContent, scope_lines: int, tiles_height: float
+) -> float:
+    """
+    The height above the table: the full header, the scope lines (as many
+    as wrapped_scope() makes) and the tiles (as tall as tile_figures()
+    makes them) on the first page; the slim header on the others.
     """
     if not first:
         return SLIM_HEADER_HEIGHT + SECTION_GAP
     return (
         HEADER_HEIGHT
         + SECTION_GAP
-        + len(content.scope_lines) * SCOPE_LINE_HEIGHT
+        + scope_lines * SCOPE_LINE_HEIGHT
         + SECTION_GAP
-        + (TILES_HEIGHT + SECTION_GAP if content.tiles else 0.0)
+        + (tiles_height + SECTION_GAP if content.tiles else 0.0)
     )
 
 
@@ -361,6 +487,45 @@ def wrap_text(text: str, measure: Measure, size: float, width: float) -> list[st
     return lines
 
 
+def fitting_size(
+    text: str, measure: Measure, size: float, floor: float, bold: bool, width: float
+) -> float:
+    """
+    The largest size, from 'size' down to 'floor' by half points, at which
+    'text' fits 'width': for a figure, which is never shortened, only made
+    smaller (at the floor it is as small as it gets).
+    """
+    while size > floor and measure(text, size, bold) > width:
+        size -= 0.5
+    return max(size, floor)
+
+
+def wrapped_figure(
+    text: str, measure: Measure, size: float, bold: bool, width: float
+) -> str:
+    """
+    A figure within 'width', never shortened: as it is if it fits, else on
+    as many lines as it needs ('\\n' between them), broken after a thousands
+    separator, and a run still too wide for a line broken where it must.
+    """
+
+    def fits(line: str) -> bool:
+        return measure(line, size, bold) <= width
+
+    if fits(text):
+        return text
+    pieces: list[str] = []
+    for piece in re.findall(r"[^,]*,|[^,]+", text):
+        pieces.extend([piece] if fits(piece) else list(piece))
+    lines = [""]
+    for piece in pieces:
+        if lines[-1] and not fits(lines[-1] + piece):
+            lines.append(piece)
+        else:
+            lines[-1] += piece
+    return "\n".join(lines)
+
+
 def fitted_text(
     text: str, measure: Measure, size: float, bold: bool, width: float
 ) -> str:
@@ -392,6 +557,8 @@ def plan_pages(
     bottom = geometry.height - geometry.margin - FOOTER_HEIGHT
     step = row_height(fit.size)
     pages: list[dict] = []
+    scope_lines = len(wrapped_scope(content, measure, geometry.content_width))
+    tiles_height = tile_figures(content, measure, geometry.content_width).height
 
     def new_page(first: bool) -> dict:
         page = {
@@ -402,7 +569,8 @@ def plan_pages(
             "empty": False,
             "notes": [],
             "notes_title": False,
-            "y": geometry.margin + top_height(first, content),
+            "y": geometry.margin
+            + top_height(first, content, scope_lines, tiles_height),
         }
         pages.append(page)
         return page
@@ -548,22 +716,26 @@ def report_content(
         f" {window_time(str(document.get('until', '')))}"
     )
     scope_lines = [
-        f"Window: {window} · "
+        f"{WINDOW_LEAD} {window} · "
         + (f"Namespace: {namespace}" if namespace else "All namespaces"),
-        "Totalled by "
+        f"{TOTALLED_LEAD} "
         + ", ".join(headings[:key_columns])
         + (f" · sorted by {sort}" if sort else ""),
     ]
     if len(levels) > 1:
         scope_lines.append(
-            "Within: " + DRILL_SEPARATOR.join(level.label for level in levels[1:])
+            f"{WITHIN_LEAD} "
+            + DRILL_SEPARATOR.join(level.description for level in levels[1:])
         )
     if levels and levels[-1].match:
         scope_lines.append(
-            f"Where: {heading(levels[-1].by[0])} contains '{levels[-1].match}'"
+            f"{WHERE_LEAD} {heading(levels[-1].by[0])} contains '{levels[-1].match}'"
         )
+    counted = counted_statuses(document)
+    if counted:
+        scope_lines.append(f"{COUNTING_LEAD} {_and_joined(counted)} time")
     scope_lines.append(
-        f"Report fetched {window_time(str(document.get('fetched', '')))}"
+        f"{FETCHED_LEAD} {window_time(str(document.get('fetched', '')))}"
     )
     return ReportContent(
         title=REPORT_TITLE if cost else REPORT_TITLE_WITHOUT_COST,
@@ -607,8 +779,8 @@ def _tiles(
 ) -> list[Tile]:
     """
     The headline tiles from the Total row's cells, found by their headings'
-    names ('Running' of 'Running (h:mm)'): the cost (or, without it, the
-    total time), the running time and the Instances.
+    names ('Running' of 'Running (h:mm)'): the Instances, the running time,
+    the total time in every status beside it, and the cost (with it).
     """
     by_name = {
         heading_lines(heading)[0]: cell for heading, cell in (total or {}).items()
@@ -619,18 +791,53 @@ def _tiles(
         by_name.get("Instances", f"{groups:,}"),
         f"in {groups:,} row{'' if groups == 1 else 's'}",
     )
-    running = Tile("Running", by_name.get("Running", "0:00"), "hours:minutes")
-    if not cost:
-        return [
-            Tile("Total time", by_name.get("Total", "0:00"), "hours:minutes"),
-            running,
-            instances,
-        ]
+    counted = counted_statuses(document)
+    costed = [_cost_tile(document, by_name)] if cost else []
+    if len(counted) == 1:
+        # A status counted alone: its time is the total, one tile
+        name = counted[0].capitalize()
+        alone = Tile(f"{name} time", by_name.get(name, "0:00"), "hours:minutes")
+        return [instances, alone, *costed]
+    # The running time, where it is counted
+    running = (
+        [Tile("Running time", by_name.get("Running", "0:00"), "hours:minutes")]
+        if not counted or "running" in counted
+        else []
+    )
+    # Beside it, the time in every status counted
+    total_time = Tile(
+        "Total time",
+        by_name.get("Total", "0:00"),
+        f"hours:minutes, {_and_joined(counted) if counted else 'all statuses'}",
+    )
+    return [instances, *running, total_time, *costed]
+
+
+def _cost_tile(document: dict, by_name: dict[str, str]) -> Tile:
+    """
+    The estimated cost's tile, from the Total row's cost cell.
+    """
     currency = str(document.get("currency") or "USD")
     figure = by_name.get("Est. cost", "0.00")
     value = f"${figure}" if currency == "USD" else f"{figure} {currency}"
-    return [
-        Tile("Estimated cost", value, f"{currency}, list prices"),
-        running,
-        instances,
-    ]
+    return Tile("Estimated cost", value, f"{currency}, list prices")
+
+
+def counted_statuses(document: dict) -> list[str]:
+    """
+    The statuses whose time the document counts, where it counts some of
+    them (`yd usage --status`); [] where it counts every one.
+    """
+    named = document.get("statuses")
+    if not isinstance(named, list) or len(named) >= len(USAGE_STATUSES):
+        return []
+    return [str(status) for status in named]
+
+
+def _and_joined(words: list[str]) -> str:
+    """
+    'running', 'running and stopped', 'pending, running and stopped'.
+    """
+    if len(words) <= 1:
+        return "".join(words)
+    return f"{', '.join(words[:-1])} and {words[-1]}"

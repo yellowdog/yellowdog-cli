@@ -398,7 +398,7 @@ def test_all_four_actions_pass_ydids_with_their_own_flags(
     for method, command, flags in [
         ("_cancel_work_requirements_action", "yd workrequirement cancel", ["-y"]),
         (
-            "_cancel_work_requirements_and_abort_action",
+            "_cancel_and_abort_work_requirements",
             "yd workrequirement cancel",
             ["-ay"],
         ),

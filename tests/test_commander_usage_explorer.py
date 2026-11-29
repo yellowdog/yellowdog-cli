@@ -12,6 +12,7 @@ import os
 import re
 import sys
 import time
+from dataclasses import replace
 
 import gui_harness
 import pytest
@@ -20,7 +21,16 @@ import qt_guard
 qt_guard.require_qt()
 
 from PyQt6 import sip
-from PyQt6.QtCore import QDate, QObject, QPoint, QProcess, QRect, QSize, Qt
+from PyQt6.QtCore import (
+    QDate,
+    QItemSelectionModel,
+    QObject,
+    QPoint,
+    QProcess,
+    QRect,
+    QSize,
+    Qt,
+)
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPalette
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
@@ -39,11 +49,17 @@ from yellowdog_cli.commander.output_pane import (
     TABLE_OUTLINE_RGB_DARK,
     TABLE_OUTLINE_RGB_LIGHT,
 )
+from yellowdog_cli.commander.usage_breadcrumb import (
+    CRUMB_LABEL_CHARS,
+    CRUMB_MIN_CHARS,
+)
 from yellowdog_cli.commander.usage_explorer import (
     CRUMB_SEPARATOR,
     DARK_SEPARATOR_STYLE,
     EXPORTED_PDF_LOG,
     KEPT_SEPARATOR,
+    NAMESPACE_BOX_CHARS,
+    NOT_COSTED_NOTE,
     SETTING_EXPLORER_COST,
     SETTING_EXPLORER_EXPORT_TOTAL,
     SETTING_EXPLORER_FONT_SIZE,
@@ -57,10 +73,15 @@ from yellowdog_cli.commander.usage_explorer import (
     UsageRunner,
     grid_colour,
 )
-from yellowdog_cli.commander.usage_table import DURATION_HEADING, STATUS_COLUMNS
+from yellowdog_cli.commander.usage_table import (
+    DURATION_HEADING,
+    STATUS_COLUMNS,
+    figure_heading,
+)
 from yellowdog_cli.commander.usage_views import (
     KEY_VALUE_SEPARATOR,
     USAGE_GROUP_KEYS,
+    Level,
     heading,
 )
 
@@ -611,19 +632,18 @@ def test_the_top_level_shows_namespaces_and_the_total(explorer, children):
         "--cost",
     ]
     assert explorer._model.rowCount() == 3
-    assert cells(explorer, 0)[:6] == [
-        "team-render",
-        "17",
-        "47:12",
-        "12:00",
-        "59:12",
-        "248.10+",
-    ]
+    assert cells(explorer, 0)[:4] == ["team-render", "17", "47:12", "12:00"]
+    by_heading = dict(zip(headings_shown(explorer), cells(explorer, 0)))
+    assert by_heading["Total (h:mm)"] == "59:12"
+    assert by_heading["Est. cost (USD)"] == "248.10+"
     assert cells(explorer, 1)[0] == "team-sim"
     assert cells(explorer, 2)[:2] == ["Total", "20"]
-    assert explorer._model.data(
-        explorer._model.index(2, 0), Qt.ItemDataRole.FontRole
-    ).bold()
+    assert all(
+        explorer._model.data(
+            explorer._model.index(2, column), Qt.ItemDataRole.FontRole
+        ).bold()
+        for column in range(explorer._model.columnCount())
+    )
     assert (
         explorer._model.data(explorer._model.index(0, 0), Qt.ItemDataRole.FontRole)
         is None
@@ -672,7 +692,7 @@ def test_the_breadcrumb_steps_back_to_the_same_view(explorer, children):
     settle(explorer)
     assert explorer.breadcrumb_text() == f"All{CRUMB_SEPARATOR}team-render"
     assert explorer._back.isEnabled()
-    explorer._crumb_buttons[0].click()
+    explorer._breadcrumb.buttons[0].click()
     settle(explorer)
     args = usage_args(children)
     assert wheres(args) == []
@@ -1810,6 +1830,8 @@ def test_export_offers_raw_numbers_first_each_format_with_its_tick(explorer):
         "Save PDF Report…",
         "Portrait",
         "Landscape",
+        "",
+        "Save Report Zip…",
     ]
     # The Total row included unless unticked; portrait unless ticked
     assert explorer._export_total.isCheckable()
@@ -2043,8 +2065,9 @@ def test_a_raw_status_column_is_in_hours(explorer, tmp_path, monkeypatch):
     target = tmp_path / "raw.csv"
     export_to(explorer, target, monkeypatch, raw=True)
     rows = read_csv(target)
-    assert rows[0][-1] == "Pending (hours)"
-    assert rows[1][-1] == "0.0"
+    at = rows[0].index("Pending (hours)")
+    assert at < rows[0].index("Total (hours)")
+    assert rows[1][at] == "0.0"
 
 
 def test_a_raw_export_without_cost_has_no_cost_columns(explorer, tmp_path, monkeypatch):
@@ -2075,7 +2098,11 @@ def test_export_saves_the_table_as_shown(explorer, tmp_path, monkeypatch):
         "Share of cost",
     ]
     assert rows[1:] == [
-        cells(explorer, row)[: len(rows[0])]
+        [
+            cell
+            for column, cell in enumerate(cells(explorer, row))
+            if not explorer._table.isColumnHidden(column)
+        ]
         for row in range(explorer._model.rowCount())
     ]
     assert rows[-1][0] == "Total"
@@ -2088,7 +2115,8 @@ def test_export_includes_a_status_column_shown(explorer, tmp_path, monkeypatch):
     target = tmp_path / "out.csv"
     export_to(explorer, target, monkeypatch)
     with open(target, encoding="utf-8", newline="") as file:
-        assert next(csv.reader(file))[-1] == "Pending (h:mm)"
+        header = next(csv.reader(file))
+    assert header.index("Pending (h:mm)") < header.index("Total (h:mm)")
 
 
 def test_a_dismissed_export_writes_nothing(explorer, tmp_path, monkeypatch):
@@ -2129,24 +2157,25 @@ def test_the_column_menu_offers_every_figure_but_the_cost(explorer):
         "Instances",
         "Running",
         "Stopped",
-        "Total",
-        "Share",
         "",
         "Pending",
         "Stopping",
         "Terminating",
         "Unknown",
+        "",
+        "Total",
+        "Share",
     ]
     assert [a.isChecked() for a in menu.actions() if not a.isSeparator()] == [
         True,
         True,
         True,
+        False,
+        False,
+        False,
+        False,
         True,
         True,
-        False,
-        False,
-        False,
-        False,
     ]
 
 
@@ -2765,7 +2794,7 @@ def test_forward_reenters_the_levels_a_crumb_left_one_at_a_time(explorer, childr
         double_click_row(explorer, 0)
         settle(explorer)
     deepest = explorer.breadcrumb_text()
-    explorer._crumb_buttons[0].click()
+    explorer._breadcrumb.buttons[0].click()
     settle(explorer)
     explorer._forward.click()
     settle(explorer)
@@ -2889,3 +2918,394 @@ def test_an_empty_view_counts_no_rows(explorer, children):
     explorer._refresh.click()
     settle(explorer)
     assert not explorer._row_count.isVisible()
+
+
+def _right_edge(explorer, widget) -> int:
+    return widget.mapTo(explorer, QPoint(widget.width(), 0)).x()
+
+
+def test_the_namespace_box_is_sized_for_a_namespace_not_the_row(explorer):
+    box = explorer._namespace
+    width = box.width()
+    assert width >= box.fontMetrics().horizontalAdvance("x" * NAMESPACE_BOX_CHARS)
+
+    # A wider window widens the gap after it, never the box
+    explorer.resize(1600, 640)
+    QApplication.processEvents()
+    assert box.width() == width
+
+
+def test_refresh_lines_up_under_kept_reports(explorer):
+    assert _right_edge(explorer, explorer._refresh) == _right_edge(
+        explorer, explorer._kept
+    )
+
+
+def test_the_namespace_list_opens_wide_enough_for_the_longest(explorer):
+    longest = "n" * 60
+    explorer._on_namespaces(
+        RunResult(
+            request=0,
+            document=[{"namespace": "team-render"}, {"namespace": longest}],
+            exit_code=0,
+            error="",
+            arguments=[],
+        )
+    )
+    view = explorer._namespace.view()
+    assert view.minimumWidth() >= view.fontMetrics().horizontalAdvance(longest)
+
+
+def test_a_namespace_too_long_for_the_box_is_named_in_its_tooltip(explorer):
+    box = explorer._namespace
+    longest = "n" * 60
+    box.setCurrentText(longest)
+    assert longest in box.toolTip()
+    box.setCurrentText("team-render")
+    assert "team-render" not in box.toolTip()
+
+
+def select_rows(explorer, rows: list[int]) -> None:
+    selection = explorer._table.selectionModel()
+    selection.clearSelection()
+    for row in rows:
+        selection.select(
+            explorer._model.index(row, 0), QItemSelectionModel.SelectionFlag.Select
+        )
+
+
+def test_several_rows_selected_are_drilled_into_together(explorer, children):
+    select_rows(explorer, [0, 1])
+    row_menu(explorer, 0)["Drill Into 'team-render, team-sim'"].trigger()
+    settle(explorer)
+    args = usage_args(children)
+    assert wheres(args) == ["namespace==team-render", "namespace==team-sim"]
+    assert value_of(args, "--by") == "cr"
+    assert explorer.breadcrumb_text() == f"All{CRUMB_SEPARATOR}team-render, team-sim"
+
+
+def test_a_row_outside_the_selection_is_drilled_into_alone(explorer):
+    select_rows(explorer, [1])
+    assert "Drill Into 'team-render'" in row_menu(explorer, 0)
+
+
+def test_the_total_row_selected_is_no_value_to_drill_into(explorer):
+    select_rows(explorer, [0, explorer._model.rowCount() - 1])
+    assert "Drill Into 'team-render'" in row_menu(explorer, 0)
+
+
+def test_a_key_of_several_filters_to_the_selected_rows_values(explorer, children):
+    def answer(command, args):
+        if value_of(args, "--by") == "namespace,region" and not wheres(args):
+            groups = [
+                group({"namespace": "team-render", "region": "eu"}, 1, 1.0, 0.0, 1.0),
+                group({"namespace": "team-sim", "region": "us"}, 1, 1.0, 0.0, 1.0),
+            ]
+            body = document(["namespace", "region"], groups)
+            return json.dumps(body), "", 0, 0
+        return usage_answer(command, args)
+
+    children.answer = answer
+    tick(explorer, "region")
+    settle(explorer)
+    select_rows(explorer, [0, 1])
+    menu = row_menu(explorer, 0, 1)
+    # Their keys' values matched key by key would take in rows not chosen
+    assert not any(text.startswith("Drill Into") for text in menu)
+    menu["Filter to 'eu, us'"].trigger()
+    settle(explorer)
+    args = usage_args(children)
+    assert value_of(args, "--by") == "namespace"
+    assert wheres(args) == ["region==eu", "region==us"]
+
+
+def save_zip_to(explorer, path, monkeypatch) -> list[dict]:
+    asked: list[dict] = []
+
+    def save_file(**kwargs):
+        asked.append(kwargs)
+        return None if path is None else str(path)
+
+    monkeypatch.setattr(explorer._file_dialogs, "save_file", save_file)
+    explorer._export_zip_action.trigger()
+    return asked
+
+
+def test_export_saves_the_reports_zip(explorer, tmp_path, monkeypatch):
+    kept = tmp_path / "kept" / "report.zip"
+    kept.parent.mkdir()
+    kept.write_bytes(b"the report")
+    explorer._shown_document["reportFile"] = str(kept)
+    target = tmp_path / "saved.zip"
+    asked = save_zip_to(explorer, target, monkeypatch)
+    assert target.read_bytes() == b"the report"
+    # Named by the report's window
+    assert os.path.basename(asked[0]["directory"]) == (
+        "usage-report-20261118-1502-to-20261125-1502.zip"
+    )
+    assert explorer.log_lines[-1] == f"Saved the usage report's zip to '{target}'"
+
+
+def test_a_reports_zip_that_cannot_be_saved_is_said(explorer, tmp_path, monkeypatch):
+    explorer._shown_document["reportFile"] = str(tmp_path / "gone.zip")
+    save_zip_to(explorer, tmp_path / "saved.zip", monkeypatch)
+    assert not (tmp_path / "saved.zip").exists()
+    assert "Could not save the usage report's zip" in explorer.log_lines[-1]
+    assert "Could not save the usage report's zip" in explorer._notes.toPlainText()
+
+
+LONG_TRAIL = (
+    Level(("namespace",)),
+    Level(("cr",), (("namespace", "x"),), "image-processing-production-eu-west"),
+    Level(
+        ("instance-type",),
+        (("cr", "x"),),
+        "thumbnails-nightly-render-batch-2026-11-28-overnight-run",
+    ),
+    Level(("instance-id",), (("instance-type", "x"),), "g4dn.xlarge, p3.2xlarge"),
+)
+
+
+def test_a_longer_breadcrumb_never_widens_the_window(explorer):
+    # A trail asks for its first crumb, '…' and CRUMB_MIN_CHARS of the level
+    # shown, however long its labels: three times as long asks for no more
+    explorer._show_breadcrumb(LONG_TRAIL)
+    QApplication.processEvents()
+    width = explorer.minimumSizeHint().width()
+    longer = (
+        LONG_TRAIL[0],
+        *(replace(level, label=level.label * 3) for level in LONG_TRAIL[1:]),
+    )
+    explorer._show_breadcrumb(longer)
+    QApplication.processEvents()
+    assert explorer.minimumSizeHint().width() == width
+
+
+def test_the_level_shown_stays_in_sight_at_the_narrowest(explorer):
+    explorer._show_breadcrumb(LONG_TRAIL)
+    explorer.resize(explorer.minimumSizeHint().width(), 640)
+    QApplication.processEvents()
+    bar = explorer._breadcrumb
+    assert bar.buttons[0].isVisible() and bar.more.isVisible()
+    assert bar.current.isVisible()
+    assert len(bar.current.text()) >= CRUMB_MIN_CHARS
+    assert LONG_TRAIL[-1].label in bar.current.toolTip()
+
+
+def test_a_long_crumb_is_shortened_and_named_whole_in_its_tooltip(explorer):
+    explorer._show_breadcrumb(LONG_TRAIL)
+    button = explorer._breadcrumb.buttons[2]
+    assert len(button.text()) == CRUMB_LABEL_CHARS
+    assert "…" in button.text()
+    assert LONG_TRAIL[2].label in button.toolTip()
+
+
+def test_a_breadcrumb_too_long_for_the_window_hides_its_middle(explorer, children):
+    explorer.resize(600, 640)
+    explorer._show_breadcrumb(LONG_TRAIL)
+    QApplication.processEvents()
+    bar = explorer._breadcrumb
+    assert bar.buttons[0].isVisible()  # All
+    assert bar.current.isVisible()  # where you are
+    assert bar.more.isVisible()
+    hidden = [b for b in bar.buttons if not b.isVisible()]
+    assert hidden
+    # The levels hidden are one click away, named whole, in order
+    actions = bar.more.menu().actions()
+    assert [a.text() for a in actions] == [
+        LONG_TRAIL[bar.buttons.index(b)].label for b in hidden
+    ]
+    # Room for every crumb at its longest, in this platform's font (the
+    # Windows runner's is far wider than macOS's)
+    longest = bar.fontMetrics().horizontalAdvance("W" * CRUMB_LABEL_CHARS)
+    explorer.resize(explorer.width() + len(LONG_TRAIL) * longest, 640)
+    QApplication.processEvents()
+    assert not bar.more.isVisible()
+    assert all(b.isVisible() for b in bar.buttons)
+
+
+def test_a_hidden_level_is_gone_back_to_from_the_more_menu(explorer):
+    bar = explorer._breadcrumb
+    clicked: list[int] = []
+    bar.clicked.connect(clicked.append)
+    explorer.resize(600, 640)
+    bar.set_levels(["All", "a" * 40, "b" * 40, "c" * 40])
+    QApplication.processEvents()
+    actions = bar.more.menu().actions()
+    assert actions[0].text() == "a" * 40
+    actions[0].trigger()
+    assert clicked == [1]
+
+
+def test_refresh_says_what_it_refreshes(explorer):
+    assert explorer._refresh.text() == "Refresh Report"
+
+
+def test_estimated_cost_sits_beside_refresh_report(explorer):
+    explorer.resize(1600, 640)
+    QApplication.processEvents()
+    cost, refresh = explorer._cost, explorer._refresh
+    gap = refresh.mapTo(explorer, QPoint()).x() - _right_edge(explorer, cost)
+    assert 0 <= gap <= 20
+
+
+def test_a_crumb_of_several_values_names_every_one_in_its_tooltip(explorer):
+    many = Level(
+        ("cr",),
+        tuple(("namespace", f"team-{n}") for n in "abcd"),
+        "team-a, team-b and 2 more",
+        full_label="team-a, team-b, team-c, team-d",
+    )
+    explorer._show_breadcrumb((Level(("namespace",)), many, LONG_TRAIL[-1]))
+    assert "team-a, team-b, team-c, team-d" in explorer._breadcrumb.buttons[1].toolTip()
+
+
+def test_a_key_drilled_into_with_several_values_may_be_totalled_by(explorer, children):
+    select_rows(explorer, [0, 1])
+    row_menu(explorer, 0)["Drill Into 'team-render, team-sim'"].trigger()
+    settle(explorer)
+    offered = [a.text() for a in explorer._total_by.menu().actions()]
+    assert "Namespace" in offered
+
+
+def counting_answer(command, args):
+    """
+    The fake CLI, '--status' honoured: the document names the statuses
+    counted and its figures hold those alone.
+    """
+    out, err, code, delay = usage_answer(command, args)
+    chosen = value_of(args, "--status")
+    if command == "yd list" or "--reports" in args or not chosen:
+        return out, err, code, delay
+    body = json.loads(out)
+    statuses = chosen.split(",")
+    body["statuses"] = statuses
+    for row in [*body["groups"], body["total"]]:
+        for figures in (row["seconds"], row["hours"]):
+            for key in list(figures):
+                if key != "total" and key not in statuses:
+                    del figures[key]
+    return json.dumps(body), err, code, delay
+
+
+def tick_statuses(explorer, *labels: str) -> None:
+    menu = explorer._statuses.menu()
+    for label in labels:
+        [action] = [a for a in menu.actions() if a.text() == label]
+        action.trigger()
+    menu.aboutToHide.emit()
+
+
+def headings_shown(explorer) -> list[str]:
+    model = explorer._model
+    return [
+        model.headerData(c, Qt.Orientation.Horizontal)
+        for c in range(model.columnCount())
+    ]
+
+
+def test_every_status_is_counted_at_first(explorer, children):
+    assert "--status" not in usage_args(children)
+    assert explorer._statuses.text() == "All statuses"
+    assert all(a.isChecked() for a in explorer._statuses.menu().actions())
+
+
+def test_unticking_statuses_counts_the_rest_on_the_same_report(explorer, children):
+    children.answer = counting_answer
+    tick_statuses(explorer, "Stopped", "Pending", "Stopping", "Terminating", "Unknown")
+    settle(explorer)
+    args = usage_args(children)
+    assert value_of(args, "--status") == "running"
+    # The report shown regrouped, not fetched again
+    assert (value_of(args, "--from"), value_of(args, "--until")) == (
+        FROM_TEXT,
+        UNTIL_TEXT,
+    )
+    assert explorer._statuses.text() == "Running"
+    shown = headings_shown(explorer)
+    assert "Running (h:mm)" in shown and "Stopped (h:mm)" not in shown
+
+
+def test_the_last_status_stays_ticked(explorer, children):
+    labels = ["Pending", "Running", "Stopping", "Stopped", "Terminating", "Unknown"]
+    tick_statuses(explorer, *labels)
+    settle(explorer)
+    ticked_now = [
+        a.text() for a in explorer._statuses.menu().actions() if a.isChecked()
+    ]
+    assert ticked_now == ["Unknown"]
+
+
+def test_a_sort_by_a_status_no_longer_counted_is_dropped(explorer, children):
+    children.answer = counting_answer
+    click_heading(explorer, "Stopped")
+    settle(explorer)
+    assert value_of(usage_args(children), "--sort") == "stopped"
+    tick_statuses(explorer, "Stopped")
+    settle(explorer)
+    args = usage_args(children)
+    assert "stopped" not in (value_of(args, "--sort") or "")
+
+
+def test_a_status_not_counted_cannot_be_shown_as_a_column(explorer, children):
+    children.answer = counting_answer
+    tick_statuses(explorer, "Stopped")
+    settle(explorer)
+    menu = explorer._columns.menu()
+    menu.aboutToShow.emit()
+    [stopped] = [a for a in menu.actions() if a.text() == figure_heading("stopped")]
+    assert not stopped.isEnabled()
+    [running] = [a for a in menu.actions() if a.text() == figure_heading("running")]
+    assert running.isEnabled()
+
+
+def test_without_running_time_no_cost_is_asked_for_and_the_notes_say_why(
+    explorer, children
+):
+    children.answer = counting_answer
+    tick_statuses(explorer, "Running", "Stopped", "Stopping", "Terminating", "Unknown")
+    settle(explorer)
+    args = usage_args(children)
+    assert value_of(args, "--status") == "pending"
+    assert "--cost" not in args
+    assert not any(h.startswith("Est. cost") for h in headings_shown(explorer))
+    assert NOT_COSTED_NOTE in explorer._notes.toPlainText()
+    # The checkbox keeps what was chosen, for when Running is counted again
+    assert explorer._cost.isChecked()
+
+
+def test_a_status_counted_alone_heads_the_total_column(explorer, children):
+    children.answer = counting_answer
+    tick_statuses(explorer, "Running", "Stopped", "Stopping", "Terminating", "Unknown")
+    settle(explorer)
+    shown = headings_shown(explorer)
+    assert "Pending (h:mm)" in shown
+    assert "Total (h:mm)" not in shown
+    assert shown.count("Pending (h:mm)") == 1
+
+
+def test_a_sort_by_the_status_counted_alone_is_dropped(explorer, children):
+    children.answer = counting_answer
+    click_heading(explorer, "Running")
+    settle(explorer)
+    assert value_of(usage_args(children), "--sort") == "running"
+    tick_statuses(explorer, "Stopped", "Pending", "Stopping", "Terminating", "Unknown")
+    settle(explorer)
+    assert "running" not in (value_of(usage_args(children), "--sort") or "")
+
+
+def test_the_total_column_follows_the_status_columns(explorer):
+    for key in STATUS_COLUMNS:
+        explorer._show_column(key, True)
+    shown = headings_shown(explorer)
+    total = shown.index("Total (h:mm)")
+    assert all(shown.index(f"{heading(k)} (h:mm)") < total for k in STATUS_COLUMNS)
+    assert shown.index("Stopped (h:mm)") < shown.index("Pending (h:mm)")
+    labels = [a.text() for a in _column_menu_actions(explorer)]
+    assert labels.index("Unknown") < labels.index("Total")
+
+
+def _column_menu_actions(explorer):
+    menu = explorer._columns.menu()
+    menu.aboutToShow.emit()
+    return [a for a in menu.actions() if not a.isSeparator()]

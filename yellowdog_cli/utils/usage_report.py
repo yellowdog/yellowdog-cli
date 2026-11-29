@@ -103,10 +103,12 @@ INSTANCES = "instances"
 _REPORT_FILES = (SUMMARY, REQUIREMENTS, INSTANCES)
 
 # Instances alike in these columns, every one a grouping, a filter or a
-# price reads but the Instance's ID, are summed into one row of SUMMED_CSV,
-# kept beside the zip; its name changes with its form, so that a copy of
-# another form is never read
-SUMMED_CSV = "summed-v1.csv"
+# price reads but the Instance's ID, and in the statuses they spent time in
+# (SUMMED_STATUSES, so that '--status' counts them exactly), are summed into
+# one row of SUMMED_CSV, kept beside the zip; its name changes with its
+# form, so that a copy of another form is never read
+SUMMED_CSV = "summed-v2.csv"
+SUMMED_STATUSES = "Statuses"
 CR_ID = "Compute Requirement ID"
 INSTANCE_ID = "Instance ID"
 SUMMED_COLUMNS = (CR_ID, "Provider", "Region", "Instance Type", "Source Name", "Spot")
@@ -1076,6 +1078,7 @@ def grouped_usage(
     where: dict[str, list[str]] | None = None,
     creators: CreatorNames | None = None,
     costing: Costing | None = None,
+    statuses: tuple[str, ...] | None = None,
 ) -> list[UsageGroup]:
     """
     The report's Instances totalled by the keys in 'by', most total time
@@ -1083,12 +1086,13 @@ def grouped_usage(
     creator is named from 'creators' (creator_names()), and grouped by its
     ID, so that two creators sharing a name are never one group. With a
     'costing' (usage_cost.Costing), each Instance's running time is priced
-    into its group.
+    into its group. With 'statuses', only the time in those is counted, and
+    only the Instances that spent time in one of them.
     """
     creators = creators or CreatorNames()
     groups: dict[tuple[str, ...], UsageGroup] = {}
     instance_level = bool(INSTANCE_LEVEL_KEYS & {*by, *(where or ())})
-    for row, requirement in _counted(report, where, creators, instance_level):
+    for row, requirement in _counted(report, where, creators, instance_level, statuses):
         creator_id = requirement.get(CREATED_BY) or None
         values = {key: _value(key, row.values, requirement, creators) for key in by}
         identity = tuple(
@@ -1102,7 +1106,8 @@ def grouped_usage(
             )
         group.instances += row.count
         for status, seconds in row.seconds.items():
-            group.seconds[status] += seconds
+            if statuses is None or status in statuses:
+                group.seconds[status] += seconds
         if costing is not None:
             costing.add(group, row.values, row.seconds["running"])
     return sorted(
@@ -1115,17 +1120,19 @@ def counted_places(
     report: Report,
     where: dict[str, list[str]] | None = None,
     creators: CreatorNames | None = None,
+    statuses: tuple[str, ...] | None = None,
 ) -> set[tuple[str, str]]:
     """
-    The (provider, region) of every Instance 'where' counts that ran and
-    names its region: the places whose prices '--cost' needs, since one with
-    no running time costs nothing and one with no region cannot be priced.
+    The (provider, region) of every Instance 'where' and 'statuses' count
+    that ran and names its region: the places whose prices '--cost' needs,
+    since one with no running time costs nothing and one with no region
+    cannot be priced.
     """
     instance_level = bool(INSTANCE_LEVEL_KEYS & set(where or ()))
     return {
         (row.values.get("Provider") or "", row.values["Region"])
         for row, _ in _counted(
-            report, where, creators or CreatorNames(), instance_level
+            report, where, creators or CreatorNames(), instance_level, statuses
         )
         if row.values.get("Region") and row.seconds["running"] > 0
     }
@@ -1134,14 +1141,22 @@ def counted_places(
 @dataclass
 class _Instances:
     """
-    Instances alike in SUMMED_COLUMNS (one Instance, its ID among its
-    values, where read one by one): their values, how many, and their
-    seconds in each status, summed.
+    Instances alike in SUMMED_COLUMNS and in the statuses they spent time
+    in (one Instance, its ID among its values, where read one by one):
+    their values, how many, their seconds in each status, summed, and those
+    statuses.
     """
 
     values: dict[str, str]
     count: int
     seconds: dict[str, float]
+    timed: frozenset[str] = frozenset()
+
+    def __post_init__(self) -> None:
+        if not self.timed:
+            self.timed = frozenset(
+                status for status, seconds in self.seconds.items() if seconds > 0
+            )
 
 
 @dataclass
@@ -1160,15 +1175,19 @@ def _counted(
     where: dict[str, list[str]] | None,
     creators: CreatorNames,
     instance_level: bool = False,
+    statuses: tuple[str, ...] | None = None,
 ) -> Iterator[tuple[_Instances, dict]]:
     """
-    Each row of Instances the report holds that 'where' matches, with its
-    Compute Requirement's row ({} where the report does not list it): the
-    summed rows, or with 'instance_level' each Instance, read from the zip.
+    Each row of Instances the report holds that 'where' matches, and that
+    spent time in one of 'statuses' where they are given, with its Compute
+    Requirement's row ({} where the report does not list it): the summed
+    rows, or with 'instance_level' each Instance, read from the zip.
     """
     contents = _contents(report)
     rows = _each_instance(report) if instance_level else contents.summed
     for row in rows:
+        if statuses is not None and not row.timed.intersection(statuses):
+            continue
         requirement = contents.requirements.get(row.values[CR_ID], {})
         if (
             report.only_namespace is not None
@@ -1242,11 +1261,12 @@ def _instances(
 
 def _summed(instances: Iterator[_Instances]) -> list[_Instances]:
     """
-    The Instances summed by their values.
+    The Instances summed by their values and the statuses they spent time
+    in.
     """
-    rows: dict[tuple[str, ...], _Instances] = {}
+    rows: dict[tuple, _Instances] = {}
     for instance in instances:
-        identity = tuple(instance.values.values())
+        identity = (*instance.values.values(), instance.timed)
         row = rows.get(identity)
         if row is None:
             rows[identity] = instance
@@ -1258,7 +1278,7 @@ def _summed(instances: Iterator[_Instances]) -> list[_Instances]:
 
 
 def _summed_heading() -> list[str]:
-    return [*SUMMED_COLUMNS, SUMMED_COUNT, *STATUS_COLUMNS.values()]
+    return [*SUMMED_COLUMNS, SUMMED_COUNT, *STATUS_COLUMNS.values(), SUMMED_STATUSES]
 
 
 def _keep_summed(path: Path, summed: list[_Instances]) -> None:
@@ -1275,6 +1295,7 @@ def _keep_summed(path: Path, summed: list[_Instances]) -> None:
                 *row.values.values(),
                 row.count,
                 *(repr(row.seconds[status]) for status in STATUS_COLUMNS),
+                ";".join(status for status in STATUS_COLUMNS if status in row.timed),
             ]
         )
     try:
@@ -1304,6 +1325,11 @@ def _read_summed(path: Path) -> list[_Instances] | None:
                         status: float(row[values + 1 + index])
                         for index, status in enumerate(STATUS_COLUMNS)
                     },
+                    frozenset(
+                        status
+                        for status in row[values + 1 + len(STATUS_COLUMNS)].split(";")
+                        if status
+                    ),
                 )
                 for row in reader
             ]

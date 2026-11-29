@@ -36,7 +36,8 @@ from yellowdog_cli.commander.usage_report_layout import (
     SECTION_GAP,
     SLIM_HEADER_HEIGHT,
     SUBTITLE_SIZE,
-    TILES_HEIGHT,
+    TILE_GAP,
+    TILE_PADDING,
     TITLE_SIZE,
     Measure,
     Page,
@@ -48,6 +49,8 @@ from yellowdog_cli.commander.usage_report_layout import (
     heading_height,
     plan_pages,
     row_height,
+    tile_figures,
+    wrapped_scope,
 )
 
 # A unit is a point
@@ -57,6 +60,8 @@ YELLOW = "#FAB842"
 INK = "#222222"
 MUTED = "#666666"
 FAINT = "#888888"
+# The scope lines beneath the header
+SCOPE_COLOUR = "#555555"
 RULE_GREY = "#cccccc"
 TILE_BORDER = "#e2e2e2"
 ROW_SHADE = "#f7f7f5"
@@ -68,7 +73,6 @@ SLIM_LOGO_WIDTH = 22.0
 LOGO_GAP = 12.0
 # The logo's height for its width, as the SVG is drawn
 LOGO_ASPECT = 44 / 49
-TILE_GAP = 8.0
 TILE_RADIUS = 4.0
 
 
@@ -192,12 +196,20 @@ class _Drawing:
         bold: bool = False,
         align: Qt.AlignmentFlag = Qt.AlignmentFlag.AlignLeft,
         wrap: bool = False,
+        whole: bool = False,
     ) -> None:
+        """
+        A text in 'rect': wrapped, or on one line shortened in the middle to
+        fit, or with 'whole' (a figure, on the lines wrapped_figure() gave
+        it) drawn as it is and never clipped.
+        """
         self.painter.setFont(_font(self.family, size, bold))
         self.painter.setPen(QColor(colour))
         flags = align | Qt.AlignmentFlag.AlignVCenter
         if wrap:
             flags |= Qt.TextFlag.TextWordWrap
+        elif whole:
+            flags |= Qt.TextFlag.TextDontClip
         else:
             # A single line is never clipped: shortened in the middle instead
             text = fitted_text(text, self.measure, size, bold, rect.width())
@@ -305,12 +317,27 @@ class _Drawing:
 
     def _scope(self, top: float) -> float:
         y = top
-        for line in self.content.scope_lines:
+        for lead, text in wrapped_scope(self.content, self.measure, self.width):
+            x = self.left
+            if lead:
+                # The label bold, then the text after a space
+                self._text(
+                    QRectF(x, y, self.width, SCOPE_LINE_HEIGHT),
+                    lead,
+                    SCOPE_SIZE,
+                    SCOPE_COLOUR,
+                    bold=True,
+                    whole=True,
+                )
+                x += self.measure(lead, SCOPE_SIZE, True) + self.measure(
+                    " ", SCOPE_SIZE, False
+                )
             self._text(
-                QRectF(self.left, y, self.width, SCOPE_LINE_HEIGHT),
-                line,
+                QRectF(x, y, self.left + self.width - x, SCOPE_LINE_HEIGHT),
+                text,
                 SCOPE_SIZE,
-                "#555555",
+                SCOPE_COLOUR,
+                whole=True,
             )
             y += SCOPE_LINE_HEIGHT
         return y + SECTION_GAP
@@ -319,15 +346,19 @@ class _Drawing:
         tiles = self.content.tiles
         if not tiles:
             return top
-        width = (self.width - TILE_GAP * (len(tiles) - 1)) / len(tiles)
+        # A figure is never shortened: smaller type where it is long, wrapped
+        # at the floor where even that is too wide, the tiles as tall as the
+        # tallest needs
+        figures = tile_figures(self.content, self.measure, self.width)
+        width = figures.width
         for index, tile in enumerate(tiles):
             x = self.left + index * (width + TILE_GAP)
-            box = QRectF(x, top, width, TILES_HEIGHT)
+            box = QRectF(x, top, width, figures.height)
             self.painter.setPen(QPen(QColor(TILE_BORDER), 0.8))
             self.painter.setBrush(Qt.BrushStyle.NoBrush)
             self.painter.drawRoundedRect(box, TILE_RADIUS, TILE_RADIUS)
-            inner = x + 8
-            inner_width = width - 16
+            inner = x + TILE_PADDING
+            inner_width = width - 2 * TILE_PADDING
             self._text(
                 QRectF(inner, top + 5, inner_width, 10),
                 tile.label.upper(),
@@ -335,10 +366,19 @@ class _Drawing:
                 "#777777",
             )
             self._text(
-                QRectF(inner, top + 15, inner_width, 20), tile.value, 14.0, bold=True
+                QRectF(inner, top + 15, inner_width, figures.figure_height),
+                figures.texts[index],
+                figures.sizes[index],
+                bold=True,
+                whole=True,
             )
-            self._text(QRectF(inner, top + 35, inner_width, 10), tile.note, 6.5, FAINT)
-        return top + TILES_HEIGHT + SECTION_GAP
+            self._text(
+                QRectF(inner, top + 15 + figures.figure_height, inner_width, 10),
+                tile.note,
+                6.5,
+                FAINT,
+            )
+        return top + figures.height + SECTION_GAP
 
     def _cells(self, top: float, height: float, texts: list[str], bold: bool) -> None:
         x = self.left

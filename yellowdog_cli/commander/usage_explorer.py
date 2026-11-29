@@ -11,6 +11,7 @@ import codecs
 import csv
 import json
 import os
+import shutil
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -94,6 +95,7 @@ from yellowdog_cli.commander.output_pane import (
     copy_to_clipboard,
 )
 from yellowdog_cli.commander.processes import child_process
+from yellowdog_cli.commander.usage_breadcrumb import CRUMB_SEPARATOR, Breadcrumb
 from yellowdog_cli.commander.usage_pdf import write_pdf
 from yellowdog_cli.commander.usage_report_layout import (
     NO_INSTANCES,
@@ -112,6 +114,7 @@ from yellowdog_cli.commander.usage_views import (
     DRILL_PATH,
     PRESETS,
     USAGE_SORT_VALUE_KEYS,
+    USAGE_STATUSES,
     VIEW_TOP_ROWS,
     Level,
     Scope,
@@ -120,12 +123,14 @@ from yellowdog_cli.commander.usage_views import (
     day_of,
     day_start_text,
     drill,
+    drill_rows,
     eligible_keys,
     heading,
-    narrowed,
+    narrowed_rows,
     preset_window,
     row_count_text,
     sort_order,
+    statuses_text,
     toggled_by,
     view_args,
     window_time,
@@ -144,6 +149,17 @@ FIND_FIELD_ROOM = 40
 CALENDAR_ICON_SIZE = 16
 CALENDAR_ICON_LIGHT = "#5a5a5a"
 CALENDAR_ICON_DARK = "#c8c8c8"
+
+# Why a view with Estimated cost ticked has no cost
+NOT_COSTED_NOTE = (
+    "No cost is estimated: the cost is of running time, and Running is not"
+    " ticked in Statuses"
+)
+
+# The Namespace box's width in characters, a typical namespace's (one may
+# have 60): its list opens as wide as the longest, and the box scrolls
+NAMESPACE_BOX_CHARS = 30
+NAMESPACE_TOOLTIP = "The namespace to report on, or all of them"
 
 # The longest a value is named in a row's right-click menu, longer ones
 # shortened in the middle
@@ -433,6 +449,12 @@ EXPORT_PDF_NAME_FORMAT = "usage-%Y%m%d-%H%M%S.pdf"
 EXPORT_PDF_FILTER = "PDF files (*.pdf);;All files (*)"
 EXPORTED_PDF_LOG = "Saved the Usage Explorer's report to '{path}'"
 EXPORT_PDF_FAILED = "Could not save the report to '{path}': {error}"
+# The report's zip saved as the Platform sent it, named by its window
+EXPORT_ZIP_NAME = "usage-report-{start:%Y%m%d-%H%M}-to-{end:%Y%m%d-%H%M}.zip"
+EXPORT_ZIP_FALLBACK_NAME = "usage-report.zip"
+EXPORT_ZIP_FILTER = "Zip files (*.zip);;All files (*)"
+EXPORTED_ZIP_LOG = "Saved the usage report's zip to '{path}'"
+EXPORT_ZIP_FAILED = "Could not save the usage report's zip to '{path}': {error}"
 
 EXPLORER_SIZE = (1000, 640)
 # A new scope's first level: every namespace, totalled by namespace
@@ -442,8 +464,6 @@ CUSTOM_PRESET = "Custom"
 BACK_TEXT = "\u2039 Back"
 FORWARD_TEXT = "Forward \u203a"
 ALL_NAMESPACES = "All namespaces"
-# A single right-pointing angle quotation mark, spaced
-CRUMB_SEPARATOR = " \u203a "
 OVERLAY_TICK_MS = 1000
 OVERLAY_ALPHA = 190
 # The table's inset from its frame's left and top edges, in pixels
@@ -1029,19 +1049,50 @@ class UsageExplorer(QDialog):
         self._namespace.setEditable(True)
         self._namespace.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         self._namespace.addItem(ALL_NAMESPACES)
-        self._namespace.setToolTip("The namespace to report on, or all of them")
-        self._namespace.setMinimumContentsLength(16)
+        self._namespace.setToolTip(NAMESPACE_TOOLTIP)
+        self._namespace.currentTextChanged.connect(self._name_long_namespace)
+        self._namespace.setMinimumContentsLength(NAMESPACE_BOX_CHARS)
+        self._namespace.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self._namespace.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
+        )
         self._namespace.activated.connect(lambda *_: self._namespace_chosen())
         line_edit = self._namespace.lineEdit()
         if line_edit is not None:
             line_edit.editingFinished.connect(self._namespace_chosen)
 
+        # The statuses whose time is counted (--status): ticks staged while
+        # the menu is open and applied as one run when it closes; none
+        # chosen counts every status
+        self._counted: tuple[str, ...] = ()
+        self._staged_statuses: tuple[str, ...] = USAGE_STATUSES
+        self._statuses = QPushButton(statuses_text(()), self)
+        self._statuses.setAutoDefault(False)
+        self._statuses.setToolTip(
+            "The statuses whose time is counted (--status): an Instance with"
+            " no time in any ticked is left out; applied when the menu closes"
+        )
+        statuses_menu = _TickMenu(self._statuses)
+        for status in USAGE_STATUSES:
+            action = cast(QAction, statuses_menu.addAction(status.capitalize()))
+            action.setData(status)
+            action.setCheckable(True)
+            action.setChecked(True)
+            action.triggered.connect(partial(self._stage_status, status))
+        statuses_menu.aboutToHide.connect(self._apply_statuses)
+        self._statuses.setMenu(statuses_menu)
         self._cost = QCheckBox("Estimated cost", self)
         self._cost.setChecked(cost)
         self._cost.setToolTip("Estimate each row's cost from list prices (--cost)")
         self._cost.clicked.connect(self._cost_toggled)
-        self._refresh = QPushButton("Refresh", self)
-        self._refresh.setToolTip("Fetch the usage report again (--refresh)")
+        self._refresh = QPushButton("Refresh Report", self)
+        self._refresh.setToolTip(
+            "Fetch the usage report again, bringing a window that ends now up to"
+            " the present, and with Estimated cost search for list prices again"
+            " (--refresh)"
+        )
         self._refresh.setAutoDefault(False)
         self._refresh.clicked.connect(lambda: self._resolve(refresh=True))
 
@@ -1061,9 +1112,8 @@ class UsageExplorer(QDialog):
         self._forward.setToolTip("Forward to the level Back left")
         self._forward.clicked.connect(self._step_forward)
         self._forward.setEnabled(False)
-        self._crumbs = QHBoxLayout()
-        self._crumbs.setSpacing(6)
-        self._crumb_buttons: list[QToolButton] = []
+        self._breadcrumb = Breadcrumb(self)
+        self._breadcrumb.clicked.connect(self._crumb_clicked)
         # A menu of the keys this level may total by, each ticked or not;
         # Find: the level's rows whose first key holds the text (--where)
         self._find = QLineEdit(self)
@@ -1214,7 +1264,7 @@ class UsageExplorer(QDialog):
         self._export.setAutoDefault(False)
         self._export.setToolTip(
             "Save the table's visible columns and rows as a CSV file,"
-            " or the view as a PDF report"
+            " the view as a PDF report, or the report's zip"
         )
         self._export.setEnabled(False)
         export_menu = QMenu(self._export)
@@ -1280,6 +1330,14 @@ class UsageExplorer(QDialog):
                 SETTING_EXPLORER_PDF_LANDSCAPE, checked
             )
         )
+        export_menu.addSeparator()
+        self._export_zip_action = QAction("Save Report Zip…", export_menu)
+        self._export_zip_action.setToolTip(
+            "The usage report as the Platform sent it: its summary, Compute"
+            " Requirement and Instance CSV files"
+        )
+        self._export_zip_action.triggered.connect(self._export_zip)
+        export_menu.addAction(self._export_zip_action)
         export_menu.setToolTipsVisible(True)
         self._export.setMenu(export_menu)
 
@@ -1319,15 +1377,18 @@ class UsageExplorer(QDialog):
         window_row.addWidget(self._kept)
         scope_row = QHBoxLayout()
         scope_row.addWidget(QLabel("Namespace:", self))
-        scope_row.addWidget(self._namespace, 1)
+        scope_row.addWidget(self._namespace)
+        # Estimated cost and Refresh Report at the right, beneath Kept Reports
+        scope_row.addStretch(1)
+        scope_row.addWidget(self._statuses)
         scope_row.addWidget(self._cost)
         scope_row.addWidget(self._refresh)
         crumb_row = QHBoxLayout()
         crumb_row.addWidget(self._back)
         crumb_row.addWidget(self._forward)
-        crumb_row.addLayout(self._crumbs)
-        crumb_row.addStretch(1)
-        crumb_row.addWidget(self._find, 1)
+        # The breadcrumb takes the row's spare width, Find no more than it needs
+        crumb_row.addWidget(self._breadcrumb, 1)
+        crumb_row.addWidget(self._find)
         crumb_row.addWidget(QLabel("Total by:", self))
         crumb_row.addWidget(self._total_by)
         crumb_row.addWidget(self._columns)
@@ -1740,7 +1801,13 @@ class UsageExplorer(QDialog):
         from_text, until_text, namespace = self._typed
         if window is not None:
             from_text, until_text = window
-        scope = Scope(from_text, until_text, namespace, self._cost.isChecked())
+        scope = Scope(
+            from_text,
+            until_text,
+            namespace,
+            self._cost.isChecked(),
+            statuses=self._counted,
+        )
         self._request(_View(scope, (TOP_LEVEL,)), refresh=refresh)
 
     def _namespace_chosen(self) -> None:
@@ -1917,6 +1984,54 @@ class UsageExplorer(QDialog):
             return
         self._request(_View(replace(shown.scope, cost=checked), shown.levels))
 
+    def _stage_status(self, status: str, *_checked: bool) -> None:
+        """
+        A status ticked or unticked in Statuses' menu, which stays open: the
+        ticks staged, the last one unticked staying ticked.
+        """
+        staged = set(self._staged_statuses) ^ {status}
+        if staged:
+            self._staged_statuses = tuple(s for s in USAGE_STATUSES if s in staged)
+        for action in cast(QMenu, self._statuses.menu()).actions():
+            action.setChecked(action.data() in self._staged_statuses)
+
+    def _apply_statuses(self) -> None:
+        """
+        Statuses' menu closed: the view shown counted again for the statuses
+        then ticked, on the same report, if they differ from those counted; a
+        sort by a status no longer counted dropped, as yd usage refuses it,
+        or by one counted alone, whose column the total is.
+        """
+        staged = self._staged_statuses
+        counted = () if len(staged) == len(USAGE_STATUSES) else staged
+        if counted == self._counted:
+            return
+        self._counted = counted
+        self._statuses.setText(statuses_text(counted))
+        shown = self._shown
+        if self._pending:
+            # Taken by the fetch to come
+            return
+        if shown is None or self._resolving:
+            # A new scope's first run, again with the new statuses
+            self._resolve(refresh=self._resolving and self._resolving_refresh)
+            return
+        # A status keeps its column while counted with others; counted
+        # alone, its time is the total column
+        columned = counted if len(counted) != 1 else ()
+        levels = []
+        for level in shown.levels:
+            sort = tuple(
+                key
+                for key in level.sort
+                if key not in USAGE_STATUSES
+                or key in (columned if counted else USAGE_STATUSES)
+            )
+            levels.append(
+                replace(level, sort=sort, reverse=level.reverse if sort else False)
+            )
+        self._request(_View(replace(shown.scope, statuses=counted), tuple(levels)))
+
     def _stage_total_by(self, key: str) -> None:
         """
         A key ticked or unticked in Total by's menu, which stays open: the
@@ -2025,27 +2140,28 @@ class UsageExplorer(QDialog):
         """
         A cell's right-click menu: drill into its row, filter to its value
         (a key of several), copy it or the selection, and, inside Commander,
-        show a YellowDog ID it holds.
+        show a YellowDog ID it holds; a row among several selected drills into
+        or filters to all of their values together.
         """
         menu = QMenu(self)
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         row, column = index.row(), index.column()
         model = self._model
-        group = model.group(row)
+        groups = self._menu_groups(row)
         current = self._shown
         idle = current is not None and not self._busy
-        if group is not None and current is not None:
-            levels = drill(list(current.levels), group)
+        if groups and current is not None:
+            levels = drill_rows(list(current.levels), groups)
             if levels is not None:
                 _menu_action(
                     menu,
                     f"Drill Into '{_menu_value(levels[-1].label)}'",
-                    partial(self._drill, row),
+                    partial(self._request_levels, levels),
                     idle,
                 )
             by = model.by
             if column < len(by) and len(by) > 1:
-                narrower = narrowed(list(current.levels), by[column], group)
+                narrower = narrowed_rows(list(current.levels), by[column], groups)
                 _menu_action(
                     menu,
                     f"Filter to '{_menu_value(narrower[-1].label)}'",
@@ -2070,6 +2186,23 @@ class UsageExplorer(QDialog):
                 partial(self._show_ydid, text),
             )
         return menu
+
+    def _menu_groups(self, row: int) -> list[dict]:
+        """
+        The groups a row's menu acts on: those of every row selected, in the
+        table's order, where the row is one of them, else its own; the Total
+        and summed rows, no groups, left out.
+        """
+        model = self._model
+        selection = self._table.selectionModel()
+        rows = sorted(
+            {index.row() for index in selection.selectedIndexes()}
+            if selection is not None
+            else set()
+        )
+        if row not in rows:
+            rows = [row]
+        return [group for r in rows if (group := model.group(r)) is not None]
 
     def _row_tooltip(self, levels: tuple[Level, ...]) -> str | None:
         """
@@ -2139,11 +2272,20 @@ class UsageExplorer(QDialog):
         """
         menu.clear()
         for key in HIDEABLE_COLUMNS:
-            if key == STATUS_COLUMNS[0]:
+            # The statuses hidden at first, apart, then the total and share
+            if key in (STATUS_COLUMNS[0], "total"):
                 menu.addSeparator()
             action = cast(QAction, menu.addAction(figure_heading(key)))
             action.setCheckable(True)
             action.setChecked(key not in self._hidden)
+            if key in USAGE_STATUSES and key not in (self._counted or USAGE_STATUSES):
+                # No column to show: its time is not counted
+                action.setEnabled(False)
+                action.setToolTip("Not counted: tick it in Statuses")
+            elif self._counted == (key,):
+                # Counted alone: its time is the total column
+                action.setEnabled(False)
+                action.setToolTip("Counted alone: the total column is its time")
             action.toggled.connect(partial(self._show_column, key))
 
     def _show_column(self, key: str, shown: bool) -> None:
@@ -2312,7 +2454,7 @@ class UsageExplorer(QDialog):
             body,
             total,
             total_by_heading,
-            bool(shown.scope.cost),
+            shown.scope.costed,
             list(self._shown_notes),
             sort,
         )
@@ -2332,6 +2474,38 @@ class UsageExplorer(QDialog):
             self._say([message], error=True)
             return
         self.logged.emit(EXPORTED_PDF_LOG.format(path=path))
+
+    def _export_zip(self) -> None:
+        """
+        The shown view's report, the zip as the Platform sent it and yd usage
+        keeps it (the document's 'reportFile'), copied to a file the user
+        names; the outcome logged, and a failure shown too.
+        """
+        document = self._shown_document
+        if document is None:
+            return
+        try:
+            name = EXPORT_ZIP_NAME.format(
+                start=report_time(str(document.get("from"))),
+                end=report_time(str(document.get("until"))),
+            )
+        except ValueError:
+            name = EXPORT_ZIP_FALLBACK_NAME
+        path = self._file_dialogs.save_file(
+            caption="Save Report Zip",
+            directory=os.path.join(self._working_dir(), name),
+            file_pattern=EXPORT_ZIP_FILTER,
+        )
+        if path is None:
+            return
+        try:
+            shutil.copyfile(str(document.get("reportFile") or ""), path)
+        except OSError as error:
+            message = EXPORT_ZIP_FAILED.format(path=path, error=error)
+            self.logged.emit(message)
+            self._say([message], error=True)
+            return
+        self.logged.emit(EXPORTED_ZIP_LOG.format(path=path))
 
     def _copy_cells(self) -> None:
         """
@@ -2435,7 +2609,10 @@ class UsageExplorer(QDialog):
             for note in (*notes, *details)
             if note not in (NO_INSTANCES, NO_MATCHING_INSTANCES)
         ]
-        self._model.set_document(document, bool(view.scope.cost))
+        if view.scope.cost and not view.scope.costed:
+            notes.append(NOT_COSTED_NOTE)
+            shown_notes.append(NOT_COSTED_NOTE)
+        self._model.set_document(document, view.scope.costed)
         self._export.setEnabled(True)
         scope = (
             view.scope
@@ -2616,6 +2793,33 @@ class UsageExplorer(QDialog):
         self._namespace.addItems([ALL_NAMESPACES, *names])
         self._namespace.setCurrentText(text)
         self._namespace.blockSignals(False)
+        self._fit_namespace_list()
+
+    def _name_long_namespace(self, text: str) -> None:
+        """
+        Name a namespace too long for the box in its tooltip, in full.
+        """
+        box = self._namespace
+        line_edit = box.lineEdit()
+        room = line_edit.width() if line_edit is not None else box.width()
+        fits = box.fontMetrics().horizontalAdvance(text) <= room
+        box.setToolTip(NAMESPACE_TOOLTIP if fits else f"{NAMESPACE_TOOLTIP}\n\n{text}")
+
+    def _fit_namespace_list(self) -> None:
+        """
+        Open the Namespace list as wide as its longest namespace, which the
+        box, a typical namespace's width (NAMESPACE_BOX_CHARS), may not show
+        whole.
+        """
+        view = self._namespace.view()
+        if view is None:
+            return
+        scroll_bar = view.verticalScrollBar()
+        view.setMinimumWidth(
+            view.sizeHintForColumn(0)
+            + 2 * view.frameWidth()
+            + (scroll_bar.sizeHint().width() if scroll_bar is not None else 0)
+        )
 
     # Showing ----------------------------------------------------------------
 
@@ -2636,25 +2840,10 @@ class UsageExplorer(QDialog):
             self._notes.setStyleSheet("QTextEdit { background: transparent; }")
 
     def _show_breadcrumb(self, levels: tuple[Level, ...]) -> None:
-        while self._crumbs.count():
-            item = self._crumbs.takeAt(0)
-            widget = item.widget() if item is not None else None
-            if widget is not None:
-                widget.deleteLater()
-        self._crumb_buttons = []
-        for depth, level in enumerate(levels):
-            if depth:
-                self._crumbs.addWidget(QLabel(CRUMB_SEPARATOR.strip(), self))
-            if depth == len(levels) - 1:
-                self._crumbs.addWidget(QLabel(level.label, self))
-                continue
-            button = QToolButton(self)
-            button.setText(level.label)
-            button.setAutoRaise(True)
-            button.setToolTip("Back to this level")
-            button.clicked.connect(partial(self._crumb_clicked, depth))
-            self._crumbs.addWidget(button)
-            self._crumb_buttons.append(button)
+        self._breadcrumb.set_levels(
+            [level.label for level in levels],
+            [level.description for level in levels],
+        )
         self._back.setEnabled(len(levels) > 1)
         self._forward.setEnabled(bool(self._forward_levels))
         self._show_total_by(levels)

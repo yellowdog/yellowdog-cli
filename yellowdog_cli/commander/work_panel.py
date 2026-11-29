@@ -57,7 +57,7 @@ RESUBMIT_STATUS_SPACING = 12
 class WorkPanel(WindowDialogs):
     """
     Panel 2, Submitting and Managing Work: selecting a Work Requirement file,
-    Submit and Add to, Resubmit Tasks and Follow, Cancel and Cancel & Abort,
+    Submit and Add to, Resubmit Tasks and Follow, Cancel (and Abort Tasks),
     and showing the file.
     """
 
@@ -495,6 +495,14 @@ class WorkPanel(WindowDialogs):
             dialog.deleteLater()
 
     def _cancel_work_requirements_action(self):
+        """
+        Cancel the matching Work Requirements, or with Abort Tasks ticked
+        cancel them and abort their running tasks: an action of its own, with
+        its own confirmation and 'Don't Ask Again'.
+        """
+        if self.abort_tasks.isChecked():
+            self._cancel_and_abort_work_requirements()
+            return
         self._run_destructive_with_listing(
             action_key="cancel",
             command="yd workrequirement cancel",
@@ -505,7 +513,7 @@ class WorkPanel(WindowDialogs):
             match_word="tags",
         )
 
-    def _cancel_work_requirements_and_abort_action(self):
+    def _cancel_and_abort_work_requirements(self):
         self._run_destructive_with_listing(
             action_key="cancel_abort",
             command="yd workrequirement cancel",

@@ -131,6 +131,7 @@ class WindowBase(QMainWindow):
     follow_worker_pool: QCheckBox
     dry_run_worker_pool: QCheckBox
     dry_run_objects: QCheckBox
+    abort_tasks: QCheckBox
     dark_mode: QCheckBox
 
     select_config_file: QPushButton
@@ -146,7 +147,6 @@ class WindowBase(QMainWindow):
     output_filter_clear: QPushButton
     delete_objects: QPushButton
     cancel_work_requirements: QPushButton
-    cancel_work_requirements_and_abort: QPushButton
     select_worker_pool: QPushButton
     create_worker_pool: QPushButton
     resize_worker_pool: QPushButton
@@ -326,7 +326,7 @@ class WindowBase(QMainWindow):
         Add to, Resubmit Tasks, Follow and Resize are here, although none of
         them destroys anything, because each lists its targets first.
 
-        All ten grey together, including ones unrelated to the action in flight.
+        All nine grey together, including ones unrelated to the action in flight.
         That is deliberately conservative rather than strictly required — the
         demonstrable failure is one action re-entering itself, where the inner
         dialog's 'Don't Ask Again' makes the outer call return an empty selection.
@@ -341,7 +341,6 @@ class WindowBase(QMainWindow):
             self.resubmit_tasks,
             self.follow_work_requirement,
             self.cancel_work_requirements,
-            self.cancel_work_requirements_and_abort,
             self.resize_worker_pool,
             self.shutdown_all_worker_pools,
             self.terminate_all_compute_requirements,

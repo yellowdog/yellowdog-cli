@@ -19,6 +19,8 @@ from yellowdog_cli.commander import usage_pdf
 from yellowdog_cli.commander.usage_pdf import page_size, write_pdf
 from yellowdog_cli.commander.usage_report_layout import (
     COST_CAVEAT,
+    TILE_VALUE_FLOOR,
+    TILE_VALUE_SIZE,
     ReportContent,
     Tile,
 )
@@ -48,7 +50,7 @@ def report(rows: int = 4, cost: bool = True) -> ReportContent:
         ],
         tiles=[
             Tile("Estimated cost", "$245.72", "USD, list prices"),
-            Tile("Running", "48:00", "hours:minutes"),
+            Tile("Running time", "48:00", "hours:minutes"),
             Tile("Instances", "12", f"in {rows} groups"),
         ],
         headings=headings,
@@ -152,3 +154,113 @@ def test_no_line_is_wider_than_its_space(qapp, tmp_path, monkeypatch):
     write_pdf(str(tmp_path / "usage.pdf"), content, landscape=False)
     write_pdf(str(tmp_path / "usage-wide.pdf"), report(rows=300), landscape=False)
     assert overflows == []
+
+
+def _tile_figures_drawn(
+    tmp_path, monkeypatch, figure: str
+) -> list[tuple[str, float, float, float]]:
+    """
+    Each text drawn that is 'figure' (an Estimated cost tile's), on one line
+    or several, with its widest line's width, its room and its size, from a
+    report whose other tiles are long too.
+    """
+    from dataclasses import replace
+
+    from PyQt6.QtGui import QFontMetricsF
+
+    content = replace(
+        report(),
+        tiles=[
+            Tile("Estimated cost", figure, "USD, list prices"),
+            Tile("Running time", "1,234,567:00", "hours:minutes"),
+            Tile("Total time", "1,234,567:00", "hours:minutes, all statuses"),
+            Tile("Instances", "1,508,498", "in 872 rows"),
+        ],
+    )
+    drawn: list[tuple[str, float, float, float]] = []
+    real = usage_pdf._Drawing._draw
+
+    def recorded(self, rect, flags, text, wrap):
+        font = self.painter.font()
+        metrics = QFontMetricsF(font, self.painter.device())
+        widest = max(metrics.horizontalAdvance(line) for line in text.split("\n"))
+        drawn.append((text, widest, rect.width(), font.pointSizeF()))
+        real(self, rect, flags, text, wrap)
+
+    monkeypatch.setattr(usage_pdf._Drawing, "_draw", recorded)
+    write_pdf(str(tmp_path / "usage.pdf"), content, landscape=False)
+    return [d for d in drawn if d[0].replace("\n", "") == figure]
+
+
+def test_a_tiles_long_figure_is_drawn_whole_in_smaller_type(
+    qapp, tmp_path, monkeypatch
+):
+    # Fonts differ by platform: where even the floor is too wide, as on
+    # Windows, the figure is wrapped there
+    [(_, width, room, size)] = _tile_figures_drawn(
+        tmp_path, monkeypatch, "$12,345,678.90+"
+    )
+    assert size < TILE_VALUE_SIZE
+    assert width <= room + 0.5
+
+
+def test_a_tiles_figure_too_long_for_the_floor_is_wrapped_whole(
+    qapp, tmp_path, monkeypatch
+):
+    [(text, width, room, size)] = _tile_figures_drawn(
+        tmp_path, monkeypatch, "$123,456,789,012,345,678.90+"
+    )
+    assert size == TILE_VALUE_FLOOR
+    # Two lines here, three in the Windows runner's wider font
+    lines = text.split("\n")
+    assert len(lines) >= 2
+    assert all(line.endswith(",") for line in lines[:-1])
+    assert width <= room + 0.5
+
+
+def test_each_scope_lines_label_is_bold(qapp, tmp_path, monkeypatch):
+    drawn: list[tuple[str, bool]] = []
+    real = usage_pdf._Drawing._draw
+
+    def recorded(self, rect, flags, text, wrap):
+        drawn.append((text, self.painter.font().bold()))
+        real(self, rect, flags, text, wrap)
+
+    monkeypatch.setattr(usage_pdf._Drawing, "_draw", recorded)
+    write_pdf(str(tmp_path / "usage.pdf"), report(), landscape=False)
+    for lead in ("Window:", "Totalled by", "Report fetched"):
+        assert (lead, True) in drawn
+    assert ("Compute Requirement", False) in drawn
+
+
+def test_a_figure_on_many_lines_keeps_clear_of_its_tiles_note(
+    qapp, tmp_path, monkeypatch
+):
+    from dataclasses import replace
+
+    from PyQt6.QtGui import QFontMetricsF
+
+    long = "$" + "123," * 20 + "45+"
+    content = replace(
+        report(), tiles=[Tile("Estimated cost", long, "USD, list prices")] * 4
+    )
+    drawn: list[tuple[str, object, float]] = []
+    real = usage_pdf._Drawing._draw
+
+    def recorded(self, rect, flags, text, wrap):
+        metrics = QFontMetricsF(self.painter.font(), self.painter.device())
+        drawn.append((text, rect, metrics.lineSpacing()))
+        real(self, rect, flags, text, wrap)
+
+    monkeypatch.setattr(usage_pdf._Drawing, "_draw", recorded)
+    write_pdf(str(tmp_path / "usage.pdf"), content, landscape=False)
+    at = next(n for n, d in enumerate(drawn) if d[0].replace("\n", "") == long)
+    # The tile's note is drawn next, shortened where the tile is narrow for
+    # the platform's font (the Windows runner's is wide)
+    figure, note = drawn[at], drawn[at + 1]
+    text, rect, spacing = figure
+    lines = text.count("\n") + 1
+    assert lines >= 3
+    # Room for every line in the platform's own font, and the note beneath
+    assert rect.height() >= lines * spacing
+    assert note[1].top() >= rect.bottom()

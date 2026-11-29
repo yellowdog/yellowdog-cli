@@ -22,12 +22,16 @@ from yellowdog_cli.commander.usage_views import (
     day_of,
     day_start_text,
     drill,
+    drill_rows,
     eligible_keys,
+    figure_keys,
     heading,
     narrowed,
+    narrowed_rows,
     preset_window,
     row_cells,
     row_count_text,
+    shown_crumbs,
     sort_order,
     toggled_by,
     view_args,
@@ -266,6 +270,8 @@ def test_presets():
         ("24 hours ago", "now"),
         ("7 days ago", "now"),
         ("30 days ago", "now"),
+        # NOW is a Wednesday: the week from Monday, in UTC
+        ("2026-11-23 00:00 UTC", "now"),
         ("2026-11-01 00:00 UTC", "now"),
         ("2026-10-01 00:00 UTC", "2026-11-01 00:00 UTC"),
     ]
@@ -321,20 +327,20 @@ def test_row_cells_format_as_the_cli():
         "share": {"hours": 0.4123, "cost": 0.25},
     }
     assert row_cells(row, ["namespace"], True) == [
-        "team-a", "1,234", "41:10", "<0:01", "1,500:00", "216.40+", "25.0%",
-        "0:00", "<0:01", "0:00", "0:01",
+        "team-a", "1,234", "41:10", "<0:01", "0:00", "<0:01", "0:00", "0:01",
+        "1,500:00", "216.40+", "25.0%",
     ]  # fmt: skip
     row["unpricedRunningHours"] = 0
     row["estimatedCost"] = None
-    assert row_cells(row, ["namespace"], True)[5] == "-"
+    assert row_cells(row, ["namespace"], True)[9] == "-"
     # Without the cost, the share of the time
     assert len(row_cells(row, ["namespace"], False)) == 10
-    assert row_cells(row, ["namespace"], False)[5] == "41.2%"
+    assert row_cells(row, ["namespace"], False)[9] == "41.2%"
     # No share to give: none of anything
     row["share"] = {"hours": None, "cost": None}
-    assert row_cells(row, ["namespace"], True)[6] == "-"
+    assert row_cells(row, ["namespace"], True)[10] == "-"
     del row["share"]
-    assert row_cells(row, ["namespace"], False)[5] == "-"
+    assert row_cells(row, ["namespace"], False)[9] == "-"
 
 
 def test_heading_reads_as_the_command():
@@ -418,3 +424,252 @@ def test_the_day_a_field_names(text, until, day):
 )
 def test_row_count_text(shown, total, text):
     assert row_count_text(shown, total) == text
+
+
+def test_this_week_starts_on_monday_in_utc():
+    monday = datetime(2026, 11, 23, 0, 0, 1, tzinfo=timezone.utc)
+    sunday = datetime(2026, 11, 29, 23, 59, tzinfo=timezone.utc)
+    assert preset_window("This week", monday)[0] == "2026-11-23 00:00 UTC"
+    assert preset_window("This week", sunday)[0] == "2026-11-23 00:00 UTC"
+    # 20:00 on Sunday in UTC-5 is already Monday in UTC
+    late = datetime(2026, 11, 29, 20, 0, tzinfo=timezone(timedelta(hours=-5)))
+    assert preset_window("This week", late)[0] == "2026-11-30 00:00 UTC"
+
+
+def test_several_rows_drill_into_their_values_together():
+    rows = [{"namespace": "team-render"}, {"namespace": "team-sim"}]
+    levels = drill_rows([Level(("namespace",))], rows)
+    assert levels is not None
+    assert levels[-1] == Level(
+        ("cr",),
+        (("namespace", "team-render"), ("namespace", "team-sim")),
+        "team-render, team-sim",
+    )
+    assert [
+        arg for arg in view_args(Scope("a", "b", None, False), levels) if "==" in arg
+    ] == ["namespace==team-render", "namespace==team-sim"]
+    # A key of several values may still be totalled by, as it is not decided
+    assert "namespace" in eligible_keys(levels)
+
+
+def test_many_rows_drilled_into_are_named_by_the_first_and_a_count():
+    rows = [{"namespace": name} for name in ("a", "b", "c", "d", "e")]
+    levels = drill_rows([Level(("namespace",))], rows)
+    assert levels is not None
+    assert levels[-1].label == "a, b and 3 more"
+    assert len(levels[-1].filters) == 5
+
+
+def test_rows_alike_in_the_value_drill_into_it_once():
+    rows = [{"namespace": "a"}, {"namespace": "a"}]
+    levels = drill_rows([Level(("namespace",))], rows)
+    assert levels is not None
+    assert levels[-1].filters == (("namespace", "a"),)
+    assert levels[-1].label == "a"
+
+
+def test_several_rows_of_several_keys_are_not_drilled_into_together():
+    # Each key's values matched separately would take in rows not chosen:
+    # (aws, eu) and (gcp, us) would bring in (aws, us) too
+    rows = [
+        {"provider": "aws", "region": "eu"},
+        {"provider": "gcp", "region": "us"},
+    ]
+    assert drill_rows([Level(("provider", "region"))], rows) is None
+
+
+def test_a_key_of_several_filters_to_the_selected_rows_values():
+    rows = [
+        {"provider": "aws", "region": "eu"},
+        {"provider": "gcp", "region": "us"},
+        {"provider": "aws", "region": "us"},
+    ]
+    levels = narrowed_rows([Level(("provider", "region"))], "provider", rows)
+    assert levels[-1] == Level(
+        ("region",), (("provider", "aws"), ("provider", "gcp")), "aws, gcp"
+    )
+
+
+def test_a_breadcrumb_that_fits_shows_every_crumb():
+    assert shown_crumbs([30, 100, 100, 80], 20, 310) == [0, 1, 2, 3]
+
+
+def test_a_breadcrumb_too_long_keeps_its_ends_and_the_crumbs_before_the_last():
+    # 30 + 20 (the more button) + 80 leaves room for one of the 100s: the
+    # one nearest the end
+    assert shown_crumbs([30, 100, 100, 80], 20, 250) == [0, 2, 3]
+
+
+def test_a_breadcrumb_with_no_room_still_shows_its_ends():
+    assert shown_crumbs([30, 100, 100, 80], 20, 50) == [0, 3]
+    assert shown_crumbs([30, 80], 20, 50) == [0, 1]
+
+
+def test_a_level_of_many_values_is_described_by_every_one():
+    rows = [{"namespace": name} for name in ("a", "b", "c", "d", "e")]
+    levels = drill_rows([Level(("namespace",))], rows)
+    assert levels is not None
+    # The crumb short, the description whole (the PDF's Within line)
+    assert levels[-1].label == "a, b and 3 more"
+    assert levels[-1].description == "a, b, c, d, e"
+    narrower = narrowed_rows(
+        [Level(("provider", "region"))],
+        "region",
+        [{"provider": "aws", "region": r} for r in ("r1", "r2", "r3", "r4")],
+    )
+    assert narrower[-1].description == "r1, r2, r3, r4"
+
+
+def test_a_level_of_one_value_is_described_by_its_label():
+    levels = drill([Level(("namespace",))], {"namespace": "team-render"})
+    assert levels is not None
+    assert levels[-1].description == levels[-1].label == "team-render"
+
+
+def wheres_of(levels) -> list[str]:
+    args = view_args(Scope("a", "b", None, False), levels)
+    return [args[i + 1] for i, arg in enumerate(args) if arg == "--where"]
+
+
+def test_a_key_drilled_into_one_value_is_decided():
+    levels = drill([Level(("namespace",))], {"namespace": "team-render"})
+    assert levels is not None
+    assert "namespace" not in eligible_keys(levels)
+
+
+def test_the_instance_level_keeps_a_key_of_several_values():
+    rows = [{"instance-type": t} for t in ("m7g.16xlarge", "m8g.16xlarge")]
+    levels = drill_rows([Level(("instance-type",))], rows)
+    assert levels is not None
+    assert levels[-1].leaf
+    assert "instance-type" in levels[-1].by
+    one = drill_rows([Level(("instance-type",))], rows[:1])
+    assert one is not None and "instance-type" not in one[-1].by
+
+
+def test_drilling_into_one_of_several_values_shows_that_one_alone():
+    rows = [{"namespace": "team-a"}, {"namespace": "team-b"}]
+    levels = drill_rows([Level(("namespace",))], rows)
+    assert levels is not None
+    # Totalled by the namespace again, then one of them drilled into
+    regrouped = [*levels[:-1], replace(levels[-1], by=("namespace",))]
+    deeper = drill(regrouped, {"namespace": "team-a"})
+    assert deeper is not None
+    assert wheres_of(deeper) == ["namespace==team-a"]
+    assert "namespace" not in eligible_keys(deeper)
+
+
+def test_find_narrows_a_key_of_several_values_never_widens_it():
+    levels = [
+        Level(("namespace",)),
+        Level(
+            ("namespace",),
+            tuple(("namespace", n) for n in ("team-a", "team-b", "other")),
+            "team-a, team-b and 1 more",
+            match="TEAM",
+        ),
+    ]
+    # Matched as yd usage matches '*team*': in any case
+    assert wheres_of(levels) == ["namespace==team-a", "namespace==team-b"]
+
+
+def test_find_matching_none_of_several_values_matches_nothing():
+    levels = [
+        Level(("namespace",)),
+        Level(
+            ("namespace",),
+            (("namespace", "team-a"), ("namespace", "team-b")),
+            "team-a, team-b",
+            match="zzz",
+        ),
+    ]
+    # No Instance's value is empty ('-' stands for none)
+    assert wheres_of(levels) == ["namespace=="]
+
+
+def test_find_on_a_key_with_no_filter_is_a_pattern():
+    levels = [Level(("namespace",), match="team")]
+    assert wheres_of(levels) == ["namespace=*team*"]
+
+
+def test_a_scope_counting_some_statuses_asks_for_them():
+    scope = Scope("a", "b", None, False, statuses=("running", "stopped"))
+    args = view_args(scope, [Level(("namespace",))])
+    assert args[args.index("--status") + 1] == "running,stopped"
+    assert "--status" not in view_args(
+        Scope("a", "b", None, False), [Level(("namespace",))]
+    )
+    pinned = scope.pinned_to("2026-11-01T00:00:00Z", "2026-11-08T00:00:00Z")
+    assert pinned.statuses == ("running", "stopped")
+
+
+def test_a_rows_cells_are_the_statuses_counted():
+    row = {
+        "namespace": "a",
+        "instances": 2,
+        "seconds": {"running": 3600, "total": 3600},
+        "share": {"hours": 1.0},
+    }
+    assert row_cells(row, ["namespace"], False, ("running", "stopped")) == [
+        "a",
+        "2",
+        "1:00",
+        "0:00",
+        "1:00",
+        "100.0%",
+    ]
+    # A status counted alone is the total: no cell of its own
+    assert row_cells(row, ["namespace"], False, ("running",)) == [
+        "a",
+        "2",
+        "1:00",
+        "100.0%",
+    ]
+    every = row_cells(row, ["namespace"], False)
+    assert len(every) == 1 + 1 + 3 + 1 + 4
+
+
+def test_a_scope_is_costed_only_where_running_is_counted():
+    assert Scope("a", "b", None, True).costed
+    assert Scope("a", "b", None, True, statuses=("running", "stopped")).costed
+    pending = Scope("a", "b", None, True, statuses=("pending",))
+    assert not pending.costed
+    assert "--cost" not in view_args(pending, [Level(("namespace",))])
+    assert not Scope("a", "b", None, False).costed
+
+
+def test_the_total_comes_after_every_status():
+    assert figure_keys(True) == [
+        "instances",
+        "running",
+        "stopped",
+        "pending",
+        "stopping",
+        "terminating",
+        "unknown",
+        "total",
+        "cost",
+        "share",
+    ]
+    assert figure_keys(False, ("pending", "running")) == [
+        "instances",
+        "running",
+        "pending",
+        "total",
+        "share",
+    ]
+    # A status counted alone is the total
+    assert figure_keys(False, ("pending",)) == ["instances", "total", "share"]
+
+
+def test_a_rows_cells_follow_the_figure_keys():
+    row = {
+        "namespace": "a",
+        "instances": 1,
+        "seconds": {"running": 60, "pending": 120, "total": 180},
+        "share": {"hours": 1.0},
+    }
+    cells = row_cells(row, ["namespace"], False)
+    keys = figure_keys(False)
+    assert cells[1 + keys.index("pending")] == "0:02"
+    assert cells[1 + keys.index("total")] == "0:03"

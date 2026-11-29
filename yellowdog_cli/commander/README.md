@@ -223,7 +223,7 @@ Use the confirmation dialog's listing of affected items to check exactly what wi
 
 ### Matching by Name
 
-When the default convention does not fit, because you have named entities your own way, the **Name** field is the escape hatch. Enter a glob pattern (`*`, `?`, `[…]`), such as `render-*`, and Cancel Work Requirements, Cancel & Abort, Shutdown Worker Pools, and Terminate Compute Requirements select entities whose **name** matches that pattern within the namespace, instead of matching by tag.
+When the default convention does not fit, because you have named entities your own way, the **Name** field is the escape hatch. Enter a glob pattern (`*`, `?`, `[…]`), such as `render-*`, and Cancel Work Requirements (with or without Abort Tasks), Shutdown Worker Pools, and Terminate Compute Requirements select entities whose **name** matches that pattern within the namespace, instead of matching by tag.
 
 A value without wildcards matches the name exactly, so use `*` for partial matches. The confirmation dialog still lists exactly what the pattern matched before anything is acted on, and you can untick individual matches there, so the pattern only has to get you close.
 
@@ -308,7 +308,7 @@ To submit a Work Requirement, choose its definition with **Select Work Requireme
 - **Follow…** — runs `yd workrequirement follow` on an active Work Requirement you choose, showing its events as it runs (see [Following a Work Requirement](#following-a-work-requirement)).
 - **Resubmit Tasks…** — runs `yd workrequirement resubmit`, submitting the failed, aborted or cancelled Tasks of a Work Requirement you choose as a new Work Requirement (see [Resubmitting Tasks](#resubmitting-tasks)).
 - **Cancel Work Requirements** — cancels all matching Work Requirements.
-- **Cancel Work Requirements & Abort Tasks** — cancels all matching Work Requirements and aborts their running tasks.
+- **Abort Tasks** — when ticked, **Cancel Work Requirements** also aborts the matching Work Requirements' running tasks, and asks for confirmation separately from a plain cancel.
 
 ### Adding to a Work Requirement
 
@@ -437,10 +437,9 @@ A path matching nothing reads the same either way: Commander lists what matches 
 
 The **Namespace** and **Tag** fields override the values from the configuration file for every command. The default values discovered from the configuration are shown as placeholder text, so you can see what will be used if you leave a field blank.
 
-The **Name** field is different in scope: it is a glob pattern, such as `render-*`, that selects entities by name rather than by tag (see [Naming and Matching Assumptions](#naming-and-matching-assumptions)). Leave it blank to keep the default tag-based matching. It applies only to these six actions, and a single Name field is shared by all of them, so it applies to whichever one you run:
+The **Name** field is different in scope: it is a glob pattern, such as `render-*`, that selects entities by name rather than by tag (see [Naming and Matching Assumptions](#naming-and-matching-assumptions)). Leave it blank to keep the default tag-based matching. It applies only to these five actions, and a single Name field is shared by all of them, so it applies to whichever one you run:
 
-- Cancel Work Requirements
-- Cancel & Abort
+- Cancel Work Requirements, with or without Abort Tasks
 - Shutdown Worker Pools
 - Terminate Compute Requirements
 - the Work Requirements **Add to…** offers
@@ -560,11 +559,11 @@ The **←** and **→** buttons step back and forth through your command history
 
 ![The Usage Explorer on macOS, drilled into the team-render namespace and totalled by Compute Requirement, with estimated costs](screenshots/screenshot_usage_explorer_macos.png)
 
-1. Select a configuration file and click **Usage Explorer...**. The window opens on the last seven days for all namespaces on first use (it then opens on the window preset last chosen), and fetches nothing until you click **Fetch Report** at the centre of the table, so you can choose the window and namespace first. The table then has one row per namespace and a **Total** row beneath.
+1. Select a configuration file and click **Usage Explorer...**. The window opens on the last seven days for all namespaces on first use (it then opens on the window preset last chosen), and fetches nothing until you click **Fetch Report** at the centre of the table, so you can choose the window and namespace first. The table then has one row per namespace and a bold **Total** row beneath.
 2. Double-click a namespace (or select it and press Return, or right-click it and choose **Drill Into**). The table now shows that namespace's Compute Requirements, with the breadcrumb above it reading `All › <namespace>`.
 3. Drill again, to instance types, then to single Instances, which are the last level. Each row shows Instances, running, stopped and total time, and an estimated cost.
 4. Click a crumb or press **Back** (Alt+Left; Cmd+[ on macOS) to go back up, and **Forward** (Alt+Right; Cmd+] on macOS) to go down again to a level you left, or tick keys in **Total by** to regroup the level you are on: tick **Region** beside **Namespace**, for example, for a row per namespace and region. Type in **Find**, beside **Total by**, to show only the rows whose first column holds that text. Click a heading to sort by it, and again to reverse. Shift-click another heading to sort by it next, within the first.
-5. Change **Window** (a preset, or type **From** and **Until** as `yd usage --from` and `--until` read them, or choose a day from the calendar in each) or **Namespace**, then click **Fetch Report** to start again at the top. A namespace whose usage for the window shown is already kept loads at once. **Kept Reports**, at the end of the Window row, lists the reports kept from earlier runs (`yd usage --reports`); choosing one sets the window and namespace to its own and shows it at once, without fetching it. **Refresh** fetches the report again straight away, and Cmd/Ctrl+R runs the latest view again (or fetches the report awaited).
+5. Change **Window** (a preset: the last 24 hours, 7 days or 30 days, this week from Monday, this month or last month, in UTC; or type **From** and **Until** as `yd usage --from` and `--until` read them, or choose a day from the calendar in each) or **Namespace**, then click **Fetch Report** to start again at the top. A namespace whose usage for the window shown is already kept loads at once. **Kept Reports**, at the end of the Window row, lists the reports kept from earlier runs (`yd usage --reports`); choosing one sets the window and namespace to its own and shows it at once, without fetching it. **Refresh Report** fetches the report again straight away, and Cmd/Ctrl+R runs the latest view again (or fetches the report awaited).
 
 Beneath the table, a count says how many rows it has (`4 rows`). The notes beneath that say when the report covers only the namespaces the Application can read usage in, and repeat any warning the CLI gave. The line beneath them names the report's window and when it was fetched, and the last line is the `yd usage` command of the view, as you would run it in a terminal, which **Copy** puts on the clipboard. **Export**, at the right of the breadcrumb, saves the table to a CSV file, with raw numbers or as shown, or the view as a PDF report for printing.
 
@@ -588,7 +587,7 @@ Everything else is as in Commander: the explorer's own preferences are shared wi
 
 **Where the figures come from.** Each view is one `yd usage --json` run in the configuration file's directory, with the configuration file and the Properties field given as every other action gives them. Commander groups, sorts and adds up nothing itself.
 
-**The window is pinned after its first run.** A relative window such as the last seven days moves on with the clock, so once a run of a window succeeds the explorer uses the report's own dates, and every drill-down, sort and **Total by** regroups that one kept report. Changing the window or namespace, **Refresh** or a new configuration starts again.
+**The window is pinned after its first run.** A relative window such as the last seven days moves on with the clock, so once a run of a window succeeds the explorer uses the report's own dates, and every drill-down, sort and **Total by** regroups that one kept report. Changing the window or namespace, **Refresh Report** or a new configuration starts again.
 
 **Totalling by several keys.** **Total by** lists the keys the breadcrumb leaves open (once you have drilled into a namespace, Namespace is no longer offered). The menu stays open while you tick and untick, so several keys can be changed at once, and the table is regrouped in one run when it closes. Each key ticked adds a column after those already there, and each row is one combination of their values; unticking a key removes its column, though the last one stays. **Instance ID** gives one row per Instance, combined with any other keys ticked (by creator, then Instance ID, says whose each Instance was). It is the last level, so its rows are not drilled into, and they have no Instances column, each being one Instance. Drilling down to it ticks the keys that describe an Instance with it (instance type, provider, region, pricing and Compute Requirement, bar any already drilled into), which you can untick. Double-clicking a row of several keys filters on all of them, and its crumb names each value (`team-render · eu-west-2`).
 
@@ -606,23 +605,37 @@ Everything else is as in Commander: the explorer's own preferences are shared wi
 
 **A failed or stopped first run.** A failure shows the CLI's message beneath the table in red, with what its exit code means where that helps; **Stop** shows `Stopped` there, plainly. Either way the Window, From, Until and Namespace controls go back to the window shown before. If nothing was shown yet they keep what you typed, with **Fetch Report** back, so you can correct it and fetch again.
 
-**Overlapping runs.** If you change the view, change a control or press **Refresh** or Cmd/Ctrl+R while a run is going, only the latest request's result is shown. The older run is left to finish, so a report it was fetching is kept for the views that follow, and its result is discarded.
+**Overlapping runs.** If you change the view, change a control or press **Refresh Report** or Cmd/Ctrl+R while a run is going, only the latest request's result is shown. The older run is left to finish, so a report it was fetching is kept for the views that follow, and its result is discarded.
 
 **Estimated cost.** The **Estimated cost** checkbox, ticked when the window first opens and remembered after that, adds the cost column (`--cost`). Instance types with no list price are not costed: a line says how many, and **Details** lists them. An Application that may not read cloud prices gets no estimate, and says so.
+
+**Statuses.** **Statuses**, beside **Estimated cost**, chooses the statuses whose time is counted (`--status`): untick all but **Running**, for example, to see which Instances ran and for how long. The menu stays open while you tick, and the view is counted again, on the same report, when it closes.
+
+- **An Instance with no time in any status ticked is left out**, and a row of nothing but such Instances.
+- **Only the statuses ticked have columns**, the rest greyed out in **Columns**, and a sort by one no longer counted is dropped.
+- **The PDF report says what it counts** (**Counting:** in its scope lines and the **Total time** tile), and leaves out the **Running time** tile without running time.
+- **A status ticked alone is the total column**, headed by its name (`Pending (h:mm)`), and the PDF report has one tile for its time.
+- **No cost without Running**: the cost is of running time, so without **Running** ticked there is no cost column, and a note says why; **Estimated cost** stays ticked for when it is.
+- **The last status ticked stays ticked**, and every status is counted when the window opens.
 
 **Sorting by several columns.** Each column Shift-clicked is the next sort key, and Shift-clicking a sort key drops it. The first key's heading carries the sort arrow, and each later one its place as a small number (`Running (h:mm) ²`), with a tooltip giving its order. Names sort A to Z and figures the most first, as `yd usage --sort` sorts. Clicking the first key's heading again reverses every key together, since `--reverse` turns them all round. Clicking any other heading sorts by it alone. A key no longer totalled by leaves the sort.
 
 **Share.** The **Share** column gives each row's share of the **Total**: of the estimated cost while **Estimated cost** is ticked (`Share of cost`), else of the total time (`Share of time`), as `yd usage --json` gives it. Sorting by it sorts by the cost or the total time, and the raw CSV export gives it as a fraction.
 
-**Choosing columns.** **Columns**, beside **Total by**, shows or hides any figure column, as right-clicking a heading does; the menu stays open while you tick and untick: Instances, Running, Stopped, Total, and the pending, stopping, terminating and unknown times, which are hidden at first. The cost column comes and goes with **Estimated cost**. A hidden column stays hidden at every level, and an export leaves it out.
+**Choosing columns.** **Columns**, beside **Total by**, shows or hides any figure column, as right-clicking a heading does; the menu stays open while you tick and untick: Instances, Running, Stopped, the pending, stopping, terminating and unknown times, which are hidden at first, then Total and Share. The columns keep that order, every status before the total. The cost column comes and goes with **Estimated cost**. A hidden column stays hidden at every level, and an export leaves it out.
 
-**Exporting.** **Export**'s menu saves the view in three forms, grouped by format, each format's settings beneath its exports. The CSV forms write the table's visible columns, with any hidden column left out, and every row in the order shown, ending with the **Total** row unless **Include Total Row**, under the CSV saves and ticked at first, is unticked. A PDF report always ends with it. A CSV file is UTF-8, suggested as `usage-<date>-<time>.csv` in the configuration file's directory, or the directory you last saved to this session.
+**Exporting.** **Export**'s menu saves the view in three forms, and the report itself, grouped by format, each format's settings beneath its exports. The CSV forms write the table's visible columns, with any hidden column left out, and every row in the order shown, ending with the **Total** row unless **Include Total Row**, under the CSV saves and ticked at first, is unticked. A PDF report always ends with it. A CSV file is UTF-8, suggested as `usage-<date>-<time>.csv` in the configuration file's directory, or the directory you last saved to this session.
 
 - **Save CSV (Raw Numbers)…** for a spreadsheet: Instances as a count, each time in decimal hours (its heading says `(hours)`), and the cost as a plain number, empty where nothing was priced. An `Unpriced running (hours)` column follows the cost, giving the running time no list price covered, which the table marks with `+`.
 - **Save CSV (As Shown)…**: the headings and cells exactly as displayed (`Running (h:mm)`, `47:12`, `248.10+`).
 - **Save PDF Report…**: the view as a report to print or share, suggested as `usage-<date>-<time>.pdf`. See [The PDF Report](#the-pdf-report).
+- **Save Report Zip…**: the usage report as the Platform sent it, its summary, Compute Requirement and Instance CSV files, suggested as `usage-report-<from>-to-<until>.zip`. It is the whole report the view reads: for a namespace read from a kept report of every namespace, that report, every namespace's.
 
 **A row's menu.** Right-click a cell for **Drill Into** its row, **Filter to** its value (a key column, where the level is totalled by several keys: the level is totalled by the others, for that value alone, as a crumb of its own), **Copy** the cell or the selected cells, and, inside Commander, **Show** a YellowDog ID it holds, which runs `yd show` in the output window. A row's tooltip says what double-clicking it shows.
+
+**Several rows together.** Select several rows (Shift- or Cmd/Ctrl-click) and right-click one of them: **Drill Into** shows them together, as one crumb naming their values (`team-render, team-sim`), and **Filter to** keeps the selected rows' values of the column clicked. Where a level is totalled by several keys, only **Filter to** is offered, since each key's values matched separately would take in rows you did not select. A key filtered to several values is still offered in **Total by** beneath, and kept as a column of the Instances, since each row may hold any of them; a key filtered to one value is not.
+
+**A long breadcrumb.** A crumb longer than 24 characters is shortened in the middle, and named whole in its tooltip. Where the trail still has no room, its middle levels are gathered behind **…**, whose menu goes back to any of them: **All** and the level you are on always show, the level you are on shortened further if it must be.
 
 **Copying.** Cmd/Ctrl+C copies the selected cells as tab-separated text, with their headings. Esc does nothing in this window; close it with its own close button.
 
@@ -638,9 +651,9 @@ Everything else is as in Commander: the explorer's own preferences are shared wi
 
 #### The PDF Report
 
-**Save PDF Report…** saves the view shown as a printable report, with the YellowDog logo. Its first page names the account and the Platform's URL beneath the title, then the period (`October 2026` for a calendar month), the namespace, the window in UTC, what the table is totalled by, sorted by and drilled into, and when the report was fetched. Three headline figures follow: the estimated cost, the running time and the Instances. Then comes the table, with its visible columns and every row, ending with the **Total** row.
+**Save PDF Report…** saves the view shown as a printable report, with the YellowDog logo. Its first page names the account and the Platform's URL beneath the title, then the period (`October 2026` for a calendar month), the namespace, the window in UTC, what the table is totalled by, sorted by and drilled into (naming every value drilled into, however many, on as many lines as it takes), and when the report was fetched. Headline figures follow: the Instances, the running time, the total time in every status beside it, and the estimated cost. A long figure is set in smaller type, and wrapped if it still does not fit, the tiles growing taller to hold it, rather than shortened. Then comes the table, with its visible columns and every row, ending with the **Total** row.
 
-![The top of a PDF report's first page: the title, the account and Platform URL, the period and namespace, the scope, the estimated cost, running time and Instances, then the table by Compute Requirement with its Total row and notes](screenshots/screenshot_usage_explorer_pdf.png)
+![The top of a PDF report's first page: the title, the account and Platform URL, the period and namespace, the scope, the Instances, running time, total time and estimated cost, then the table by Compute Requirement with its Total row and notes](screenshots/screenshot_usage_explorer_pdf.png)
 
 - **The table always fits the page's width.** Its type is reduced as far as 6pt for a wide view. Beyond that, long names are shortened in the middle with `…`. Nothing is cut off at the side.
 - **Rows continue on as many pages as they need.** Each later page repeats the column headings, and every page is numbered.

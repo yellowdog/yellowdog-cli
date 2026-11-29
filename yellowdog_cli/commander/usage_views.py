@@ -5,6 +5,7 @@ text. Commander groups and adds up nothing itself: every figure shown is the
 CLI's, read from its `--json` document.
 """
 
+import fnmatch
 import re
 import shlex
 from dataclasses import dataclass
@@ -13,6 +14,7 @@ from datetime import date, datetime, timedelta, timezone
 from yellowdog_cli.utils.command_registry import (
     USAGE_GROUP_KEYS,
     USAGE_SORT_VALUE_KEYS,
+    USAGE_STATUSES,
 )
 from yellowdog_cli.utils.usage_text import (
     cost_text_of,
@@ -30,6 +32,7 @@ __all__ = [
     "PRESETS",
     "USAGE_GROUP_KEYS",
     "USAGE_SORT_VALUE_KEYS",
+    "USAGE_STATUSES",
     "VIEW_TOP_ROWS",
     "Level",
     "Scope",
@@ -38,15 +41,20 @@ __all__ = [
     "day_of",
     "day_start_text",
     "drill",
+    "drill_rows",
     "eligible_keys",
+    "figure_keys",
     "heading",
     "narrowed",
+    "narrowed_rows",
     "preset_window",
     "row_cells",
     "row_count_text",
     "share_basis",
     "share_text",
+    "shown_crumbs",
     "sort_order",
+    "statuses_text",
     "toggled_by",
     "view_args",
 ]
@@ -56,6 +64,12 @@ DRILL_PATH: tuple[str, ...] = ("namespace", "cr", "instance-type", "instance-id"
 
 # Between a multi-key row's values in its crumb (a spaced middle dot)
 KEY_VALUE_SEPARATOR = " \u00b7 "
+
+# What the Statuses button says while every status is counted
+ALL_STATUSES_TEXT = "All statuses"
+
+# A crumb of several values of a key names this many, and counts the rest
+LABEL_VALUES_NAMED = 2
 
 # The key that makes a level the Instance level, the last
 INSTANCE_LEVEL = "instance-id"
@@ -75,6 +89,7 @@ PRESETS: tuple[str, ...] = (
     "Last 24 hours",
     "Last 7 days",
     "Last 30 days",
+    "This week",
     "This month",
     "Last month",
 )
@@ -88,6 +103,8 @@ _RELATIVE_PRESETS = {
 
 # The seconds columns after Total, hidden until asked for, in the order shown
 _OTHER_STATE_KEYS = ("pending", "stopping", "terminating", "unknown")
+# The statuses' columns in the order shown, running and stopped first
+_STATUS_ORDER = ("running", "stopped", *_OTHER_STATE_KEYS)
 
 
 # How a fixed time is written in --from and --until: UTC, to the minute, as
@@ -167,11 +184,15 @@ def window_time(iso: str) -> str:
 def preset_window(preset: str, now: datetime) -> tuple[str, str]:
     """
     The `--from` and `--until` texts of a preset: relative for the last hours
-    or days, UTC calendar months for this and last month.
+    or days, the UTC week from Monday for this week, UTC calendar months for
+    this and last month.
     """
     if preset in _RELATIVE_PRESETS:
         return _RELATIVE_PRESETS[preset], "now"
     now = now.astimezone(timezone.utc)
+    if preset == "This week":
+        monday = now.date() - timedelta(days=now.weekday())
+        return day_start_text(monday), "now"
     if preset == "This month":
         return _month_start(now.year, now.month), "now"
     if preset == "Last month":
@@ -196,6 +217,16 @@ class Scope:
     namespace: str | None
     cost: bool
     pinned: bool = False
+    # The statuses whose time is counted (--status); none: every status
+    statuses: tuple[str, ...] = ()
+
+    @property
+    def costed(self) -> bool:
+        """
+        Whether the view has a cost: asked for, and running time counted,
+        the cost being of running time (yd usage refuses '--cost' without).
+        """
+        return self.cost and (not self.statuses or "running" in self.statuses)
 
     def pinned_to(self, from_iso: str, until_iso: str) -> "Scope":
         """
@@ -207,6 +238,7 @@ class Scope:
             self.namespace,
             self.cost,
             pinned=True,
+            statuses=self.statuses,
         )
 
 
@@ -223,8 +255,9 @@ class Level:
     exact filters the row drilled into gave it, how it sorts: the '--sort'
     keys, the first the most significant ('total' when none), and whether
     '--reverse' turns them all round; whether every row is shown, or the
-    first VIEW_TOP_ROWS with the rest summed; and the text Find looks for
-    in its first key's values ('' for none).
+    first VIEW_TOP_ROWS with the rest summed; the text Find looks for in
+    its first key's values ('' for none); and, where the label names some
+    of several values and counts the rest, every one (full_label).
     """
 
     by: tuple[str, ...]
@@ -234,6 +267,15 @@ class Level:
     reverse: bool = False
     all_rows: bool = False
     match: str = ""
+    full_label: str = ""
+
+    @property
+    def description(self) -> str:
+        """
+        The level named with every value it is filtered to, as the PDF
+        report's Within line states it; the label where that names them all.
+        """
+        return self.full_label or self.label
 
     @property
     def leaf(self) -> bool:
@@ -263,6 +305,18 @@ def sort_order(level: Level | None) -> list[tuple[str, bool]]:
     return [(key, (key in USAGE_SORT_VALUE_KEYS) != reverse) for key in keys]
 
 
+def statuses_text(statuses: tuple[str, ...]) -> str:
+    """
+    The statuses counted, as the Statuses button names them: 'All statuses'
+    for none chosen (every one), the names of one or two, else how many.
+    """
+    if not statuses:
+        return ALL_STATUSES_TEXT
+    if len(statuses) <= 2:
+        return ", ".join(status.capitalize() for status in statuses)
+    return f"{len(statuses)} statuses"
+
+
 def view_args(scope: Scope, levels: list[Level], refresh: bool = False) -> list[str]:
     """
     The `yd usage` arguments of the view the last level describes (the
@@ -273,30 +327,68 @@ def view_args(scope: Scope, levels: list[Level], refresh: bool = False) -> list[
     if scope.namespace:
         args += ["-n", scope.namespace]
     args += ["--by", ",".join(current.by)]
-    for level in levels:
-        for key, value in level.filters:
+    values = _filter_values(levels)
+    match_key = current.by[0] if current.match else None
+    pattern = f"*{glob_literal(current.match)}*".casefold()
+    if match_key in values:
+        # Find among the values chosen, as yd usage would match them: a
+        # pattern beside them would be matched instead of them, widening
+        values[match_key] = [
+            value
+            for value in values[match_key]
+            if fnmatch.fnmatchcase(value.casefold(), pattern)
+        ]
+    for key, chosen in values.items():
+        # None left: '' is no Instance's value ('-' stands for none), so the
+        # view is empty
+        for value in chosen or [""]:
             args += ["--where", f"{key}=={value}"]
-    if current.match:
-        args += ["--where", f"{current.by[0]}=*{glob_literal(current.match)}*"]
+    if current.match and match_key not in values:
+        args += ["--where", f"{match_key}=*{glob_literal(current.match)}*"]
     if current.sort:
         args += ["--sort", ",".join(current.sort)]
         if current.reverse:
             args.append("--reverse")
     if not current.all_rows:
         args += ["--top", str(VIEW_TOP_ROWS)]
-    if scope.cost:
+    if scope.costed:
         args.append("--cost")
+    if scope.statuses:
+        args += ["--status", ",".join(scope.statuses)]
     if refresh:
         args.append("--refresh")
     return args
 
 
+def _filter_values(levels: list[Level] | tuple[Level, ...]) -> dict[str, list[str]]:
+    """
+    Each filtered key's values, in the order first given: within a level
+    any of its values (several rows drilled into together), across levels
+    those every level allows, so that drilling into one of several values
+    shows that one alone. yd usage matches any of a key's '--where'
+    patterns, so the levels are combined here rather than by it.
+    """
+    values: dict[str, list[str]] = {}
+    for level in levels:
+        level_values: dict[str, list[str]] = {}
+        for key, value in level.filters:
+            level_values.setdefault(key, []).append(value)
+        for key, chosen in level_values.items():
+            values[key] = (
+                [value for value in values[key] if value in chosen]
+                if key in values
+                else chosen
+            )
+    return values
+
+
 def _fixed_keys(levels: list[Level] | tuple[Level, ...]) -> set[str]:
     """
-    The keys the breadcrumb's filters fix to one value (a creator by its ID
-    fixing its name too).
+    The keys the breadcrumb's filters decide, to one value (a creator by its
+    ID deciding its name too); a key filtered to several values is not, so
+    it may be totalled by, and shown at the Instance level.
     """
-    fixed = {key for level in levels for key, _ in level.filters}
+    fixed = {key for key, chosen in _filter_values(levels).items() if len(chosen) <= 1}
     if "creator-id" in fixed:
         fixed.add("creator")
     return fixed
@@ -332,48 +424,96 @@ def _exact_filter(key: str, row: dict) -> tuple[str, str]:
     return key, str(row.get(key, ""))
 
 
+def values_label(values: list[str]) -> str:
+    """
+    A crumb naming several values of a key: each, or the first
+    LABEL_VALUES_NAMED and how many more.
+    """
+    if len(values) <= LABEL_VALUES_NAMED + 1:
+        return ", ".join(values)
+    named = ", ".join(values[:LABEL_VALUES_NAMED])
+    return f"{named} and {len(values) - LABEL_VALUES_NAMED} more"
+
+
+def _key_filters(key: str, rows: list[dict]) -> tuple[list[tuple[str, str]], str, str]:
+    """
+    The exact filters matching the rows' values of a key, each value once in
+    the rows' order (yd usage matching any of a key's), its crumb, and every
+    value named.
+    """
+    filters: list[tuple[str, str]] = []
+    shown: list[str] = []
+    for row in rows:
+        filter_ = _exact_filter(key, row)
+        if filter_ not in filters:
+            filters.append(filter_)
+            shown.append(str(row.get(key, filter_[1])))
+    return filters, values_label(shown), ", ".join(shown)
+
+
 def narrowed(levels: list[Level], key: str, row: dict) -> list[Level]:
     """
-    The levels after filtering to a row's value of one key of several: a
-    level totalled by the others, filtered to that value, sorted as before
-    less that key.
+    The levels after filtering to a row's value of one key of several.
+    """
+    return narrowed_rows(levels, key, [row])
+
+
+def narrowed_rows(levels: list[Level], key: str, rows: list[dict]) -> list[Level]:
+    """
+    The levels after filtering to the rows' values of one key of several: a
+    level totalled by the others, filtered to those values, sorted as
+    before less that key.
     """
     current = levels[-1]
-    filter_ = _exact_filter(key, row)
+    filters, label, full = _key_filters(key, rows)
     sort = tuple(k for k in current.sort if k != key)
     return [
         *levels,
         Level(
             tuple(k for k in current.by if k != key),
-            (filter_,),
-            str(row.get(key, filter_[1])),
+            tuple(filters),
+            label,
             sort=sort,
             reverse=current.reverse if sort else False,
+            full_label=full if full != label else "",
         ),
     ]
 
 
 def drill(levels: list[Level], row: dict) -> list[Level] | None:
     """
-    The levels after drilling into a row: each of the row's keys as an
-    exact filter, and the next key down the default path, after the row's
-    keys and not fixed above, to total by. None at the Instance level, which
-    is a leaf. A creator is filtered by its ID.
+    The levels after drilling into a row.
+    """
+    return drill_rows(levels, [row])
+
+
+def drill_rows(levels: list[Level], rows: list[dict]) -> list[Level] | None:
+    """
+    The levels after drilling into rows: each of their keys as exact
+    filters, a key matching any of the rows' values, and the next key down
+    the default path, after the rows' keys and not fixed above, to total
+    by. None at the Instance level, which is a leaf, and for several rows of
+    several keys, whose values matched key by key would take in rows not
+    chosen. A creator is filtered by its ID.
     """
     current = levels[-1]
-    if current.leaf:
+    if current.leaf or (len(rows) > 1 and len(current.by) > 1):
         return None
     filters: list[tuple[str, str]] = []
     shown: list[str] = []
+    named: list[str] = []
     for key in current.by:
-        filter_ = _exact_filter(key, row)
-        filters.append(filter_)
-        shown.append(str(row.get(key, filter_[1])))
+        key_filters, label, full = _key_filters(key, rows)
+        filters.extend(key_filters)
+        shown.append(label)
+        named.append(full)
     fixed = _fixed_keys([*levels, Level(current.by, tuple(filters))])
-    fixed.update(current.by)
+    # The next key down the path is never one of the rows' own keys, even
+    # one of several values
+    passed = fixed | set(current.by)
     places = [DRILL_PATH.index(key) for key in current.by if key in DRILL_PATH]
     after = max(places) + 1 if places else 0
-    next_by = next((key for key in DRILL_PATH[after:] if key not in fixed), None)
+    next_by = next((key for key in DRILL_PATH[after:] if key not in passed), None)
     # The path's end, the Instance level: ticked with the keys that say what
     # each Instance was, less those the filters fix
     by = (
@@ -384,7 +524,11 @@ def drill(levels: list[Level], row: dict) -> list[Level] | None:
         )
     )
     label = KEY_VALUE_SEPARATOR.join(shown)
-    return [*levels, Level(by, tuple(filters), label)]
+    full = KEY_VALUE_SEPARATOR.join(named)
+    return [
+        *levels,
+        Level(by, tuple(filters), label, full_label=full if full != label else ""),
+    ]
 
 
 # The options every run is given for the explorer to read its output, which
@@ -416,27 +560,48 @@ def command_line(arguments: list[str]) -> str:
     return " ".join(["yd usage", *(shlex.quote(a) for a in shown)])
 
 
-def row_cells(row: dict, by: list[str], cost: bool) -> list[str]:
+def figure_keys(cost: bool, statuses: tuple[str, ...] | None = None) -> list[str]:
+    """
+    The figure columns in the order shown: the Instances, each status's time
+    (running and stopped first), then the total, the cost when asked for and
+    the share; of the statuses, only those 'statuses' names where it is
+    given (those the document counted), and none where it names one alone,
+    whose time is the total.
+    """
+    counted = set(statuses) if statuses is not None else None
+    if counted is not None and len(counted) == 1:
+        counted = set()
+    keys = ["instances"]
+    keys += [key for key in _STATUS_ORDER if counted is None or key in counted]
+    keys.append("total")
+    if cost:
+        keys.append("cost")
+    keys.append("share")
+    return keys
+
+
+def row_cells(
+    row: dict, by: list[str], cost: bool, statuses: tuple[str, ...] | None = None
+) -> list[str]:
     """
     A row's cell texts, as `yd usage` writes them: the `--by` keys' values,
-    Instances, the running, stopped and total times, the cost when asked for,
-    its share of the total (share_text()), then the pending, stopping,
-    terminating and unknown times.
+    then a cell per figure_keys(), the share as share_text() gives it.
     """
     seconds = row.get("seconds", {})
     cells = [str(row.get(key, "-")) for key in by]
-    cells.append(f"{row.get('instances', 0):,}")
-    cells += [
-        duration_text(seconds.get(key, 0)) for key in ("running", "stopped", "total")
-    ]
-    if cost:
-        cells.append(
-            cost_text_of(
-                row.get("estimatedCost"), row.get("unpricedRunningHours", 0) > 0
+    for key in figure_keys(cost, statuses):
+        if key == "instances":
+            cells.append(f"{row.get('instances', 0):,}")
+        elif key == "cost":
+            cells.append(
+                cost_text_of(
+                    row.get("estimatedCost"), row.get("unpricedRunningHours", 0) > 0
+                )
             )
-        )
-    cells.append(share_text(row, cost))
-    cells += [duration_text(seconds.get(key, 0)) for key in _OTHER_STATE_KEYS]
+        elif key == "share":
+            cells.append(share_text(row, cost))
+        else:
+            cells.append(duration_text(seconds.get(key, 0)))
     return cells
 
 
@@ -466,3 +631,21 @@ def share_text(row: dict, cost: bool) -> str:
     """
     share = (row.get("share") or {}).get(share_basis(cost))
     return f"{share * 100:.1f}%" if isinstance(share, int | float) else "-"
+
+
+def shown_crumbs(widths: list[int], more: int, room: int) -> list[int]:
+    """
+    The crumbs a breadcrumb of these widths shows in the room it has: every
+    one where they fit, else the first and the last, and as many before the
+    last as fit beside a button 'more' wide standing for the rest.
+    """
+    if len(widths) <= 2 or sum(widths) <= room:
+        return list(range(len(widths)))
+    shown = {0, len(widths) - 1}
+    used = widths[0] + widths[-1] + more
+    for depth in range(len(widths) - 2, 0, -1):
+        if used + widths[depth] > room:
+            break
+        used += widths[depth]
+        shown.add(depth)
+    return sorted(shown)

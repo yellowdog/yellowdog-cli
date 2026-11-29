@@ -353,7 +353,6 @@ def test_dark_mode_draws_every_separator_alike(qapp):
 
 DESTRUCTIVE_BUTTONS = {
     "cancel_work_requirements",
-    "cancel_work_requirements_and_abort",
     "shutdown_all_worker_pools",
     "terminate_all_compute_requirements",
     "delete_objects",

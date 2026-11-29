@@ -75,7 +75,7 @@ def test_only_the_basename_is_shown(win):
 def test_long_filename_does_not_widen_the_column(win):
     # The label must fit the width the column gives the button, whichever of
     # its rows sets that (not always the same one: on Linux the column is
-    # wider than Cancel & Abort asks for), so the column stays as it was
+    # wider than Submit's row asks for), so the column stays as it was
     width = win.select_work_requirement.width()
     container = win.select_work_requirement.parentWidget()
     baseline = container.sizeHint().width()

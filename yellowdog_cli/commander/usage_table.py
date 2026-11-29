@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import QWidget
 from yellowdog_cli.commander.usage_report_layout import COST_NOTE, direction_text
 from yellowdog_cli.commander.usage_views import (
     INSTANCE_LEVEL,
+    figure_keys,
     heading,
     row_cells,
     share_basis,
@@ -38,14 +39,12 @@ SHARE_OF_TIME_HEADING = "Share of time"
 RAW_SHARE_HEADING = "{heading} (fraction)"
 # What the estimate leaves out, said on its heading
 COST_TOOLTIP = COST_NOTE
-# The status columns after the cost, in row_cells()'s order, hidden at first
+# The statuses' columns after running and stopped, hidden at first
 STATUS_COLUMNS: tuple[str, ...] = ("pending", "stopping", "terminating", "unknown")
 # The figure columns a right-click may hide, in the order shown: all but the
 # cost, which the Estimated cost checkbox adds and removes
-HIDEABLE_COLUMNS: tuple[str, ...] = (
-    *(key for _, key in VALUE_COLUMNS),
-    SHARE_KEY,
-    *STATUS_COLUMNS,
+HIDEABLE_COLUMNS: tuple[str, ...] = tuple(
+    key for key in figure_keys(cost=False) if key != COST_SORT_KEY
 )
 TOTAL_LABEL = "Total"
 # The row summing the groups '--top' left out, as yd usage's own table labels it
@@ -93,7 +92,7 @@ def ordinal(number: int) -> str:
 class UsageTableModel(QAbstractTableModel):
     """
     A document's groups as rows, then its total. Key columns are aligned left
-    and figures right; only the Total row's label is bold.
+    and figures right; the Total row is bold, the summed row italic.
     """
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -111,6 +110,8 @@ class UsageTableModel(QAbstractTableModel):
         self._has_total = False
         # The label of the row summing what '--top' left out (None for none)
         self._more_label: str | None = None
+        # The status counted alone, whose time is the total column
+        self._alone: str | None = None
         # What a group's row says it leads to (None: nowhere)
         self._row_tooltip: str | None = None
         # The sort keys after the first (whose column the header's own
@@ -128,49 +129,68 @@ class UsageTableModel(QAbstractTableModel):
         groups = [dict(group) for group in document["groups"]]
         # Grouped by Instance ID, each row is one Instance: no Instances column
         counts = INSTANCE_LEVEL not in by
-        rows = [self._cells(group, by, cost, counts) for group in groups]
+        # The statuses whose time the document counts (--status), each a
+        # column; every one where it does not say
+        named = document.get("statuses")
+        statuses = tuple(str(s) for s in named) if isinstance(named, list) else None
+        # A status counted alone is the total: no column of its own, the
+        # total's headed by its name
+        alone = statuses[0] if statuses is not None and len(statuses) == 1 else None
+        rows = [self._cells(group, by, cost, counts, statuses) for group in groups]
         sources = list(groups)
         more = document.get("more")
         more_label = None
         if isinstance(more, dict):
             more_label = MORE_LABEL.format(count=int(more["groups"]))
-            cells = self._cells(more, by, cost, counts)
+            cells = self._cells(more, by, cost, counts, statuses)
             cells[: len(by)] = [more_label] + [""] * (len(by) - 1)
             rows.append(cells)
             sources.append(dict(more))
         total = document.get("total")
         if groups and isinstance(total, dict):
-            cells = self._cells(total, by, cost, counts)
+            cells = self._cells(total, by, cost, counts, statuses)
             cells[: len(by)] = [TOTAL_LABEL] + [""] * (len(by) - 1)
             rows.append(cells)
             sources.append(dict(total))
-        figures = [key for _, key in VALUE_COLUMNS if counts or key != "instances"]
-        figures += [COST_SORT_KEY] if cost else []
-        figures += [SHARE_KEY, *STATUS_COLUMNS]
+        # In row_cells()'s order, which figure_keys() gives both
+        figures = [
+            key for key in figure_keys(cost, statuses) if counts or key != "instances"
+        ]
         self.beginResetModel()
         self._by, self._cost, self._groups, self._rows = by, cost, groups, rows
         self._figures = figures
         self._sources = sources
         self._more_label = more_label
+        self._alone = alone
         self._has_total = len(rows) > len(groups) + (more_label is not None)
         self._headings = [heading(key) for key in by] + [
-            self._figure_heading(key, document, cost) for key in figures
+            self._figure_heading(key, document, cost, alone) for key in figures
         ]
         self.endResetModel()
 
     @staticmethod
-    def _cells(row: dict, by: list[str], cost: bool, counts: bool) -> list[str]:
+    def _cells(
+        row: dict,
+        by: list[str],
+        cost: bool,
+        counts: bool,
+        statuses: tuple[str, ...] | None = None,
+    ) -> list[str]:
         """
-        A row's cells, as row_cells() gives them, less the Instances cell
-        where there is no Instances column.
+        A row's cells, as row_cells() gives them for the statuses counted,
+        less the Instances cell where there is no Instances column.
         """
-        cells = row_cells(row, by, cost)
+        cells = row_cells(row, by, cost, statuses)
         if not counts:
             del cells[len(by)]
         return cells
 
     @staticmethod
-    def _figure_heading(key: str, document: dict, cost: bool) -> str:
+    def _figure_heading(
+        key: str, document: dict, cost: bool, alone: str | None = None
+    ) -> str:
+        if key == "total" and alone is not None:
+            return DURATION_HEADING.format(heading=figure_heading(alone))
         if key == SHARE_KEY:
             return SHARE_OF_COST_HEADING if cost else SHARE_OF_TIME_HEADING
         if key == "instances":
@@ -205,9 +225,8 @@ class UsageTableModel(QAbstractTableModel):
             elif figure in (None, "instances", COST_SORT_KEY):
                 headings.append(self._headings[column])
             else:
-                headings.append(
-                    RAW_HOURS_HEADING.format(heading=figure_heading(figure))
-                )
+                named = self._alone if figure == "total" and self._alone else figure
+                headings.append(RAW_HOURS_HEADING.format(heading=figure_heading(named)))
             if figure == COST_SORT_KEY:
                 headings.append(UNPRICED_HEADING)
         rows = [headings]
@@ -255,6 +274,7 @@ class UsageTableModel(QAbstractTableModel):
         self._figures = []
         self._sources = []
         self._more_label = None
+        self._alone = None
         self._has_total = False
         self.endResetModel()
 
@@ -369,7 +389,9 @@ class UsageTableModel(QAbstractTableModel):
             return self._rows[row][column]
         if role == Qt.ItemDataRole.TextAlignmentRole:
             return self._alignment(column)
-        if role == Qt.ItemDataRole.FontRole and column == 0 and self.is_total(row):
+        if role == Qt.ItemDataRole.FontRole and self.is_total(row):
+            # Only bold set, so the view's font (its size and tabular figures)
+            # supplies the rest
             font = QFont()
             font.setBold(True)
             return font

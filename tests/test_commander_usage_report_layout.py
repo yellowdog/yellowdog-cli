@@ -15,17 +15,24 @@ from yellowdog_cli.commander.usage_report_layout import (
     NO_MATCHING_INSTANCES,
     TABLE_FLOOR,
     TABLE_SIZE,
+    TILE_FIGURE_LEADING,
+    TILE_VALUE_FLOOR,
+    TILES_HEIGHT,
     PageGeometry,
     ReportContent,
     Tile,
     fit_table,
     fitted_text,
+    fitting_size,
     heading_lines,
     period_text,
     plan_pages,
     report_content,
     sort_text,
+    tile_figures,
     wrap_text,
+    wrapped_figure,
+    wrapped_scope,
 )
 from yellowdog_cli.commander.usage_views import Level
 
@@ -65,7 +72,7 @@ def content(
         account_line="YellowDog Production · https://api.yellowdog.ai",
         subtitle="October 2026 · all namespaces",
         scope_lines=["Window: ...", "Totalled by Namespace", "Report fetched ..."],
-        tiles=[Tile("Running", "48:00", "hours:minutes")],
+        tiles=[Tile("Running time", "48:00", "hours:minutes")],
         headings=keys + figures,
         key_columns=len(keys),
         rows=rows,
@@ -382,14 +389,21 @@ def test_sort_text_of_several_keys_says_then():
 def test_the_instances_tile_counts_every_row_those_cut_included():
     # 500 rows shown of 1,200, the rest summed in a '(700 more)' row
     document = dict(OCTOBER, namespace="team-render", total={"groups": 1200})
-    assert made(document=document).tiles[2].note == "in 1,200 rows"
+    assert tile(made(document=document), "Instances").note == "in 1,200 rows"
+
+
+def tile(report: ReportContent, label: str) -> Tile:
+    [found] = [t for t in report.tiles if t.label == label]
+    return found
 
 
 def test_tiles_with_cost_copy_the_total_row():
+    # The Instances, the running time, the time in every status, the cost
     assert made().tiles == [
-        Tile("Estimated cost", "$1,238.47+", "USD, list prices"),
-        Tile("Running", "254:06", "hours:minutes"),
         Tile("Instances", "43", "in 4 rows"),
+        Tile("Running time", "254:06", "hours:minutes"),
+        Tile("Total time", "270:48", "hours:minutes, all statuses"),
+        Tile("Estimated cost", "$1,238.47+", "USD, list prices"),
     ]
     assert made().caveat == COST_CAVEAT
     assert made().title == "Compute Usage and Cost"
@@ -409,7 +423,8 @@ def test_tiles_follow_the_scope_not_the_visible_columns():
         True,
         [],
     )
-    assert report.tiles[1] == Tile("Running", "254:06", "hours:minutes")
+    assert report.tiles[1] == Tile("Running time", "254:06", "hours:minutes")
+    assert tile(report, "Total time").value == "270:48"
 
 
 def test_without_cost_nothing_of_cost_appears():
@@ -420,7 +435,12 @@ def test_without_cost_nothing_of_cost_appears():
         total=CR_TOTAL[:-1],
         cost=False,
     )
-    assert report.tiles[0] == Tile("Total time", "270:48", "hours:minutes")
+    # The same tiles in the same order as with the cost, less the cost's
+    assert report.tiles == [
+        Tile("Instances", "43", "in 4 rows"),
+        Tile("Running time", "254:06", "hours:minutes"),
+        Tile("Total time", "270:48", "hours:minutes, all statuses"),
+    ]
     assert report.title == "Compute Usage"
     assert report.caveat is None
     texts = [
@@ -448,8 +468,8 @@ def test_an_empty_view():
         rows=[],
         total=None,
     )
-    assert [tile.value for tile in report.tiles] == ["$0.00", "0:00", "0"]
-    assert report.tiles[2].note == "in 0 rows"
+    assert [t.value for t in report.tiles] == ["0", "0:00", "0:00", "$0.00"]
+    assert tile(report, "Instances").note == "in 0 rows"
     assert report.empty_text == NO_INSTANCES
     assert report.total is None
     filtered = made(
@@ -461,7 +481,7 @@ def test_an_empty_view():
 
 
 def test_one_row_is_one_row():
-    assert made(rows=CR_ROWS[:1]).tiles[2].note == "in 1 row"
+    assert tile(made(rows=CR_ROWS[:1]), "Instances").note == "in 1 row"
 
 
 def test_notes_are_carried():
@@ -488,7 +508,7 @@ def test_at_the_instance_level_the_instances_tile_counts_the_rows():
     rows = [[f"i-{n}", *row[2:]] for n, row in enumerate(CR_ROWS * 300)]
     total = ["Total", *CR_TOTAL[2:]]
     report = made(headings=headings, rows=rows, total=total)
-    assert report.tiles[2] == Tile("Instances", "1,200", "in 1,200 rows")
+    assert tile(report, "Instances") == Tile("Instances", "1,200", "in 1,200 rows")
 
 
 def test_the_account_line_names_the_account_and_the_platform():
@@ -505,3 +525,150 @@ def test_the_account_line_names_the_account_and_the_platform():
     unnamed = dict(document, accountName=None)
     assert made(document=unnamed).account_line == "https://api.yellowdog.ai"
     assert made(document=dict(unnamed, url=None)).account_line == ""
+
+
+def test_a_figure_is_made_smaller_to_fit_never_below_the_floor():
+    # Each character as wide as the size
+    def measure(text: str, size: float, bold: bool) -> float:
+        return len(text) * size
+
+    assert fitting_size("1,234", measure, 14.0, 8.0, True, 100.0) == 14.0
+    assert fitting_size("12,345,678", measure, 14.0, 8.0, True, 100.0) == 10.0
+    assert fitting_size("$12,345,678.90+", measure, 14.0, 8.0, True, 100.0) == 8.0
+
+
+def test_a_figure_too_wide_is_broken_after_its_thousands_separators():
+    # Each character as wide as the size: ten 10pt characters to a line
+    def measure(text: str, size: float, bold: bool) -> float:
+        return len(text) * size
+
+    assert wrapped_figure("$1,234.56+", measure, 10.0, True, 100.0) == "$1,234.56+"
+    assert (
+        wrapped_figure("$123,456,789,012.90+", measure, 10.0, True, 100.0)
+        == "$123,456,\n789,\n012.90+"
+    )
+
+
+def test_a_figure_is_never_shortened_by_wrapping():
+    def measure(text: str, size: float, bold: bool) -> float:
+        return len(text) * size
+
+    for figure in ["$123,456,789,012.90+", "1234567890123456", "12,3456789012345,6"]:
+        lines = wrapped_figure(figure, measure, 10.0, True, 100.0).split("\n")
+        assert "".join(lines) == figure
+        assert all(measure(line, 10.0, True) <= 100.0 for line in lines)
+
+
+def test_within_names_every_value_drilled_into():
+    level = Level(
+        ("cr",),
+        tuple(("namespace", f"team-{n}") for n in "abcd"),
+        "team-a, team-b and 2 more",
+        full_label="team-a, team-b, team-c, team-d",
+    )
+    report = made(levels=(TOP, level))
+    assert "Within: team-a, team-b, team-c, team-d" in report.scope_lines
+
+
+def test_a_long_scope_line_is_wrapped_never_shortened():
+    within = "Within: " + ", ".join(f"namespace-{n}" for n in range(60))
+    short = content()
+    long = content()
+    long.scope_lines.insert(2, within)
+    lines = wrapped_scope(long, measure, WIDTH)
+    assert len(lines) > len(long.scope_lines)
+    # Each line within the width, its bold lead and a space counted
+    assert all(
+        (measure(lead, 7.5, True) + measure(" ", 7.5, False) if lead else 0)
+        + measure(text, 7.5, False)
+        <= WIDTH
+        for lead, text in lines
+    )
+    words = " ".join(f"{lead} {text}" for lead, text in lines).split()
+    assert words == " ".join(long.scope_lines).split()
+    # The wrapped lines take their room above the table
+    rows = [[f"ns-{n}", "1", "1:00", "0:00", "1:00"] for n in range(200)]
+    first = []
+    for report in (short, long):
+        report.rows[:] = rows
+        fit = fit_table(report, measure, WIDTH)
+        first.append(len(plan_pages(report, fit, A4, measure)[0].rows))
+    assert first[1] < first[0]
+
+
+def test_each_scope_line_leads_with_its_label():
+    lines = wrapped_scope(made(sort="Total (h:mm), most first"), measure, WIDTH)
+    assert [lead for lead, _ in lines] == [
+        "Window:",
+        "Totalled by",
+        "Within:",
+        "Report fetched",
+    ]
+    assert lines[2].text == "team-render"
+
+
+def test_a_scope_lines_continuation_has_no_lead():
+    report = content()
+    report.scope_lines.insert(2, "Within: " + ", ".join(f"ns-{n}" for n in range(80)))
+    lines = wrapped_scope(report, measure, WIDTH)
+    within = [n for n, (lead, _) in enumerate(lines) if lead == "Within:"]
+    assert len(within) == 1
+    assert lines[within[0] + 1].lead == ""
+
+
+def test_tiles_are_their_usual_height_for_figures_on_one_line():
+    report = made()
+    assert tile_figures(report, measure, WIDTH).height == TILES_HEIGHT
+
+
+def test_tiles_grow_to_hold_a_figure_wrapped_onto_many_lines():
+    report = made()
+    long = "$" + "123," * 20 + "45+"
+    report.tiles[-1] = Tile("Estimated cost", long, "USD, list prices")
+    figures = tile_figures(report, measure, WIDTH)
+    lines = figures.texts[-1].count("\n") + 1
+    assert lines >= 3
+    assert figures.sizes[-1] == TILE_VALUE_FLOOR
+    assert figures.figure_height >= lines * TILE_VALUE_FLOOR * TILE_FIGURE_LEADING
+    assert figures.height > TILES_HEIGHT
+    # The table starts the lower for it
+    usual = plan_pages(made(), fit_table(made(), measure, WIDTH), A4, measure)
+    taller = plan_pages(report, fit_table(report, measure, WIDTH), A4, measure)
+    assert len(taller[0].rows) <= len(usual[0].rows)
+
+
+def test_a_report_counting_some_statuses_says_so():
+    document = dict(OCTOBER, namespace="team-render", statuses=["running", "stopped"])
+    report = made(document=document)
+    assert "Counting: running and stopped time" in report.scope_lines
+    total = tile(report, "Total time")
+    assert total.note == "hours:minutes, running and stopped"
+
+
+def test_a_report_counting_every_status_says_nothing_of_it():
+    report = made()
+    assert not any(line.startswith("Counting") for line in report.scope_lines)
+    assert tile(report, "Total time").note == "hours:minutes, all statuses"
+
+
+def test_without_running_time_there_is_no_running_tile():
+    # Nor a cost, which is of running time (the explorer asks for none)
+    document = dict(OCTOBER, namespace="team-render", statuses=["pending", "stopped"])
+    report = made(document=document, cost=False)
+    assert [t.label for t in report.tiles] == ["Instances", "Total time"]
+    assert tile(report, "Total time").note == "hours:minutes, pending and stopped"
+
+
+def test_a_status_counted_alone_is_one_time_tile():
+    document = dict(OCTOBER, namespace="team-render", statuses=["pending"])
+    headings = ["Compute Requirement", "Instances", "Pending (h:mm)", "Share of time"]
+    rows = [["render-nightly", "24", "3:00", "100.0%"]]
+    total = ["Total", "24", "3:00", "100.0%"]
+    report = made(
+        document=document, headings=headings, rows=rows, total=total, cost=False
+    )
+    assert [(t.label, t.value) for t in report.tiles] == [
+        ("Instances", "24"),
+        ("Pending time", "3:00"),
+    ]
+    assert "Counting: pending time" in report.scope_lines
