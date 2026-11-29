@@ -573,8 +573,15 @@ def test_a_long_scope_line_is_wrapped_never_shortened():
     long.scope_lines.insert(2, within)
     lines = wrapped_scope(long, measure, WIDTH)
     assert len(lines) > len(long.scope_lines)
-    assert all(measure(line, 7.5, False) <= WIDTH for line in lines)
-    assert " ".join(lines).split() == " ".join(long.scope_lines).split()
+    # Each line within the width, its bold lead and a space counted
+    assert all(
+        (measure(lead, 7.5, True) + measure(" ", 7.5, False) if lead else 0)
+        + measure(text, 7.5, False)
+        <= WIDTH
+        for lead, text in lines
+    )
+    words = " ".join(f"{lead} {text}" for lead, text in lines).split()
+    assert words == " ".join(long.scope_lines).split()
     # The wrapped lines take their room above the table
     rows = [[f"ns-{n}", "1", "1:00", "0:00", "1:00"] for n in range(200)]
     first = []
@@ -583,3 +590,23 @@ def test_a_long_scope_line_is_wrapped_never_shortened():
         fit = fit_table(report, measure, WIDTH)
         first.append(len(plan_pages(report, fit, A4, measure)[0].rows))
     assert first[1] < first[0]
+
+
+def test_each_scope_line_leads_with_its_label():
+    lines = wrapped_scope(made(sort="Total (h:mm), most first"), measure, WIDTH)
+    assert [lead for lead, _ in lines] == [
+        "Window:",
+        "Totalled by",
+        "Within:",
+        "Report fetched",
+    ]
+    assert lines[2].text == "team-render"
+
+
+def test_a_scope_lines_continuation_has_no_lead():
+    report = content()
+    report.scope_lines.insert(2, "Within: " + ", ".join(f"ns-{n}" for n in range(80)))
+    lines = wrapped_scope(report, measure, WIDTH)
+    within = [n for n, (lead, _) in enumerate(lines) if lead == "Within:"]
+    assert len(within) == 1
+    assert lines[within[0] + 1].lead == ""

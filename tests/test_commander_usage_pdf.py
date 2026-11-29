@@ -214,3 +214,18 @@ def test_a_tiles_figure_too_long_for_the_floor_is_wrapped_whole(
     assert len(lines) >= 2
     assert all(line.endswith(",") for line in lines[:-1])
     assert width <= room + 0.5
+
+
+def test_each_scope_lines_label_is_bold(qapp, tmp_path, monkeypatch):
+    drawn: list[tuple[str, bool]] = []
+    real = usage_pdf._Drawing._draw
+
+    def recorded(self, rect, flags, text, wrap):
+        drawn.append((text, self.painter.font().bold()))
+        real(self, rect, flags, text, wrap)
+
+    monkeypatch.setattr(usage_pdf._Drawing, "_draw", recorded)
+    write_pdf(str(tmp_path / "usage.pdf"), report(), landscape=False)
+    for lead in ("Window:", "Totalled by", "Report fetched"):
+        assert (lead, True) in drawn
+    assert ("Compute Requirement", False) in drawn

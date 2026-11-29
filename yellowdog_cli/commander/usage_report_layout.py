@@ -11,6 +11,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timezone
+from typing import NamedTuple
 
 from yellowdog_cli.commander.elision import elide_middle
 from yellowdog_cli.commander.usage_views import Level, heading, window_time
@@ -72,6 +73,13 @@ ACCOUNT_SIZE = 8.5
 HEADER_HEIGHT = 60.0
 SLIM_HEADER_HEIGHT = 30.0
 SCOPE_SIZE = 7.5
+# The labels the scope lines lead with, drawn bold
+WINDOW_LEAD = "Window:"
+TOTALLED_LEAD = "Totalled by"
+WITHIN_LEAD = "Within:"
+WHERE_LEAD = "Where:"
+FETCHED_LEAD = "Report fetched"
+SCOPE_LEADS = (WINDOW_LEAD, TOTALLED_LEAD, WITHIN_LEAD, WHERE_LEAD, FETCHED_LEAD)
 SCOPE_LINE_HEIGHT = 11.0
 TILES_HEIGHT = 50.0
 SECTION_GAP = 12.0
@@ -198,16 +206,45 @@ def heading_height(size: float) -> float:
     return 2 * size * HEADING_LEADING + size * 0.75
 
 
-def wrapped_scope(content: ReportContent, measure: Measure, width: float) -> list[str]:
+class ScopeLine(NamedTuple):
     """
-    The scope lines as drawn: each wrapped to the width, never shortened,
+    A scope line as drawn: its label in bold ('' on a line it wraps onto),
+    then its text.
+    """
+
+    lead: str
+    text: str
+
+
+def scope_lead(line: str) -> str:
+    """
+    The label a scope line leads with (SCOPE_LEADS), or '' for none.
+    """
+    return next((lead for lead in SCOPE_LEADS if line.startswith(f"{lead} ")), "")
+
+
+def wrapped_scope(
+    content: ReportContent, measure: Measure, width: float
+) -> list[ScopeLine]:
+    """
+    The scope lines as drawn: each its bold label, then its text wrapped to
+    the width (the first line the narrower by the label), never shortened,
     so that a Within line naming many values names every one.
     """
-    return [
-        line
-        for scope_line in content.scope_lines
-        for line in wrap_text(scope_line, measure, SCOPE_SIZE, width)
-    ]
+    wrapped: list[ScopeLine] = []
+    for line in content.scope_lines:
+        lead = scope_lead(line)
+        text = " ".join(line[len(lead) :].split())
+        room = width
+        if lead:
+            room -= measure(lead, SCOPE_SIZE, True) + measure(" ", SCOPE_SIZE, False)
+        first = wrap_text(text, measure, SCOPE_SIZE, room)[:1] or [""]
+        wrapped.append(ScopeLine(lead, first[0]))
+        rest = text[len(first[0]) :].strip()
+        wrapped.extend(
+            ScopeLine("", part) for part in wrap_text(rest, measure, SCOPE_SIZE, width)
+        )
+    return wrapped
 
 
 def top_height(first: bool, content: ReportContent, scope_lines: int) -> float:
@@ -602,22 +639,23 @@ def report_content(
         f" {window_time(str(document.get('until', '')))}"
     )
     scope_lines = [
-        f"Window: {window} · "
+        f"{WINDOW_LEAD} {window} · "
         + (f"Namespace: {namespace}" if namespace else "All namespaces"),
-        "Totalled by "
+        f"{TOTALLED_LEAD} "
         + ", ".join(headings[:key_columns])
         + (f" · sorted by {sort}" if sort else ""),
     ]
     if len(levels) > 1:
         scope_lines.append(
-            "Within: " + DRILL_SEPARATOR.join(level.description for level in levels[1:])
+            f"{WITHIN_LEAD} "
+            + DRILL_SEPARATOR.join(level.description for level in levels[1:])
         )
     if levels and levels[-1].match:
         scope_lines.append(
-            f"Where: {heading(levels[-1].by[0])} contains '{levels[-1].match}'"
+            f"{WHERE_LEAD} {heading(levels[-1].by[0])} contains '{levels[-1].match}'"
         )
     scope_lines.append(
-        f"Report fetched {window_time(str(document.get('fetched', '')))}"
+        f"{FETCHED_LEAD} {window_time(str(document.get('fetched', '')))}"
     )
     return ReportContent(
         title=REPORT_TITLE if cost else REPORT_TITLE_WITHOUT_COST,

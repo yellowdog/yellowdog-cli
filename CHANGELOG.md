@@ -8,6 +8,7 @@ The user-visible changes in each release of the YellowDog CLI, the newest first.
 
 - **The Usage Explorer's PDF report shows the total time in every status** in a tile beside the running time, and sets a long figure in smaller type, wrapping it if it still does not fit, rather than shortening it.
 - **The Usage Explorer's Total row is bold in every column**, not only its label.
+- **The PDF report's scope lines lead with their labels in bold** (**Window:**, **Totalled by**, **Within:**, **Where:**, **Report fetched**).
 - **The Usage Explorer's Namespace box is sized for a namespace** rather than stretched across the window; its list opens wide enough for the longest namespace, and **Estimated cost** and **Refresh**, renamed **Refresh Report**, sit at the right, beneath Kept Reports.
 - **A long breadcrumb no longer widens the Usage Explorer's window**: a long crumb is shortened, named whole in its tooltip, and where the trail has no room its middle levels gather behind **…**, whose menu goes back to them.
 - **The Usage Explorer drills into several rows together**: select them and right-click one for **Drill Into** or **Filter to** their values, shown as one crumb. The crumb names a few and counts the rest; its tooltip and the PDF report's **Within** line name every one, the PDF wrapping the line as long as it needs.

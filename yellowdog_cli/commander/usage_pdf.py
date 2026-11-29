@@ -60,6 +60,8 @@ YELLOW = "#FAB842"
 INK = "#222222"
 MUTED = "#666666"
 FAINT = "#888888"
+# The scope lines beneath the header
+SCOPE_COLOUR = "#555555"
 RULE_GREY = "#cccccc"
 TILE_BORDER = "#e2e2e2"
 ROW_SHADE = "#f7f7f5"
@@ -319,12 +321,27 @@ class _Drawing:
 
     def _scope(self, top: float) -> float:
         y = top
-        for line in wrapped_scope(self.content, self.measure, self.width):
+        for lead, text in wrapped_scope(self.content, self.measure, self.width):
+            x = self.left
+            if lead:
+                # The label bold, then the text after a space
+                self._text(
+                    QRectF(x, y, self.width, SCOPE_LINE_HEIGHT),
+                    lead,
+                    SCOPE_SIZE,
+                    SCOPE_COLOUR,
+                    bold=True,
+                    whole=True,
+                )
+                x += self.measure(lead, SCOPE_SIZE, True) + self.measure(
+                    " ", SCOPE_SIZE, False
+                )
             self._text(
-                QRectF(self.left, y, self.width, SCOPE_LINE_HEIGHT),
-                line,
+                QRectF(x, y, self.left + self.width - x, SCOPE_LINE_HEIGHT),
+                text,
                 SCOPE_SIZE,
-                "#555555",
+                SCOPE_COLOUR,
+                whole=True,
             )
             y += SCOPE_LINE_HEIGHT
         return y + SECTION_GAP
