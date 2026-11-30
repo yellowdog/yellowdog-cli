@@ -1809,6 +1809,8 @@ Prices are per hour, as the Platform reports them, in the currency it gives them
 
 #### Details
 
+**Prices for every region.** Some providers give one price for every region, shown with the region `N/A`; all of OCI's prices are given this way. With `--region`, `prices` and `instance-types --prices` include these for each type offered in the region that has no price of its own there, so `yd cloudinfo prices --provider oci --region uk-london-1` lists OCI's prices, each with the region `N/A`.
+
 **Spot prices.** `--prices` shows the region's lowest spot price for each instance type, with the sub-region it is found in. `yd usage --cost` prices spot time at the mean of the region's spot prices instead, since the usage report does not say which sub-region an Instance ran in, so its spot figures can be higher than those shown here.
 
 **Per vCPU and saving.** The per-vCPU prices are each price divided by the type's vCPUs. The spot saving is `1 − spot ÷ on-demand` as a percentage, negative where spot costs more. A per-vCPU price is blank where its price or the vCPU count is missing, and the saving where either price is missing or the on-demand price is 0; an item with a blank sorts after those with a value, with `--reverse` too, so `--sort saving --reverse` lists the biggest savings first.
@@ -2436,6 +2438,7 @@ A namespace given with `--namespace` that the Application may not read usage in 
 
 - Prices are today's Linux list prices, not those when the Instances ran.
 - A spot Instance is priced at the mean of its region's spot prices, since the report does not say which sub-region it ran in (`yd cloudinfo instance-types --prices` shows the lowest).
+- Where a provider gives one price for every region (region `N/A`, as all of OCI's are), it is the price in each region that has none of its own.
 - Discounts, savings plans, licences and disks are not included.
 - Only time in the running status is costed.
 

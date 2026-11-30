@@ -10,6 +10,9 @@ Covers:
     't3.*' never includes 't3a', a literal name is exact
   - the '--prices' join: on-demand and lowest spot price per type, the
     spot price's zone, a sub-region, Windows prices, missing prices
+  - a provider's prices for every region (region 'N/A', as OCI gives them)
+    found in a region that has none of its own, never in place of its own,
+    and only for a type offered there
   - sorting: each key, several keys in turn, '--reverse', values missing
     last both ways
   - PricedInstanceType's JSON record, and its per-vCPU prices and spot
@@ -28,7 +31,13 @@ from yellowdog_client.model import (
     UsageType,
 )
 
-from tests.cloud_info_fixtures import WAVELENGTH, FakeCloudInfo, last_search
+from tests.cloud_info_fixtures import (
+    OCI,
+    WAVELENGTH,
+    FakeCloudInfo,
+    _price,
+    last_search,
+)
 from yellowdog_cli.utils.cloud_info import (
     CloudInfoQuery,
     PricedInstanceType,
@@ -223,6 +232,56 @@ class TestPrices:
         # The service would drop the 'N/A' rows, so the zone is not sent
         assert last_search(fake.info.get_instance_type_prices).subRegion is None
 
+    def test_a_provider_priced_for_every_region_is_found_in_each(self, fake):
+        fake.with_oci()
+        found = prices(
+            fake.ctx, CloudInfoQuery(region="uk-london-1", providers=("oci",))
+        )
+        assert sorted((p.region, p.usageType.name, p.price.value) for p in found) == [
+            ("N/A", "ON_DEMAND", 0.03),
+            ("N/A", "SPOT", 0.015),
+        ]
+        searches = fake.info.get_instance_type_prices.call_args_list
+        assert [call.args[0].region for call in searches] == ["uk-london-1", "N/A"]
+
+    def test_a_regions_own_price_is_kept_over_one_for_every_region(self, fake):
+        # An 'N/A' price for a type and usage the region prices itself is
+        # left out; one for a usage it does not price is found
+        fake.with_oci(
+            [
+                _price("t3a.micro", UsageType.ON_DEMAND, 0.5, region="N/A"),
+                _price("t3a.micro", UsageType.SPOT, 0.004, region="N/A"),
+            ]
+        )
+        found = prices(
+            fake.ctx, CloudInfoQuery(region="eu-west-2", name_glob="t3a.micro")
+        )
+        assert sorted((p.region, p.usageType.name, p.price.value) for p in found) == [
+            ("N/A", "SPOT", 0.004),
+            ("eu-west-2", "ON_DEMAND", 0.0118),
+        ]
+
+    def test_a_price_for_every_region_is_not_found_where_the_type_is_not_offered(
+        self, fake
+    ):
+        fake.with_oci()
+        found = prices(
+            fake.ctx, CloudInfoQuery(region="eu-madrid-1", providers=("oci",))
+        )
+        assert found == []
+        search = last_search(fake.info.get_instance_types)
+        assert search.region == "eu-madrid-1"
+
+    def test_types_are_searched_only_for_prices_for_every_region(self, fake):
+        prices(fake.ctx, CloudInfoQuery(region="eu-west-2"))
+        fake.info.get_instance_types.assert_not_called()
+
+    def test_without_a_region_only_one_search_is_made(self, fake):
+        fake.with_oci()
+        found = prices(fake.ctx, CloudInfoQuery(name_glob="VM.*"))
+        assert {p.provider for p in found} == {OCI}
+        assert fake.info.get_instance_type_prices.call_count == 1
+
     def test_sorting_by_price_puts_a_missing_one_last(self, fake):
         query = CloudInfoQuery(region="eu-west-2", sort=("price",))
         assert [p.price.value for p in prices(fake.ctx, query)] == [
@@ -292,8 +351,20 @@ class TestJoin:
         assert (_value(t3.on_demand), _value(t3.spot)) == (0.376, 0.09)
 
     def test_one_price_search_covers_every_type(self, fake):
+        # The region's, and the one for prices given for every region
         _priced(fake)
-        assert fake.info.get_instance_type_prices.call_count == 1
+        searches = fake.info.get_instance_type_prices.call_args_list
+        assert [call.args[0].region for call in searches] == ["eu-west-2", "N/A"]
+
+    def test_a_type_priced_for_every_region_has_those_prices(self, fake):
+        fake.with_oci()
+        found = instance_types_with_prices(
+            fake.ctx, CloudInfoQuery(region="uk-london-1", providers=("oci",))
+        )
+        (e2,) = found
+        assert (_value(e2.on_demand), _value(e2.spot)) == (0.03, 0.015)
+        # The types listed are those offered: no second search for them
+        assert fake.info.get_instance_types.call_count == 1
 
     def test_sorting_by_spot_puts_types_without_one_last(self, fake):
         found = instance_types_with_prices(

@@ -12,8 +12,13 @@ These changes alter what an existing script or configuration will see:
 
 ### yd usage
 
+- **`--cost` prices OCI Instances.** OCI's list prices are given once for every region (region `N/A`), and are now used for each region that has no price of its own, rather than leaving the Instances unpriced.
 - **Where no region's list prices can be read, `--cost` warns once**, with the reason they share, rather than once per region.
 - **`--columns <column>[,...]` chooses the figure columns the table and `--csv` show** (`instances`, the statuses, `total`, `cost`, `share`), in their fixed order.
+
+### yd cloudinfo
+
+- **`--region` finds a provider's prices given for every region** (region `N/A`, as all of OCI's are), in `prices` and in `instance-types --prices`, for each type offered in the region that has no price of its own there, rather than none: `yd cloudinfo prices --provider oci --region uk-london-1` lists OCI's prices.
 
 ### Commander
 

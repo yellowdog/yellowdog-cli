@@ -2,6 +2,9 @@
 yd-cloud-info as a library: the Platform's Cloud Info service (regions,
 sub-regions, instance types and their prices) searched, filtered exactly and
 sorted, and the '--prices' join of instance types to a region's prices.
+A price the service gives for every region at once (region 'N/A', as all of
+OCI's are) is a region's price wherever the region has none of its own and
+the type is offered there.
 
 Every text filter the service offers matches substrings ('eu-west-2' finds
 'eu-west-2-wl1-lon1', 't3' finds 't3a.micro') and none takes a glob, so what
@@ -43,7 +46,11 @@ from yellowdog_cli.utils.entity_names import (
     CI_SUB_REGIONS,
 )
 from yellowdog_cli.utils.glob_utils import glob_search_prefix
-from yellowdog_cli.utils.settings import CLOUD_INFO_NO_SUB_REGION, MIB_PER_GIB
+from yellowdog_cli.utils.settings import (
+    CLOUD_INFO_NO_REGION,
+    CLOUD_INFO_NO_SUB_REGION,
+    MIB_PER_GIB,
+)
 
 if TYPE_CHECKING:
     from yellowdog_cli.utils.context import RunContext
@@ -394,12 +401,15 @@ def instance_types(ctx: RunContext, query: CloudInfoQuery) -> list[InstanceType]
 
 
 def _price_kept(
-    price: InstanceTypePrice, query: CloudInfoQuery, usage: UsageType | None
+    price: InstanceTypePrice,
+    query: CloudInfoQuery,
+    usage: UsageType | None,
+    region: str | None,
 ) -> bool:
     return (
         _provider_kept(price, query)
         and _name_kept(price.instanceType, query)
-        and (query.region is None or price.region == query.region)
+        and (region is None or price.region == region)
         and (
             query.sub_region is None
             or price.subRegion in (query.sub_region, CLOUD_INFO_NO_SUB_REGION)
@@ -409,24 +419,82 @@ def _price_kept(
     )
 
 
-def prices(ctx: RunContext, query: CloudInfoQuery) -> list[InstanceTypePrice]:
+def _price_kind(price: InstanceTypePrice) -> tuple[str, str, str]:
     """
-    The prices the query names, for its OS licence. With a sub-region, that
-    sub-region's prices and the region's on-demand prices, which the service
-    gives for the whole region (sub-region 'N/A'): so the sub-region is not
-    sent, since the service would drop those.
+    What a price is for, wherever it applies: provider, type and usage.
     """
-    usage = _usage(query)
+    return (
+        _provider_name(price),
+        price.instanceType or "",
+        _enum_name(price.usageType),
+    )
+
+
+def _searched_prices(
+    ctx: RunContext, query: CloudInfoQuery, usage: UsageType | None, region: str | None
+) -> list[InstanceTypePrice]:
+    """
+    The prices the query names in this region (any, for None).
+    """
     found = ctx.client.cloud_info_client.get_instance_type_prices(
         InstanceTypePriceSearch(
             providers=_providers(query),
-            region=query.region,
+            region=region,
             instanceType=_name_hint(query),
             usageTypes=None if usage is None else [usage],
             operatingSystemLicences=[_os_licence(query)],
         )
     ).list_all()
-    kept = [price for price in found if _price_kept(price, query, usage)]
+    return [price for price in found if _price_kept(price, query, usage, region)]
+
+
+def prices(ctx: RunContext, query: CloudInfoQuery) -> list[InstanceTypePrice]:
+    """
+    The prices the query names, for its OS licence. With a sub-region, that
+    sub-region's prices and the region's on-demand prices, which the service
+    gives for the whole region (sub-region 'N/A'): so the sub-region is not
+    sent, since the service would drop those. With a region, the prices given
+    for every region (region 'N/A') too, from a second search, for each type
+    offered in the region and usage the region has no price of its own for.
+    """
+    return _prices(ctx, query, None)
+
+
+def _prices(
+    ctx: RunContext, query: CloudInfoQuery, offered: set[tuple[str, str]] | None
+) -> list[InstanceTypePrice]:
+    """
+    prices(), the types offered in the region given as (provider, name) where
+    the caller has them, else searched for if a price for every region needs
+    them.
+    """
+    usage = _usage(query)
+    kept = _searched_prices(ctx, query, usage, query.region)
+    if query.region is not None and query.region != CLOUD_INFO_NO_REGION:
+        own = {_price_kind(price) for price in kept}
+        everywhere = [
+            price
+            for price in _searched_prices(ctx, query, usage, CLOUD_INFO_NO_REGION)
+            if _price_kind(price) not in own
+        ]
+        if everywhere and offered is None:
+            offered = {
+                (_provider_name(instance_type), instance_type.name or "")
+                for instance_type in instance_types(
+                    ctx,
+                    CloudInfoQuery(
+                        providers=query.providers,
+                        region=query.region,
+                        name_glob=query.name_glob,
+                    ),
+                )
+            }
+        kept += [
+            price
+            for price in everywhere
+            if offered is not None
+            and (_provider_name(price), price.instanceType or "") in offered
+        ]
     return _ordered(kept, _PRICE_SORTS, query, _price_tie)
 
 
@@ -459,7 +527,11 @@ def instance_types_with_prices(
     """
     by_name = replace(query, sort=("name",), reverse=False)
     types = instance_types(ctx, by_name)
-    rows = prices(ctx, replace(by_name, usage=None))
+    rows = _prices(
+        ctx,
+        replace(by_name, usage=None),
+        {(_provider_name(t), t.name or "") for t in types},
+    )
     on_demand = _cheapest(rows, UsageType.ON_DEMAND)
     spot = _cheapest(rows, UsageType.SPOT)
 

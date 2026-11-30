@@ -1989,7 +1989,8 @@ class TestCost:
         full, _ = self._costed(platform, by=("instance-id",))
         assert usage_cost.cost_text(full["i-4"]) == "0.01"
 
-    def test_one_search_per_place_counted(self, platform):
+    def test_one_search_per_place_counted_and_one_per_provider(self, platform):
+        # The place's own prices, then the provider's for every region
         ctx = _ctx()
         search = _priced(ctx, PRICES)
         report = _report(ctx)
@@ -2001,11 +2002,70 @@ class TestCost:
             report, usage_report.filter_of([("provider", "oci")])
         )
         usage_cost.list_prices(ctx, places)
-        (call,) = search.call_args_list
-        sent = call.args[0]
-        assert [p.name for p in sent.providers] == ["AWS"]
-        assert sent.region == "eu-west-2"
-        assert [o.name for o in sent.operatingSystemLicences] == ["NONE"]
+        sent = [call.args[0] for call in search.call_args_list]
+        assert [s.region for s in sent] == ["eu-west-2", "N/A"]
+        for one in sent:
+            assert [p.name for p in one.providers] == ["AWS"]
+            assert [o.name for o in one.operatingSystemLicences] == ["NONE"]
+
+    def test_prices_for_every_region_price_each_region(self, platform):
+        # OCI's prices are the same everywhere, given once as region 'N/A'
+        ctx = _ctx()
+        search = _priced(
+            ctx,
+            [
+                _price(
+                    "VM.Standard.E2.1", "ON_DEMAND", 0.03, provider="OCI", region="N/A"
+                ),
+                _price("VM.Standard.E2.1", "SPOT", 0.015, provider="OCI", region="N/A"),
+            ],
+        )
+        found = usage_cost.list_prices(
+            ctx, {("OCI", "uk-london-1"), ("OCI", "us-ashburn-1")}
+        )
+        assert found.prices == {
+            ("OCI", region, "VM.Standard.E2.1", pricing): price
+            for region in ("uk-london-1", "us-ashburn-1")
+            for pricing, price in (("on-demand", 0.03), ("spot", 0.015))
+        }
+        # One search for the prices for every region, however many regions
+        assert [c.args[0].region for c in search.call_args_list] == [
+            "uk-london-1",
+            "N/A",
+            "us-ashburn-1",
+        ]
+
+    def test_a_regions_own_price_wins_over_one_for_every_region(self, platform):
+        ctx = _ctx()
+        _priced(
+            ctx,
+            [
+                _price("t2.small", "ON_DEMAND", 0.04),
+                _price("t2.small", "ON_DEMAND", 0.5, region="N/A"),
+                _price("t3a.small", "SPOT", 0.01, region="N/A"),
+            ],
+        )
+        found = usage_cost.list_prices(ctx, {("AWS", "eu-west-2")})
+        assert found.prices == {
+            ("AWS", "eu-west-2", "t2.small", "on-demand"): 0.04,
+            ("AWS", "eu-west-2", "t3a.small", "spot"): 0.01,
+        }
+
+    def test_a_failed_search_for_every_region_leaves_the_place_unreadable(
+        self, platform
+    ):
+        ctx = _ctx()
+        search = ctx.client.cloud_info_client.get_instance_type_prices
+        search.return_value.list_all.side_effect = [
+            PRICES,
+            HTTPError(response=SimpleNamespace(status_code=500)),
+        ]
+        assert usage_cost.list_prices(ctx, {("AWS", "eu-west-2")}) == (
+            usage_cost.Prices(
+                unreadable=[("AWS", "eu-west-2")],
+                reasons={("AWS", "eu-west-2"): "HTTPError"},
+            )
+        )
 
     def test_an_unknown_provider_is_not_searched(self, platform):
         ctx = _ctx()
@@ -2054,6 +2114,7 @@ class TestCost:
                     region="northeurope",
                 )
             ],
+            [],  # Azure's prices for every region: none
         ]
         found = usage_cost.list_prices(
             ctx, {("AWS", "eu-west-2"), ("AZURE", "northeurope")}
@@ -2655,8 +2716,9 @@ class TestPriceFetchIsSaid:
 
 class TestKeptPrices:
     def test_prices_are_kept_and_reused(self, platform, capsys):
+        # The region's prices and AWS's for every region
         _, _, first = _show_priced(capsys, usage_cost=True)
-        assert first.call_count == 1
+        assert first.call_count == 2
         out, _, second = _show_priced(capsys, usage_cost=True)
         second.assert_not_called()
         assert "Reusing list prices for 1 region (AWS eu-west-2)" in out
@@ -2666,7 +2728,7 @@ class TestKeptPrices:
     def test_refresh_fetches_prices_again(self, platform, capsys):
         _show_priced(capsys, usage_cost=True)
         out, _, again = _show_priced(capsys, usage_cost=True, usage_refresh=True)
-        assert again.call_count == 1
+        assert again.call_count == 2
         assert "Fetching list prices for 1 region" in out
 
     def test_kept_prices_last_24_hours(self, platform):
@@ -2687,7 +2749,7 @@ class TestKeptPrices:
         failed = HTTPError(response=SimpleNamespace(status_code=500))
         _show_priced(capsys, failed, usage_cost=True)
         _, _, again = _show_priced(capsys, usage_cost=True)
-        assert again.call_count == 1
+        assert again.call_count == 2
 
     def test_a_place_with_no_prices_is_kept(self, platform, capsys):
         # A region the Platform has no prices for is asked about once a day
