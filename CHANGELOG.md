@@ -16,6 +16,7 @@ These changes alter what an existing script or configuration will see:
 
 ### Commander
 
+- **The PDF report's Within line names each key with its values** (`Within: Namespace team-render › Compute Requirement render-nightly`), not the values alone.
 - **The Usage Explorer's command line prints the table it shows**: it carries `--columns` where the columns shown are not `yd usage`'s default, and changes as columns are hidden or shown. The last column shown cannot be hidden.
 
 ## 15.25.0 — 2026-11-30

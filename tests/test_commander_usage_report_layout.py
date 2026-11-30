@@ -342,7 +342,7 @@ def test_scope_lines():
     assert made().scope_lines == [
         "Window: 2026-10-01 00:00 → 2026-11-01 00:00 UTC · Namespace: team-render",
         "Totalled by Compute Requirement",
-        "Within: team-render",
+        "Within: Namespace team-render",
         "Report fetched 2026-11-01 09:30 UTC",
     ]
     top = made(document=OCTOBER, levels=(TOP,))
@@ -567,7 +567,7 @@ def test_within_names_every_value_drilled_into():
         full_label="team-a, team-b, team-c, team-d",
     )
     report = made(levels=(TOP, level))
-    assert "Within: team-a, team-b, team-c, team-d" in report.scope_lines
+    assert "Within: Namespace team-a, team-b, team-c, team-d" in report.scope_lines
 
 
 def test_a_long_scope_line_is_wrapped_never_shortened():
@@ -604,7 +604,7 @@ def test_each_scope_line_leads_with_its_label():
         "Within:",
         "Report fetched",
     ]
-    assert lines[2].text == "team-render"
+    assert lines[2].text == "Namespace team-render"
 
 
 def test_a_scope_lines_continuation_has_no_lead():
@@ -672,3 +672,31 @@ def test_a_status_counted_alone_is_one_time_tile():
         ("Pending time", "3:00"),
     ]
     assert "Counting: pending time" in report.scope_lines
+
+
+def test_within_names_each_key_of_a_level_drilled_into():
+    from yellowdog_cli.commander.usage_views import drill
+
+    top = [Level(("namespace", "pricing"))]
+    deeper = drill(top, {"namespace": "team-render", "pricing": "spot"})
+    assert deeper is not None
+    deeper = drill(deeper, {"cr": "render-nightly"})
+    assert deeper is not None
+    report = made(levels=tuple(deeper))
+    within = next(line for line in report.scope_lines if line.startswith("Within"))
+    assert within == (
+        "Within: Namespace team-render · Pricing spot"
+        " \u203a Compute Requirement render-nightly"
+    )
+
+
+def test_within_names_a_creator_by_its_key_not_its_id():
+    from yellowdog_cli.commander.usage_views import drill
+
+    levels = drill(
+        [Level(("creator",))],
+        {"creator": "render-farm (Application)", "creatorId": "ydid:app:1"},
+    )
+    assert levels is not None
+    report = made(levels=tuple(levels))
+    assert "Within: Creator render-farm (Application)" in report.scope_lines

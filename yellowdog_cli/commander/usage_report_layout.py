@@ -15,6 +15,7 @@ from typing import NamedTuple
 
 from yellowdog_cli.commander.elision import elide_middle
 from yellowdog_cli.commander.usage_views import (
+    KEY_VALUE_SEPARATOR,
     USAGE_STATUSES,
     Level,
     heading,
@@ -725,7 +726,7 @@ def report_content(
     if len(levels) > 1:
         scope_lines.append(
             f"{WITHIN_LEAD} "
-            + DRILL_SEPARATOR.join(level.description for level in levels[1:])
+            + DRILL_SEPARATOR.join(within_text(level) for level in levels[1:])
         )
     if levels and levels[-1].match:
         scope_lines.append(
@@ -821,6 +822,26 @@ def _cost_tile(document: dict, by_name: dict[str, str]) -> Tile:
     figure = by_name.get("Est. cost", "0.00")
     value = f"${figure}" if currency == "USD" else f"{figure} {currency}"
     return Tile("Estimated cost", value, f"{currency}, list prices")
+
+
+def within_text(level: Level) -> str:
+    """
+    A level as the Within line names it: each key it is filtered on, by its
+    heading, with its values ('Namespace team-render · Pricing spot'), a
+    creator named for its key though its filter is its ID; the description
+    alone where its keys and values do not pair.
+    """
+    keys: list[str] = []
+    for key, _ in level.filters:
+        named = "creator" if key == "creator-id" else key
+        if named not in keys:
+            keys.append(named)
+    values = level.description.split(KEY_VALUE_SEPARATOR)
+    if len(values) != len(keys):
+        return level.description
+    return KEY_VALUE_SEPARATOR.join(
+        f"{heading(key)} {value}" for key, value in zip(keys, values, strict=True)
+    )
 
 
 def counted_statuses(document: dict) -> list[str]:
