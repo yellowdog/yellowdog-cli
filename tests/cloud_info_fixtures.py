@@ -3,7 +3,8 @@ Fixtures for the yd-cloud-info tests: Cloud Info service results shaped as
 the live service returned them on 2026-10-07 (a Wavelength zone named after
 its region, 't3' and 't3a' types, on-demand prices for the whole region as
 'N/A', spot prices per zone, a Windows price, a type with no prices and a
-price with no value), and a fake client that returns all of them whatever
+price with no value), OCI's, whose prices are the same in every region and
+given once, in the region 'N/A' (live on 2026-11-30), and a fake client that returns all of them whatever
 it is asked, as a service whose filters only ever narrow would at worst.
 """
 
@@ -29,6 +30,7 @@ from yellowdog_cli.utils.context import RunContext
 
 AWS = CloudProvider.AWS
 AZURE = CloudProvider.AZURE
+OCI = CloudProvider.OCI
 X86 = ProcessorArchitecture.X86_64
 ARM = ProcessorArchitecture.ARM64
 OD = UsageType.ON_DEMAND
@@ -109,9 +111,10 @@ def _price(
     region: str = "eu-west-2",
     sub_region: str = "N/A",
     os_licence: OperatingSystemLicence = NONE,
+    provider: CloudProvider = AWS,
 ) -> InstanceTypePrice:
     return InstanceTypePrice(
-        provider=AWS,
+        provider=provider,
         region=region,
         subRegion=sub_region,
         instanceType=instance_type,
@@ -138,6 +141,17 @@ PRICES = [
 ]
 
 
+# An OCI type, offered in one region, and its prices, which the service gives
+# for every region at once
+OCI_TYPE = _type(
+    "VM.Standard.E2.1", 2, 8192, provider=OCI, regions={"uk-london-1": ["AD-1"]}
+)
+OCI_PRICES = [
+    _price("VM.Standard.E2.1", OD, 0.03, region="N/A", provider=OCI),
+    _price("VM.Standard.E2.1", SPOT, 0.015, region="N/A", provider=OCI),
+]
+
+
 class FakeCloudInfo:
     """
     A Platform client whose cloud_info_client returns every fixture for
@@ -155,6 +169,15 @@ class FakeCloudInfo:
             args=SimpleNamespace(),  # type: ignore[arg-type]
             config=SimpleNamespace(),  # type: ignore[arg-type]
             client=client,
+        )
+
+    def with_oci(self, prices: list[InstanceTypePrice] | None = None) -> None:
+        """
+        Add the OCI type and its prices (or these) to what every search returns.
+        """
+        self.info.get_instance_types.side_effect = self._search([*TYPES, OCI_TYPE])
+        self.info.get_instance_type_prices.side_effect = self._search(
+            [*PRICES, *(OCI_PRICES if prices is None else prices)]
         )
 
     @staticmethod

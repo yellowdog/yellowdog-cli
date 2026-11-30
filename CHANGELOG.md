@@ -2,6 +2,30 @@
 
 The user-visible changes in each release of the YellowDog CLI, the newest first. Releases up to v13.1.0 are not recorded here.
 
+## 15.26.0 — 2026-11-30
+
+### Upgrading
+
+These changes alter what an existing script or configuration will see:
+
+- **`yd usage`'s table ends with a Total row**, and the line beneath it is the row count alone (`7 rows`, `5 of 872 rows`), as the Usage Explorer shows them; the summary line's figures are in the Total row. Totalled by `instance-id`, the table has no Instances column, each row being one Instance.
+
+### yd usage
+
+- **`--cost` prices OCI Instances.** OCI's list prices are given once for every region (region `N/A`), and are now used for each region that has no price of its own, rather than leaving the Instances unpriced.
+- **Where no region's list prices can be read, `--cost` warns once**, with the reason they share, rather than once per region.
+- **`--columns <column>[,...]` chooses the figure columns the table and `--csv` show** (`instances`, the statuses, `total`, `cost`, `share`), in their fixed order.
+
+### yd cloudinfo
+
+- **`--region` finds a provider's prices given for every region** (region `N/A`, as all of OCI's are), in `prices` and in `instance-types --prices`, for each type offered in the region that has no price of its own there, rather than none: `yd cloudinfo prices --provider oci --region uk-london-1` lists OCI's prices.
+
+### Commander
+
+- **The Usage Explorer says its prices are today's**, not those when the Instances ran, in the cost's tooltip and the PDF report's footnote and cost tile; a cost with nothing priced shows on the PDF as **Not estimated**, with why, rather than `$-`.
+- **The PDF report's Within line names each key with its values** (`Within: Namespace team-render › Compute Requirement render-nightly`), not the values alone.
+- **The Usage Explorer's command line prints the table it shows**: it carries `--columns` where the columns shown are not `yd usage`'s default, and changes as columns are hidden or shown. The last column shown cannot be hidden.
+
 ## 15.25.0 — 2026-11-30
 
 ### Upgrading

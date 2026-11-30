@@ -342,7 +342,7 @@ def test_scope_lines():
     assert made().scope_lines == [
         "Window: 2026-10-01 00:00 → 2026-11-01 00:00 UTC · Namespace: team-render",
         "Totalled by Compute Requirement",
-        "Within: team-render",
+        "Within: Namespace team-render",
         "Report fetched 2026-11-01 09:30 UTC",
     ]
     top = made(document=OCTOBER, levels=(TOP,))
@@ -403,7 +403,7 @@ def test_tiles_with_cost_copy_the_total_row():
         Tile("Instances", "43", "in 4 rows"),
         Tile("Running time", "254:06", "hours:minutes"),
         Tile("Total time", "270:48", "hours:minutes, all statuses"),
-        Tile("Estimated cost", "$1,238.47+", "USD, list prices"),
+        Tile("Estimated cost", "$1,238.47+", "USD, today's list prices"),
     ]
     assert made().caveat == COST_CAVEAT
     assert made().title == "Compute Usage and Cost"
@@ -567,7 +567,7 @@ def test_within_names_every_value_drilled_into():
         full_label="team-a, team-b, team-c, team-d",
     )
     report = made(levels=(TOP, level))
-    assert "Within: team-a, team-b, team-c, team-d" in report.scope_lines
+    assert "Within: Namespace team-a, team-b, team-c, team-d" in report.scope_lines
 
 
 def test_a_long_scope_line_is_wrapped_never_shortened():
@@ -604,7 +604,7 @@ def test_each_scope_line_leads_with_its_label():
         "Within:",
         "Report fetched",
     ]
-    assert lines[2].text == "team-render"
+    assert lines[2].text == "Namespace team-render"
 
 
 def test_a_scope_lines_continuation_has_no_lead():
@@ -672,3 +672,56 @@ def test_a_status_counted_alone_is_one_time_tile():
         ("Pending time", "3:00"),
     ]
     assert "Counting: pending time" in report.scope_lines
+
+
+def test_within_names_each_key_of_a_level_drilled_into():
+    from yellowdog_cli.commander.usage_views import drill
+
+    top = [Level(("namespace", "pricing"))]
+    deeper = drill(top, {"namespace": "team-render", "pricing": "spot"})
+    assert deeper is not None
+    deeper = drill(deeper, {"cr": "render-nightly"})
+    assert deeper is not None
+    report = made(levels=tuple(deeper))
+    within = next(line for line in report.scope_lines if line.startswith("Within"))
+    assert within == (
+        "Within: Namespace team-render · Pricing spot"
+        " \u203a Compute Requirement render-nightly"
+    )
+
+
+def test_within_names_a_creator_by_its_key_not_its_id():
+    from yellowdog_cli.commander.usage_views import drill
+
+    levels = drill(
+        [Level(("creator",))],
+        {"creator": "render-farm (Application)", "creatorId": "ydid:app:1"},
+    )
+    assert levels is not None
+    report = made(levels=tuple(levels))
+    assert "Within: Creator render-farm (Application)" in report.scope_lines
+
+
+def test_the_cost_is_said_to_be_at_todays_prices():
+    assert "not those when the Instances ran" in COST_CAVEAT
+    assert tile(made(), "Estimated cost").note == "USD, today's list prices"
+
+
+@pytest.mark.parametrize(
+    "document, note",
+    [
+        ({"pricesRefused": True}, "This Application may not read cloud prices"),
+        (
+            {"unreadablePrices": [{"provider": "AWS", "region": "eu-west-2"}]},
+            "List prices could not be read",
+        ),
+        ({}, "No list price for its running time"),
+    ],
+)
+def test_a_cost_with_nothing_priced_is_not_estimated(document, note):
+    total = [*CR_TOTAL[:-1], "-"]
+    report = made(
+        document=dict(OCTOBER, namespace="team-render", **document), total=total
+    )
+    cost = tile(report, "Estimated cost")
+    assert (cost.value, cost.note) == ("Not estimated", note)

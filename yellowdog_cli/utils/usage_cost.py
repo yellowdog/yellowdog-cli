@@ -1,9 +1,12 @@
 """
 yd usage's '--cost': an estimate of what each group's running time cost at
 list prices, from the Platform's Cloud Info price search (one search per
-provider and region counted). An on-demand Instance is priced at its
-instance type's on-demand price, a spot Instance at the mean of the region's
-spot prices for it, since the usage report names no sub-region; the prices
+provider and region counted, and one per provider for the prices it gives
+for every region at once, region 'N/A', as all of OCI's are, which price a
+type in a region that has no price of its own for it). An on-demand Instance
+is priced at its instance type's on-demand price, a spot Instance at the mean
+of the region's spot prices for it, since the usage report names no
+sub-region; the prices
 are per hour, for Linux (the report names no operating system), and only in
 US dollars. An Instance with no such price is left out of its group's cost
 and noted with its running time; one with no running time costs nothing,
@@ -23,6 +26,7 @@ from yellowdog_cli.utils.completion_cache import cache_key, read, write
 from yellowdog_cli.utils.context import RunContext
 from yellowdog_cli.utils.exit_codes import SESSION_FAILURES, ExitCode, classify
 from yellowdog_cli.utils.limits import USAGE_PRICES_KEPT_SECONDS
+from yellowdog_cli.utils.settings import CLOUD_INFO_NO_REGION
 from yellowdog_cli.utils.usage_text import cost_text_of
 
 if TYPE_CHECKING:
@@ -38,6 +42,9 @@ COST_CURRENCY = "USD"
 
 _SECONDS_PER_HOUR = 3600
 
+# What a price is for in one region: (instance type, pricing)
+_TypePricing = tuple[str, str]
+
 # What a price is for: (provider, region, instance type, pricing), the
 # provider as the report names it ('AWS') and the pricing as yd usage's
 # 'pricing' key gives it ('on-demand', 'spot')
@@ -47,51 +54,53 @@ _ON_DEMAND = "on-demand"
 _SPOT = "spot"
 
 
+# The longest a failed price search's reason is said
+_REASON_CHARS = 100
+
+
 @dataclass
 class Prices:
     """
     What list_prices() found: the prices, the places whose prices could not
-    be read, in order, and whether that was because the Application may not
-    read cloud prices at all.
+    be read, in order, with why (the failure's first line), and whether that
+    was because the Application may not read cloud prices at all.
     """
 
     prices: dict[PriceKey, float] = field(default_factory=dict)
     unreadable: list[tuple[str, str]] = field(default_factory=list)
     refused: bool = False
+    reasons: dict[tuple[str, str], str] = field(default_factory=dict)
 
 
 def list_prices(ctx: RunContext, places: set[tuple[str, str]]) -> Prices:
     """
     The hourly list prices in US dollars for every instance type in each
     (provider, region), one search per place, the provider as the report
-    names it. A place whose search fails is unreadable, its Instances
-    unpriced, as are those of a provider the SDK does not know, which is not
-    searched; the other places are still priced. A refusal for permission
-    stops the searches, every place left unread, since the rest would be
-    refused too. An authentication or connection failure is raised as itself.
+    names it, and one per provider for its prices for every region, which
+    price a type the region gives no price of its own for. A place whose
+    searches fail is unreadable, its Instances unpriced, as are those of a
+    provider the SDK does not know, which is not searched; the other places
+    are still priced. A refusal for permission stops the searches, every
+    place left unread, since the rest would be refused too. An authentication
+    or connection failure is raised as itself.
     """
-    from yellowdog_client.model import (
-        CloudProvider,
-        InstanceTypePriceSearch,
-        OperatingSystemLicence,
-        UsageType,
-    )
+    from yellowdog_client.model import CloudProvider
 
     prices: dict[PriceKey, float] = {}
     unreadable: list[tuple[str, str]] = []
+    reasons: dict[tuple[str, str], str] = {}
+    everywhere: dict[str, dict[_TypePricing, float]] = {}
     ordered = sorted(places)
     for index, (provider, region) in enumerate(ordered):
         if provider not in CloudProvider.__members__:
             _LOG.debug("no price search for provider %r", provider)
             continue
         try:
-            rows = ctx.client.cloud_info_client.get_instance_type_prices(
-                InstanceTypePriceSearch(
-                    providers=[CloudProvider[provider]],
-                    region=region,
-                    operatingSystemLicences=[OperatingSystemLicence.NONE],
+            own = _region_prices(ctx, provider, region)
+            if provider not in everywhere:
+                everywhere[provider] = _region_prices(
+                    ctx, provider, CLOUD_INFO_NO_REGION
                 )
-            ).list_all()
         except Exception as e:
             code = classify(e)
             if code in SESSION_FAILURES:
@@ -100,36 +109,71 @@ def list_prices(ctx: RunContext, places: set[tuple[str, str]]) -> Prices:
             if code is ExitCode.PERMISSION:
                 return Prices(unreadable=unreadable + ordered[index:], refused=True)
             unreadable.append((provider, region))
+            reasons[(provider, region)] = _failure_text(e)
             continue
-        on_demand: dict[PriceKey, float] = {}
-        spot: dict[PriceKey, list[float]] = defaultdict(list)
-        for row in rows:
-            price = row.price
-            if (
-                # The search matches the region as a substring ('eu-west-2'
-                # finds 'eu-west-2-wl1-lon1'), and the licence is checked as
-                # cloud_info._price_kept() checks it
-                row.region != region
-                or row.operatingSystemLicence is not OperatingSystemLicence.NONE
-                or price is None
-                or price.value is None
-                or price.currency is None
-                or price.currency.name != COST_CURRENCY
-                or not row.instanceType
-            ):
-                continue
-            if row.usageType is UsageType.ON_DEMAND:
-                on_demand[(provider, region, row.instanceType, _ON_DEMAND)] = (
-                    price.value
-                )
-            elif row.usageType is UsageType.SPOT:
-                spot[(provider, region, row.instanceType, _SPOT)].append(price.value)
-        _LOG.debug("searched the prices in %s %s: %d rows", provider, region, len(rows))
-        found = dict(on_demand)
-        found.update({key: sum(values) / len(values) for key, values in spot.items()})
+        found: dict[PriceKey, float] = {
+            (provider, region, *kind): price
+            for kind, price in {**everywhere[provider], **own}.items()
+        }
         _keep(ctx, (provider, region), found)
         prices.update(found)
-    return Prices(prices, unreadable)
+    return Prices(prices, unreadable, reasons=reasons)
+
+
+def _region_prices(
+    ctx: RunContext, provider: str, region: str
+) -> dict[_TypePricing, float]:
+    """
+    A region's Linux prices in US dollars, by instance type and pricing: the
+    on-demand price, and the mean of the spot prices.
+    """
+    from yellowdog_client.model import (
+        CloudProvider,
+        InstanceTypePriceSearch,
+        OperatingSystemLicence,
+        UsageType,
+    )
+
+    rows = ctx.client.cloud_info_client.get_instance_type_prices(
+        InstanceTypePriceSearch(
+            providers=[CloudProvider[provider]],
+            region=region,
+            operatingSystemLicences=[OperatingSystemLicence.NONE],
+        )
+    ).list_all()
+    on_demand: dict[_TypePricing, float] = {}
+    spot: dict[_TypePricing, list[float]] = defaultdict(list)
+    for row in rows:
+        price = row.price
+        if (
+            # The search matches the region as a substring ('eu-west-2'
+            # finds 'eu-west-2-wl1-lon1'), and the licence is checked as
+            # cloud_info._price_kept() checks it
+            row.region != region
+            or row.operatingSystemLicence is not OperatingSystemLicence.NONE
+            or price is None
+            or price.value is None
+            or price.currency is None
+            or price.currency.name != COST_CURRENCY
+            or not row.instanceType
+        ):
+            continue
+        if row.usageType is UsageType.ON_DEMAND:
+            on_demand[(row.instanceType, _ON_DEMAND)] = price.value
+        elif row.usageType is UsageType.SPOT:
+            spot[(row.instanceType, _SPOT)].append(price.value)
+    _LOG.debug("searched the prices in %s %s: %d rows", provider, region, len(rows))
+    found = dict(on_demand)
+    found.update({key: sum(values) / len(values) for key, values in spot.items()})
+    return found
+
+
+def _failure_text(error: BaseException) -> str:
+    """
+    A failed search's first line, shortened, as a warning says why.
+    """
+    text = (str(error).strip().splitlines() or [""])[0] or type(error).__name__
+    return text if len(text) <= _REASON_CHARS else text[: _REASON_CHARS - 1] + "…"
 
 
 def _cache_key(ctx: RunContext, place: tuple[str, str]) -> str:

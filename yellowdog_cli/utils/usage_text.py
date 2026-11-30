@@ -109,3 +109,41 @@ def share_text_of(share: float | None) -> str:
     share, or nothing priced).
     """
     return f"{share * 100:.1f}%" if isinstance(share, int | float) else "-"
+
+
+# Every figure column, in the order shown by yd usage and the Usage Explorer
+FIGURE_COLUMNS: tuple[str, ...] = (
+    "instances",
+    *SHOWN_STATUS_ORDER,
+    "total",
+    "cost",
+    "share",
+)
+
+
+def default_columns(
+    cost: bool, statuses: tuple[str, ...] | None, instance_level: bool
+) -> list[str]:
+    """
+    The figure columns yd usage's table shows without '--columns', which
+    the Usage Explorer adds to the command line it shows only where its own
+    differ: the Instances (none where each row is one, totalled by Instance
+    ID), running and stopped, or every status '--status' gives (none for one
+    counted alone, which is the total), the total, the cost with '--cost',
+    and the share.
+    """
+    if statuses:
+        shown = (
+            [s for s in SHOWN_STATUS_ORDER if s in statuses]
+            if len(statuses) > 1
+            else []
+        )
+    else:
+        shown = ["running", "stopped"]
+    return (
+        ([] if instance_level else ["instances"])
+        + shown
+        + ["total"]
+        + (["cost"] if cost else [])
+        + ["share"]
+    )

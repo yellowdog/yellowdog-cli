@@ -3832,6 +3832,63 @@ def usage_statuses(value: str) -> tuple[str, ...]:
     return statuses
 
 
+# The figure columns yd-usage's table and --csv may show ('--columns'), in the
+# order they are shown, the Usage Explorer's (a test holds the two together)
+USAGE_COLUMNS: tuple[str, ...] = (
+    "instances",
+    "running",
+    "stopped",
+    "pending",
+    "stopping",
+    "terminating",
+    "unknown",
+    "total",
+    "cost",
+    "share",
+)
+
+
+def usage_columns(value: str) -> tuple[str, ...]:
+    """
+    A '--columns' value: one figure column, or several separated by commas,
+    each one of USAGE_COLUMNS and none given twice.
+    """
+    columns = tuple(column.strip().lower() for column in value.split(","))
+    for column in columns:
+        if column not in USAGE_COLUMNS:
+            raise ArgumentTypeError(
+                f"invalid column '{column}' ("
+                + (
+                    did_you_mean(column, USAGE_COLUMNS)
+                    or f"choose from {', '.join(USAGE_COLUMNS)}"
+                )
+                + ")"
+            )
+        if columns.count(column) > 1:
+            raise ArgumentTypeError(f"column '{column}' given twice")
+    return columns
+
+
+def check_usage_columns(args: Namespace, parser: ArgumentParser) -> None:
+    """
+    On yd-usage, refuse a '--columns' column the table cannot show: the cost
+    without '--cost', a status '--status' does not count, or one it counts
+    alone, whose time is the total column.
+    """
+    statuses = getattr(args, "usage_status", None)
+    for column in getattr(args, "usage_columns", None) or ():
+        if column == "cost" and not getattr(args, "usage_cost", False):
+            parser.error("--columns cost needs --cost")
+        if column in USAGE_STATUSES and statuses:
+            if column not in statuses:
+                parser.error(f"--columns {column} needs {column} in --status")
+            if len(statuses) == 1:
+                parser.error(
+                    f"--columns {column}: {column} is counted alone, its time"
+                    " the total column"
+                )
+
+
 def usage_filter(value: str) -> tuple[str, str]:
     """
     A '--where' value: 'key=pattern', the key one of USAGE_GROUP_KEYS and
@@ -3924,6 +3981,7 @@ _USAGE_REPORT_OPTIONS: tuple[tuple[str, str, object], ...] = (
     ("usage_refresh", "--refresh", False),
     ("usage_cost", "--cost", False),
     ("usage_status", "--status", None),
+    ("usage_columns", "--columns", None),
     ("usage_sort", "--sort", "total"),
     ("reverse", "--reverse", False),
     ("usage_top", "--top", None),
@@ -3940,9 +3998,12 @@ def check_usage_reports_alone(args: Namespace, parser: ArgumentParser) -> None:
         return
     for dest, flag, default in _USAGE_REPORT_OPTIONS:
         given = getattr(args, dest, default)
-        if dest in ("usage_by", "usage_sort", "usage_status") and isinstance(
-            given, tuple
-        ):
+        if dest in (
+            "usage_by",
+            "usage_sort",
+            "usage_status",
+            "usage_columns",
+        ) and isinstance(given, tuple):
             given = ",".join(given)
         if given not in (default, None, False):
             parser.error(f"--reports lists the kept reports: it takes no {flag}")
@@ -4056,6 +4117,19 @@ COMMANDS["yd-usage"] = Command(
             ),
         ),
         option(
+            "--columns",
+            dest="usage_columns",
+            type=usage_columns,
+            metavar="<column>[,...]",
+            required=False,
+            help=(
+                "the figure columns the table and --csv show, one or several"
+                f" separated by commas, shown in this order: {', '.join(USAGE_COLUMNS)}"
+                " (the Instances, running and stopped time, the total, the cost"
+                " with --cost and the share if not given)"
+            ),
+        ),
+        option(
             "--sort",
             dest="usage_sort",
             type=usage_sort_keys,
@@ -4096,6 +4170,7 @@ COMMANDS["yd-usage"] = Command(
         check_csv_excludes_json,
         check_usage_sort,
         check_usage_cost_counts_running,
+        check_usage_columns,
         check_usage_reports_alone,
     ),
     tool=ToolKind.READ_ONLY,
@@ -4172,6 +4247,7 @@ SORT_KEY_TYPES: dict[Callable[[str], tuple[str, ...]], tuple[str, ...]] = {
     usage_group_keys: USAGE_GROUP_KEYS,
     usage_sort_keys: USAGE_SORT_KEYS,
     usage_statuses: USAGE_STATUSES,
+    usage_columns: USAGE_COLUMNS,
 }
 
 # The types each filter applies to, as (dest, flag, types); '--provider' and

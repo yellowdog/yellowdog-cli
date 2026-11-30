@@ -872,23 +872,26 @@ def permissions_table(
     return headers, table
 
 
-def print_table(headers: list[str], rows: list[list]) -> None:
+def print_table(headers: list[str], rows: list[list], total: bool = False) -> None:
     """
     Print an unnumbered table, framed as the numbered listings are. Cells are
     printed as given: the builders format their numbers, which tabulate would
-    otherwise reformat column by column ('0.3450' as '0.345').
+    otherwise reformat column by column ('0.3450' as '0.345'). With 'total',
+    the last row is set apart by the heading's own rule, drawn here rather
+    than by tabulate's SEPARATING_LINE, which tabulate 0.9 draws broken.
     """
-    print_table_core(
-        indent(
-            tabulate(
-                rows,
-                headers=headers,
-                tablefmt="simple_outline",
-                disable_numparse=True,
-            ),
-            indent_width=4,
-        )
+    text = tabulate(
+        rows,
+        headers=headers,
+        tablefmt="simple_outline",
+        disable_numparse=True,
     )
+    if total and rows:
+        lines = text.split("\n")
+        # Top border, headings, their rule, the rows, the bottom border
+        lines.insert(len(lines) - 2, lines[2])
+        text = "\n".join(lines)
+    print_table_core(indent(text, indent_width=4))
 
 
 def cloud_regions_table(regions: list[Region]) -> tuple[list[str], list[list]]:

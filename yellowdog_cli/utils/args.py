@@ -554,6 +554,11 @@ class CLIParser:
 
     @property
     @allow_missing_attribute
+    def usage_columns(self) -> tuple[str, ...] | None:
+        return self.args.usage_columns
+
+    @property
+    @allow_missing_attribute
     def csv_output(self) -> bool | None:
         return self.args.csv_output
 

@@ -112,6 +112,7 @@ from yellowdog_cli.commander.usage_table import (
 from yellowdog_cli.commander.usage_views import (
     DEFAULT_PRESET,
     DRILL_PATH,
+    INSTANCE_LEVEL,
     PRESETS,
     USAGE_SORT_VALUE_KEYS,
     USAGE_STATUSES,
@@ -138,7 +139,12 @@ from yellowdog_cli.commander.usage_views import (
 )
 from yellowdog_cli.utils.output_style import ERROR_MARKER, WARNING_MARKER
 from yellowdog_cli.utils.settings import USAGE_PROGRESS_LINES, USAGE_PROGRESS_PREFIX
-from yellowdog_cli.utils.usage_text import duration_text, report_time, size_text
+from yellowdog_cli.utils.usage_text import (
+    default_columns,
+    duration_text,
+    report_time,
+    size_text,
+)
 from yellowdog_cli.utils.ydid_utils import YDID_HIGHLIGHT_RE
 
 # How long Find waits after a key before running the view
@@ -938,6 +944,10 @@ class UsageExplorer(QDialog):
         self._shown: _View | None = None
         self._requested: _View | None = None
         self._requested_line = ""
+        # The arguments of the view requested and of the one shown, from
+        # which the command line shown is written with the columns shown
+        self._requested_args: list[str] | None = None
+        self._shown_args: list[str] | None = None
         self._typed: tuple[str, str, str | None] | None = None
         # The shown report's own window, as the document gives it, and the
         # reports kept for this configuration as yd usage --reports lists
@@ -1739,9 +1749,11 @@ class UsageExplorer(QDialog):
         self._resolving = not view.scope.pinned
         self._resolving_refresh = refresh
         try:
-            self._requested_line = command_line([*self._base_args(), *arguments])
+            self._requested_args = [*self._base_args(), *arguments]
+            self._requested_line = command_line(self._requested_args)
         except UnusableArguments:
             # The runner reports it as that request's failure
+            self._requested_args = None
             self._requested_line = ""
         self._runner.run(arguments)
         viewport = self._table.viewport()
@@ -2290,7 +2302,9 @@ class UsageExplorer(QDialog):
             actions.append(remove)
         else:
             hide = QAction(f"Hide '{name}'", menu)
-            hide.setEnabled(figure in HIDEABLE_COLUMNS)
+            hide.setEnabled(
+                figure in HIDEABLE_COLUMNS and self._visible_figures() != [figure]
+            )
             hide.triggered.connect(partial(self._show_column, figure, False))
             actions.append(hide)
         first = menu.actions()[0] if menu.actions() else None
@@ -2356,9 +2370,16 @@ class UsageExplorer(QDialog):
                 # Counted alone: its time is the total column
                 action.setEnabled(False)
                 action.setToolTip("Counted alone: the total column is its time")
+            elif self._visible_figures() == [key]:
+                # The last figure column shown stays shown
+                action.setEnabled(False)
+                action.setToolTip("The last column shown")
             action.toggled.connect(partial(self._show_column, key))
 
-    def _show_column(self, key: str, shown: bool) -> None:
+    def _show_column(self, key: str, shown: bool, *_checked: bool) -> None:
+        if not shown and self._visible_figures() == [key]:
+            # The last figure column stays: --columns cannot be empty
+            return
         if shown:
             self._hidden.discard(key)
         else:
@@ -2369,6 +2390,43 @@ class UsageExplorer(QDialog):
         )
         self._apply_hidden_columns()
         self._fit_columns()
+        self._show_command_line()
+
+    def _visible_figures(self) -> list[str]:
+        """
+        The figure columns shown, in their order.
+        """
+        model = self._model
+        return [
+            figure
+            for column in range(len(model.by), model.columnCount())
+            if not self._table.isColumnHidden(column)
+            and (figure := model.figure_at(column)) is not None
+        ]
+
+    def _show_command_line(self) -> None:
+        """
+        The command line of the view shown, with '--columns' where the figure
+        columns shown are not those yd usage shows by default
+        (default_columns()), so that it prints the table shown.
+        """
+        shown = self._shown
+        if self._shown_args is None or shown is None:
+            self._command_line.setText(self._requested_line)
+        else:
+            visible = self._visible_figures()
+            default = default_columns(
+                shown.scope.costed,
+                shown.scope.statuses or None,
+                INSTANCE_LEVEL in self._model.by,
+            )
+            columns = (
+                ["--columns", ",".join(visible)]
+                if visible and visible != default
+                else []
+            )
+            self._command_line.setText(command_line([*self._shown_args, *columns]))
+        self._command_line.setCursorPosition(0)
 
     def _apply_hidden_columns(self) -> None:
         """
@@ -2708,8 +2766,8 @@ class UsageExplorer(QDialog):
         self._fit_columns()
         self._show_breadcrumb(view.levels)
         self._sync_controls_to_shown()
-        self._command_line.setText(self._requested_line)
-        self._command_line.setCursorPosition(0)
+        self._shown_args = self._requested_args
+        self._show_command_line()
         self._say(notes)
         self._details.setText("\n".join(details))
         self._details_button.setVisible(bool(details))

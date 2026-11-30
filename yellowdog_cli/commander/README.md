@@ -607,7 +607,7 @@ Everything else is as in Commander: the explorer's own preferences are shared wi
 
 **Overlapping runs.** If you change the view, change a control or press **Refresh Report** or Cmd/Ctrl+R while a run is going, only the latest request's result is shown. The older run is left to finish, so a report it was fetching is kept for the views that follow, and its result is discarded.
 
-**Estimated cost.** The **Estimated cost** checkbox, ticked when the window first opens and remembered after that, adds the cost column (`--cost`). Instance types with no list price are not costed: a line says how many, and **Details** lists them. An Application that may not read cloud prices gets no estimate, and says so.
+**Estimated cost.** The **Estimated cost** checkbox, ticked when the window first opens and remembered after that, adds the cost column (`--cost`). The prices are today's list prices, not those when the Instances ran. Instance types with no list price are not costed: a line says how many, and **Details** lists them. An Application that may not read cloud prices, or an account whose prices cannot be read in any region, gets no estimate, and says so; the PDF report's cost tile then reads **Not estimated**, with why.
 
 **Statuses.** **Statuses**, beside **Estimated cost**, chooses the statuses whose time is counted (`--status`): untick all but **Running**, for example, to see which Instances ran and for how long. The menu stays open while you tick, and the view is counted again, on the same report, when it closes.
 
@@ -627,7 +627,9 @@ Everything else is as in Commander: the explorer's own preferences are shared wi
 **A heading's menu.** Right-click a heading for more:
 
 - **A grouping column** can be moved a place left or right (**Move … Left**, **Move … Right**), or removed (**Remove …**), among the keys the level is totalled by. Either regroups the level, as **Total by** does, and the command line shows it (`--by region,namespace`); Find looks in the first key. The last key cannot be removed.
-- **A figure column** can be hidden (**Hide …**), as unticking it does. Figure columns do not move, since `yd usage` prints them in its own order.
+- **A figure column** can be hidden (**Hide …**), as unticking it does. Figure columns do not move, since `yd usage` prints them in its own order. The last one shown stays shown.
+
+**The command line prints the table shown.** The command beneath the table, typed in a terminal, prints the same table: the same columns, the Total row, and the row count. Where the columns shown are not `yd usage`'s default, it carries `--columns` naming them (`--columns instances,running,total,cost,share`), and it changes as columns are hidden or shown.
  The cost column comes and goes with **Estimated cost**. A hidden column stays hidden at every level, and an export leaves it out.
 
 **Exporting.** **Export**'s menu saves the view in three forms, and the report itself, grouped by format, each format's settings beneath its exports. The CSV forms write the table's visible columns, with any hidden column left out, and every row in the order shown, ending with the **Total** row unless **Include Total Row**, under the CSV saves and ticked at first, is unticked. A PDF report always ends with it. A CSV file is UTF-8, suggested as `usage-<date>-<time>.csv` in the configuration file's directory, or the directory you last saved to this session.
@@ -657,7 +659,7 @@ Everything else is as in Commander: the explorer's own preferences are shared wi
 
 #### The PDF Report
 
-**Save PDF Report…** saves the view shown as a printable report, with the YellowDog logo. Its first page names the account and the Platform's URL beneath the title, then the period (`October 2026` for a calendar month), the namespace, the window in UTC, what the table is totalled by, sorted by and drilled into (naming every value drilled into, however many, on as many lines as it takes), and when the report was fetched. Headline figures follow: the Instances, the running time, the total time in every status beside it, and the estimated cost. A long figure is set in smaller type, and wrapped if it still does not fit, the tiles growing taller to hold it, rather than shortened. Then comes the table, with its visible columns and every row, ending with the **Total** row.
+**Save PDF Report…** saves the view shown as a printable report, with the YellowDog logo. Its first page names the account and the Platform's URL beneath the title, then the period (`October 2026` for a calendar month), the namespace, the window in UTC, what the table is totalled by, sorted by and drilled into (each key by name with every value drilled into, however many, `Within: Namespace team-render › Compute Requirement render-nightly`, on as many lines as it takes), and when the report was fetched. Headline figures follow: the Instances, the running time, the total time in every status beside it, and the estimated cost. A long figure is set in smaller type, and wrapped if it still does not fit, the tiles growing taller to hold it, rather than shortened. Then comes the table, with its visible columns and every row, ending with the **Total** row.
 
 ![The top of a PDF report's first page: the title, the account and Platform URL, the period and namespace, the scope, the Instances, running time, total time and estimated cost, then the table by Compute Requirement with its Total row and notes](screenshots/screenshot_usage_explorer_pdf.png)
 

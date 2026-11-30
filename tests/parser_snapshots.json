@@ -41984,6 +41984,19 @@
     {
       "choices": null,
       "const": null,
+      "default": null,
+      "dest": "usage_columns",
+      "kind": "_StoreAction",
+      "nargs": null,
+      "option_strings": [
+        "--columns"
+      ],
+      "required": false,
+      "type": "usage_columns"
+    },
+    {
+      "choices": null,
+      "const": null,
       "default": "total",
       "dest": "usage_sort",
       "kind": "_StoreAction",

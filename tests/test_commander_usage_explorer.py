@@ -663,8 +663,9 @@ def test_the_top_level_shows_namespaces_and_the_total(explorer, children):
     assert explorer._model.headerData(
         cost, Qt.Orientation.Horizontal, Qt.ItemDataRole.ToolTipRole
     ) == (
-        "Linux list prices today; spot Instances at the region's mean spot"
-        " price; no discounts, savings plans, licences or disks; running time only"
+        "today's Linux list prices, not those when the Instances ran; spot"
+        " Instances at the region's mean spot price; no discounts, savings"
+        " plans, licences or disks; running time only"
     )
 
 
@@ -3368,3 +3369,53 @@ def test_a_grouping_column_moves_by_regrouping(explorer, children):
     assert not menu["Move 'Region' Left"].isEnabled()
     # A grouping column never moves among the figures
     assert not heading_menu(explorer, "Namespace")["Move 'Namespace' Right"].isEnabled()
+
+
+def columns_of(explorer) -> str | None:
+    """
+    The --columns value on the command line shown, None for none.
+    """
+    words = explorer._command_line.text().split()
+    return words[words.index("--columns") + 1] if "--columns" in words else None
+
+
+def test_the_default_columns_need_no_columns_option(explorer):
+    assert columns_of(explorer) is None
+
+
+def test_a_hidden_column_is_on_the_command_line(explorer, children):
+    started = len(children.started)
+    explorer._show_column("stopped", False)
+    assert columns_of(explorer) == "instances,running,total,cost,share"
+    # Shown again: the default once more
+    explorer._show_column("stopped", True)
+    assert columns_of(explorer) is None
+    # The command line changes with nothing run
+    assert len(children.started) == started
+
+
+def test_a_status_column_shown_is_on_the_command_line(explorer):
+    explorer._show_column("pending", True)
+    assert columns_of(explorer) == "instances,running,stopped,pending,total,cost,share"
+
+
+def test_statuses_counted_but_hidden_are_left_off_the_command_line(explorer, children):
+    children.answer = counting_answer
+    tick_statuses(explorer, "Stopped", "Stopping", "Terminating", "Unknown")
+    settle(explorer)
+    # yd usage --status pending,running shows Pending by default; the
+    # explorer hides it, so says which columns it shows
+    assert columns_of(explorer) == "instances,running,total,cost,share"
+
+
+def test_the_last_figure_column_cannot_be_hidden(explorer, children):
+    explorer._cost.click()
+    settle(explorer)
+    for key in ("instances", "running", "stopped", "share"):
+        explorer._show_column(key, False)
+    assert visible_headings(explorer)[-1] == "Total (h:mm)"
+    explorer._show_column("total", False)
+    assert "Total (h:mm)" in visible_headings(explorer)
+    menu = heading_menu(explorer, "Total (h:mm)")
+    assert not menu["Hide 'Total (h:mm)'"].isEnabled()
+    assert not menu["Total"].isEnabled()

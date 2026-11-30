@@ -52,7 +52,9 @@ from yellowdog_cli.utils.usage_report import (
     usage_report,
 )
 from yellowdog_cli.utils.usage_text import (
+    FIGURE_COLUMNS,
     SHOWN_STATUS_ORDER,
+    default_columns,
     duration_text,
     heading,
     report_time,
@@ -264,7 +266,15 @@ def show_usage(ctx: RunContext) -> None:
 
     if ctx.args.csv_output:
         csv.writer(sys.stdout, lineterminator="\n").writerows(
-            csv_rows(by, shown, rest, costing is not None, statuses, whole)
+            csv_rows(
+                by,
+                shown,
+                rest,
+                costing is not None,
+                statuses,
+                whole,
+                ctx.args.usage_columns,
+            )
         )
         # A partial cost is the number alone in the CSV: what it leaves out
         # is warned of on standard error
@@ -285,47 +295,73 @@ def show_usage(ctx: RunContext) -> None:
     if not groups:
         print_warning(_nothing_counted(where, chosen))
         return
-    # The statuses with a column, as the Usage Explorer shows them: running
-    # and stopped, or every status '--status' gives; a status counted alone
-    # is the total, headed by its name
-    shown_statuses = _shown_statuses(statuses) if chosen else ["running", "stopped"]
-    total_heading = statuses[0].capitalize() if len(statuses) == 1 else "Total"
+    # The figure columns: those '--columns' gives, else those the Usage
+    # Explorer shows by default (usage_text.default_columns())
     cost = costing is not None
-    headers = (
-        [heading(key) for key in by]
-        + ["Instances"]
-        + [f"{status.capitalize()} (h:mm)" for status in shown_statuses]
-        + [f"{total_heading} (h:mm)"]
-        + ([f"Est. cost ({COST_CURRENCY})"] if cost else [])
-        + [share_heading(cost)]
-    )
+    columns = _table_columns(ctx, by, cost, chosen)
+    # A status counted alone is the total, headed by its name
+    total_heading = statuses[0].capitalize() if len(statuses) == 1 else "Total"
+    headers = [heading(key) for key in by] + [
+        _column_heading(column, cost, total_heading) for column in columns
+    ]
+    # The rows, '--top''s remainder, and the Total row, as the explorer ends
+    whole_total = _total_group(groups, {})
+    total_keys = ["Total"] + [""] * (len(by) - 1)
     rows = [
-        [
-            *group.keys.values(),
-            f"{group.instances:,}",
-            *(duration_text(group.seconds[status]) for status in shown_statuses),
-            duration_text(group.total_seconds),
-            *([cost_text(group)] if cost else []),
-            share_text_of(_share(group, whole, cost)),
-        ]
+        [*group.keys.values(), *(_column_cell(c, group, whole, cost) for c in columns)]
         for group in shown + ([rest] if rest is not None else [])
     ]
-    print_table(headers, rows)
+    rows.append(
+        [*total_keys, *(_column_cell(c, whole_total, whole, cost) for c in columns)]
+    )
+    print_table(headers, rows, total=True)
     for line in _unpriced_lines(costing):
         print_warning(line)
-    total = _total_group(groups, {})
-    print_info(
-        f"Total: {_rows_text(len(shown), len(groups))},"
-        f" {counted(total.instances, 'Instance')},"
-        + (
-            f" {duration_text(total.seconds['running'])} running of"
-            if "running" in statuses and len(statuses) > 1
-            else ""
-        )
-        + f" {duration_text(total.total_seconds)} in "
-        + (", ".join(statuses) if chosen else "all statuses")
-        + (_total_cost_text(total) if costing is not None else "")
-    )
+    # The row count beneath, as the explorer says it
+    print_info(_rows_text(len(shown), len(groups)))
+
+
+def _table_columns(
+    ctx: RunContext, by: list[str], cost: bool, statuses: tuple[str, ...] | None
+) -> list[str]:
+    """
+    The figure columns shown: those '--columns' gives, in the order shown,
+    else the default (usage_text.default_columns()).
+    """
+    given = ctx.args.usage_columns
+    if given:
+        return [column for column in FIGURE_COLUMNS if column in given]
+    return default_columns(cost, statuses, "instance-id" in by)
+
+
+def _column_heading(column: str, cost: bool, total_heading: str = "Total") -> str:
+    """
+    A figure column's heading in the table, as the Usage Explorer heads it.
+    """
+    if column == "instances":
+        return "Instances"
+    if column == "total":
+        return f"{total_heading} (h:mm)"
+    if column == "cost":
+        return f"Est. cost ({COST_CURRENCY})"
+    if column == "share":
+        return share_heading(cost)
+    return f"{column.capitalize()} (h:mm)"
+
+
+def _column_cell(column: str, group: UsageGroup, whole: UsageGroup, cost: bool) -> str:
+    """
+    A group's cell in a figure column of the table.
+    """
+    if column == "instances":
+        return f"{group.instances:,}"
+    if column == "total":
+        return duration_text(group.total_seconds)
+    if column == "cost":
+        return cost_text(group)
+    if column == "share":
+        return share_text_of(_share(group, whole, cost))
+    return duration_text(group.seconds[column])
 
 
 def _rows_text(shown: int, total: int) -> str:
@@ -384,6 +420,7 @@ def csv_rows(
     cost: bool,
     statuses: tuple[str, ...] = tuple(STATUS_COLUMNS),
     whole: UsageGroup | None = None,
+    columns: tuple[str, ...] | None = None,
 ) -> list[list[str]]:
     """
     '--csv''s rows, the header first: the '--by' keys as '--json' names
@@ -391,8 +428,19 @@ def csv_rows(
     Usage Explorer shows them; none for a status counted alone, which is the
     total) and the total as decimal hours,
     and with '--cost' the estimate, a partial one as the number alone and
-    one with nothing priced empty; '--top''s remainder last.
+    one with nothing priced empty, then the share; or, with '--columns',
+    those columns alone; '--top''s remainder last.
     """
+    if columns:
+        figures = [column for column in FIGURE_COLUMNS if column in columns]
+    else:
+        figures = [
+            "instances",
+            *_shown_statuses(statuses),
+            "total",
+            *(["cost"] if cost else []),
+            "share",
+        ]
     header = [
         # A creator's ID beside its name, as under '--json', since creators
         # sharing a name are separate rows
@@ -401,16 +449,11 @@ def csv_rows(
             for key in by
             for k in ((key, "creatorId") if key == "creator" else (key,))
         ),
-        "instances",
-        *(f"{status}_hours" for status in _shown_statuses(statuses)),
-        "total_hours",
-        *(["estimated_cost"] if cost else []),
-        f"share_of_{'cost' if cost else 'time'}",
+        *(_csv_heading(figure, cost) for figure in figures),
     ]
     whole = whole or _total_group(groups + ([rest] if rest is not None else []), {})
     rows = [header]
     for group in groups + ([rest] if rest is not None else []):
-        estimate = estimated_cost(group) if cost else None
         rows.append(
             [
                 *(
@@ -422,21 +465,36 @@ def csv_rows(
                         else (value,)
                     )
                 ),
-                str(group.instances),
-                *(
-                    str(round(group.seconds[status] / _SECONDS_PER_HOUR, 3))
-                    for status in _shown_statuses(statuses)
-                ),
-                str(round(group.total_seconds / _SECONDS_PER_HOUR, 3)),
-                *(
-                    []
-                    if not cost
-                    else ["" if estimate is None else str(round(estimate, 2))]
-                ),
-                _share_cell(_share(group, whole, cost)),
+                *(_csv_cell(figure, group, whole, cost) for figure in figures),
             ]
         )
     return rows
+
+
+def _csv_heading(figure: str, cost: bool) -> str:
+    if figure == "instances":
+        return "instances"
+    if figure == "cost":
+        return "estimated_cost"
+    if figure == "share":
+        return f"share_of_{'cost' if cost else 'time'}"
+    return f"{figure}_hours"
+
+
+def _csv_cell(figure: str, group: UsageGroup, whole: UsageGroup, cost: bool) -> str:
+    """
+    A group's CSV cell: the Instances, hours as decimal hours, the cost as a
+    plain number (empty with nothing priced), the share as a fraction.
+    """
+    if figure == "instances":
+        return str(group.instances)
+    if figure == "cost":
+        estimate = estimated_cost(group)
+        return "" if estimate is None else str(round(estimate, 2))
+    if figure == "share":
+        return _share_cell(_share(group, whole, cost))
+    seconds = group.total_seconds if figure == "total" else group.seconds[figure]
+    return str(round(seconds / _SECONDS_PER_HOUR, 3))
 
 
 def _shown_statuses(statuses: tuple[str, ...]) -> list[str]:
@@ -580,7 +638,7 @@ def _costing(
     The prices '--cost' needs, for the places the Instances counted ran in,
     with a warning for each place whose prices could not be read, whose
     Instances go unpriced, or one warning when the Application may not read
-    cloud prices at all.
+    cloud prices at all, or when no region's could be read.
     """
     places = counted_places(report, where, creators, statuses)
     kept: dict = {}
@@ -601,6 +659,17 @@ def _costing(
         print_warning(
             "This Application may not read cloud prices; no cost is estimated"
         )
+    elif len(found.unreadable) > 1 and not found.prices:
+        # Every region failing, as where Cloud Info is not offered to the
+        # account: one warning, with the reason where they all share it
+        reasons = {found.reasons.get(place, "") for place in found.unreadable}
+        reason = reasons.pop() if len(reasons) == 1 else ""
+        print_warning(
+            f"Could not read the list prices in any of the"
+            f" {len(found.unreadable)} regions"
+            + (f" ({reason})" if reason else "")
+            + "; no cost is estimated"
+        )
     else:
         for provider, region in found.unreadable:
             print_warning(
@@ -616,17 +685,6 @@ def _regions_text(places: set[tuple[str, str]]) -> str:
     """
     names = ", ".join(f"{provider} {region}" for provider, region in sorted(places))
     return f"{counted(len(places), 'region')} ({names})"
-
-
-def _total_cost_text(total: UsageGroup) -> str:
-    """
-    The total line's estimate: ', est. $12.34 at list prices', with a '+'
-    when some running time had no price.
-    """
-    cost = estimated_cost(total)
-    if cost is None:
-        return ", no running time priced at list prices"
-    return f", est. ${cost:,.2f}{'+' if total.unpriced_seconds else ''} at list prices"
 
 
 def _parsed(flag: str, text: str) -> datetime:
