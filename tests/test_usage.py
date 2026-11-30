@@ -185,6 +185,7 @@ def _ctx(**args) -> RunContext:
         "usage_cost": False,
         "usage_top": None,
         "usage_status": None,
+        "usage_columns": None,
         "usage_sort": ("total",),
         "reverse": False,
         "csv_output": False,
@@ -206,6 +207,18 @@ def _show(capsys, **args) -> tuple[str, str]:
         usage.show_usage(ctx)
     captured = capsys.readouterr()
     return captured.out, captured.err
+
+
+def _total_row(out: str) -> list[str]:
+    """
+    The table's Total row, its cells, as the Usage Explorer ends its table.
+    """
+    line = next(
+        line
+        for line in out.splitlines()
+        if line.strip().startswith("│") and line.split("│")[1].strip() == "Total"
+    )
+    return [cell.strip() for cell in line.split("│")[1:-1]]
 
 
 def _report(ctx: RunContext, refresh: bool = False) -> usage_report.Report:
@@ -1022,8 +1035,10 @@ class TestTheCommand:
             assert column in header
         row = next(line for line in out.splitlines() if "team-render" in line)
         assert "2:00" in row  # the stopped hours
+        # The Total row, then the row count, as the Usage Explorer shows them:
         # 6,300 seconds running; 13,860 in all
-        assert "Total: 2 rows, 4 Instances, 1:45 running of 3:51 in all statuses" in out
+        assert _total_row(out) == ["Total", "4", "1:45", "2:00", "3:51", "100.0%"]
+        assert out.rstrip().endswith("2 rows")
 
     def test_a_kept_report_says_so_and_how_to_refresh(self, platform, capsys):
         _show(capsys)
@@ -1497,7 +1512,7 @@ class TestFilters:
         where = [("provider", "aws"), ("instance-type", "t3a.*"), ("provider", "oci")]
         out, _ = _show(capsys, usage_where=where)
         assert ", by namespace, where provider=aws or oci, instance-type=t3a.*" in out
-        assert "Total: 1 row, 2 Instances" in out
+        assert out.rstrip().endswith("1 row")
         document = loads(
             _show(capsys, usage_where=where, json_output=True, json=True)[0]
         )
@@ -2117,7 +2132,7 @@ class TestTheCommandWithCost:
         out, _, _ = _show_priced(capsys, usage_cost=True)
         assert "Est. cost (USD)" in out
         # 0.25h at 0.04, 1h at 0.02, 0.5h at 0.02 (the spot mean)
-        assert "est. $0.04 at list prices" in out
+        assert "0.04" in _total_row(out)
 
     def test_unpriced_are_noted_under_the_table(self, platform, capsys):
         rows = [_price("t2.small", "ON_DEMAND", 0.04)]
@@ -2127,7 +2142,7 @@ class TestTheCommandWithCost:
         assert len(lines) == 2 and all("WARNING" in line for line in lines)
         assert "AWS eu-west-2 t3a.small (on-demand): 1:00" in lines[0]
         assert "AWS eu-west-2 t3a.small (spot): 0:30" in lines[1]
-        assert "est. $0.01+ at list prices" in out
+        assert "0.01+" in _total_row(out)
 
     def test_a_refusal_is_one_warning(self, platform, capsys):
         out, err, _ = _show_priced(capsys, _refused(), usage_cost=True)
@@ -2148,9 +2163,8 @@ class TestTheCommandWithCost:
         assert "Est. cost" in out
         (row,) = [line for line in out.splitlines() if "team-train" in line]
         assert row.rstrip().rstrip("│").rstrip().endswith("-")
-        # Nothing priced at all: the total says so rather than '$0.00+'
-        assert "est. $" not in out
-        assert "no running time priced" in out
+        # Nothing priced at all: the Total row's cost is '-' rather than '0.00+'
+        assert _total_row(out)[-2] == "-"
 
     def test_json_names_the_unreadable_places(self, platform, capsys):
         out, _, _ = _show_priced(
@@ -2227,10 +2241,10 @@ class TestTop:
 
     def test_the_total_says_how_many_rows_are_shown_of_all(self, platform, capsys):
         out, _ = _show(capsys, usage_by=("instance-id",), usage_top=1)
-        assert "Total: 1 of 4 rows, 4 Instances" in out
+        assert out.rstrip().endswith("1 of 4 rows")
         # A --top beyond the rows cuts none: every row is shown
         out, _ = _show(capsys, usage_by=("instance-id",), usage_top=10)
-        assert "Total: 4 rows, 4 Instances" in out
+        assert out.rstrip().endswith("4 rows")
 
     def test_no_more_key_without_top(self, platform, capsys):
         out, _ = _show(capsys, json_output=True, json=True)
@@ -2240,17 +2254,8 @@ class TestTop:
         whole, _ = _show(capsys, usage_by=("instance-id",))
         cut, _ = _show(capsys, usage_by=("instance-id",), usage_top=1)
         assert "(3 more)" in cut and "i-2" not in cut
-        # The figures after the row count, which says how many are shown: the
-        # timestamps before it may differ
-        totals = [
-            [
-                line[line.index("Instances") :]
-                for line in out.splitlines()
-                if "Total:" in line
-            ]
-            for out in (whole, cut)
-        ]
-        assert totals[0] and totals[0] == totals[1]
+        # The Total row covers every row, those --top sums included
+        assert _total_row(whole) == _total_row(cut)
 
     def test_json_more(self, platform, capsys):
         out, _ = _show(
@@ -2315,7 +2320,7 @@ class TestTheJsonTotals:
         total = loads(
             _show_priced(capsys, usage_cost=True, json_output=True, json=True)[0]
         )["total"]
-        assert f"est. ${total['estimatedCost']:,.2f} at list prices" in text
+        assert f"{total['estimatedCost']:,.2f}" in _total_row(text)
         assert total["unpricedRunningHours"] == 0.0
 
     def test_partial_total_cost(self, platform, capsys):
@@ -2324,7 +2329,7 @@ class TestTheJsonTotals:
         total = loads(
             _show_priced(capsys, rows, usage_cost=True, json_output=True, json=True)[0]
         )["total"]
-        assert f"est. ${total['estimatedCost']:,.2f}+ at list prices" in text
+        assert f"{total['estimatedCost']:,.2f}+" in _total_row(text)
         assert total["unpricedRunningHours"] == 1.5
 
     def test_total_cost_is_null_when_nothing_is_priced(self, platform, capsys):
@@ -2652,7 +2657,7 @@ class TestKeptPrices:
         second.assert_not_called()
         assert "Reusing list prices for 1 region (AWS eu-west-2)" in out
         assert "Fetching list prices" not in out
-        assert "est. $0.04 at list prices" in out
+        assert "0.04" in _total_row(out)
 
     def test_refresh_fetches_prices_again(self, platform, capsys):
         _show_priced(capsys, usage_cost=True)
@@ -2835,6 +2840,7 @@ def platform_root(platform) -> Path:
         (["--csv"], "--csv"),
         (["--refresh"], "--refresh"),
         (["--status", "running"], "--status"),
+        (["--columns", "total"], "--columns"),
     ],
 )
 def test_reports_takes_no_report_option(extra, flag, capsys):
@@ -3004,9 +3010,9 @@ class TestTheStatusFilter:
     def test_the_table_shows_the_statuses_counted(self, platform, capsys):
         out, _ = _show(capsys, usage_status=("running",))
         assert "Running (h:mm)" in out and "Stopped (h:mm)" not in out
-        assert "in running" in out and "in all statuses" not in out
+        assert "counting running" in out
         out, _ = _show(capsys)
-        assert "Stopped (h:mm)" in out and "in all statuses" in out
+        assert "Stopped (h:mm)" in out and "counting" not in out
 
     def test_the_csv_has_the_statuses_counted(self, platform, capsys):
         out, _ = _show(capsys, csv_output=True, usage_status=("running", "stopped"))
@@ -3133,3 +3139,108 @@ class TestTheTableMatchesTheExplorer:
 
         keys = figure_keys(False)
         assert tuple(k for k in keys if k in SHOWN_STATUS_ORDER) == SHOWN_STATUS_ORDER
+
+
+class TestTheColumns:
+    """
+    --columns chooses the figure columns the table and --csv show, in their
+    fixed order, as the Usage Explorer's Columns menu does.
+    """
+
+    def _header(self, out: str) -> list[str]:
+        line = next(line for line in out.splitlines() if "Namespace" in line)
+        return [cell.strip() for cell in line.split("│") if cell.strip()]
+
+    def test_the_default_columns(self, platform, capsys):
+        assert self._header(_show(capsys)[0]) == [
+            "Namespace",
+            "Instances",
+            "Running (h:mm)",
+            "Stopped (h:mm)",
+            "Total (h:mm)",
+            "Share of time",
+        ]
+
+    def test_the_columns_given_in_their_own_order(self, platform, capsys):
+        out, _ = _show(capsys, usage_columns=("total", "pending", "instances"))
+        assert self._header(out) == [
+            "Namespace",
+            "Instances",
+            "Pending (h:mm)",
+            "Total (h:mm)",
+        ]
+
+    def test_the_csv_has_the_columns_given(self, platform, capsys):
+        out, _ = _show(capsys, csv_output=True, usage_columns=("running", "share"))
+        assert out.splitlines()[0].split(",") == [
+            "namespace",
+            "running_hours",
+            "share_of_time",
+        ]
+
+    def test_grouped_by_instance_there_is_no_instances_column(self, platform, capsys):
+        out, _ = _show(capsys, usage_by=("instance-id",))
+        line = next(line for line in out.splitlines() if "Instance ID" in line)
+        assert "Instances" not in line
+
+    def test_the_table_ends_with_a_total_row(self, platform, capsys):
+        out, _ = _show(capsys)
+        rows = [line for line in out.splitlines() if line.strip().startswith("│")]
+        assert "Total" in rows[-1] and "100.0%" in rows[-1]
+
+    def test_the_columns_are_read_in_any_case(self):
+        assert _parsed_usage("--columns", "Total,RUNNING").usage_columns == (
+            "total",
+            "running",
+        )
+
+    @pytest.mark.parametrize(
+        "argv, message",
+        [
+            (["--columns", "runing"], "did you mean 'running'"),
+            (["--columns", "cost"], "--columns cost needs --cost"),
+            (
+                ["--status", "running,stopped", "--columns", "pending"],
+                "--columns pending needs pending in --status",
+            ),
+            (
+                ["--status", "pending", "--columns", "pending"],
+                "--columns pending: pending is counted alone",
+            ),
+        ],
+    )
+    def test_a_column_is_refused(self, argv, message, capsys):
+        with pytest.raises(SystemExit) as raised:
+            _parsed_usage(*argv)
+        assert raised.value.code == 2
+        assert message in capsys.readouterr().err
+
+    def test_the_registrys_columns_are_the_explorers(self):
+        from yellowdog_cli.commander.usage_views import figure_keys
+        from yellowdog_cli.utils.command_registry import USAGE_COLUMNS
+
+        assert USAGE_COLUMNS == tuple(figure_keys(True))
+
+    def test_the_mcp_tool_takes_columns_as_a_list(self):
+        from yellowdog_cli.mcp.tools import tool_named
+
+        tool = tool_named("yd_usage")
+        assert tool is not None
+        schema = tool.input_schema["properties"]["usage_columns"]
+        assert schema["type"] == "array" and "default" not in schema
+
+
+def test_a_rule_sets_the_total_row_apart(platform, capsys):
+    out, _ = _show(capsys)
+    lines = [
+        line.strip()
+        for line in out.splitlines()
+        if line.strip() and line.strip()[0] in "┌├│└"
+    ]
+    total = next(
+        n
+        for n, line in enumerate(lines)
+        if line.startswith("│") and line.split("│")[1].strip() == "Total"
+    )
+    # The heading's own rule, again above the Total row
+    assert lines[total - 1].startswith("├") and lines[total - 1] == lines[2]

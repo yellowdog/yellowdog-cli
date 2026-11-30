@@ -2338,8 +2338,10 @@ yd usage --from '2026-11-01' --until '2026-11-08' --by namespace,instance-type
     ├──────────────┼─────────────────┼─────────────┼──────────────────┼──────────────────┼────────────────┼─────────────────┤
     │ team-render  │ g4dn.xlarge     │ 1           │ 0:00             │ 168:00           │ 168:00         │ 93.3%           │
     │ team-train   │ t3a.2xlarge     │ 121         │ 11:12            │ 0:00             │ 12:00          │ 6.7%            │
+    ├──────────────┼─────────────────┼─────────────┼──────────────────┼──────────────────┼────────────────┼─────────────────┤
+    │ Total        │                 │ 122         │ 11:12            │ 168:00           │ 180:00         │ 100.0%          │
     └──────────────┴─────────────────┴─────────────┴──────────────────┴──────────────────┴────────────────┴─────────────────┘
-2026-11-19 07:48:26 : Total: 2 rows, 122 Instances, 11:12 running of 180:00 in all statuses
+2026-11-19 07:48:26 : 2 rows
 ```
 
 Key options:
@@ -2350,10 +2352,11 @@ Key options:
 - `--refresh`/`-R` — fetch the report again (see below), and with `--cost` the list prices
 - `--reports` — list the reports kept from earlier runs for this account and Application, rather than show one (see below); it takes no other report option
 - `--cost` — add each group's estimated cost at the cloud providers' list prices (see **Cost** below)
+- `--columns <column>[,...]` — the figure columns the table and `--csv` show, shown in this order whatever the order given: `instances`, `running`, `stopped`, `pending`, `stopping`, `terminating`, `unknown`, `total`, `cost` (with `--cost`), `share`. Without it, the Instances (none totalled by `instance-id`, each row being one), running and stopped time (or the statuses `--status` gives), the total, the cost and the share. A status `--status` does not count, or counts alone, is a usage error (exit code 2)
 - `--status <status>[,...]` — count only the time in these statuses, one or several separated by commas: `pending`, `running`, `stopping`, `stopped`, `terminating`, `unknown`; every status if not given (see **Statuses** below)
 - `--sort <key>[,...]` — the order of the groups, one key or several separated by commas, the most significant first: any `--by` key, in alphabetical order, or `instances`, `running`, `stopped`, `total` or `cost` (with `--cost`), the most first; `total` if not given. A key that is not one of the `--by` keys, `cost` without `--cost`, or `running` or `stopped` when `--status` leaves it out, is a usage error (exit code 2)
 - `--reverse` — invert the whole order `--sort` gives
-- `--top <n>` — show the first `<n>` groups in the order `--sort` gives, the most total time first if not given, and the rest summed in one row, the total line saying how many are shown of them all (`Total: 5 of 872 rows, …`)
+- `--top <n>` — show the first `<n>` groups in the order `--sort` gives, the most total time first if not given, and the rest summed in one row, the line beneath the table saying how many are shown of them all (`5 of 872 rows`)
 - `--csv` — print the table's rows as CSV, with the hours as decimal hours and every status counted; not with `--json`
 - `--json`/`-J` — print one JSON document holding the window, the account's name and the Platform's URL, when the report was fetched, whether it was reused from an earlier run (`reused`) and where it is kept, each group's Instance count, its time in every status, in hours and in exact seconds, and its `share` of the total, and `total`, every group summed:
 
@@ -2451,7 +2454,7 @@ yd usage --status running --by cr
 
 - **Only the time in the statuses given is counted**: the total, each group's share, `--sort total` and `--top` all count it alone.
 - **An Instance with no time in any of them is left out**, and a group of nothing but such Instances.
-- **The table shows the statuses counted**: a column for each status given, running and stopped first, and the total line says what it counts (`… 11:12 in running`). Without `--status` it shows Running and Stopped, the Total including the rest. `--csv` has a column per status counted, and `--json` holds those statuses alone in `hours` and `seconds`, naming them in `statuses`.
+- **The table shows the statuses counted**: a column for each status given, running and stopped first, and the line above the table says what it counts (`…, counting running`). Without `--status` it shows Running and Stopped, the Total including the rest. `--csv` has a column per status counted, and `--json` holds those statuses alone in `hours` and `seconds`, naming them in `statuses`.
 - **A status counted alone is the total**: the table heads its total column with the status's name (`Pending (h:mm)`) rather than repeating it.
 - **The cost is of running time**: `--cost` needs `running` among the statuses counted, and is a usage error (exit code 2) without it.
 
@@ -2459,9 +2462,9 @@ yd usage --status running --by cr
 
 **`--top` and `--csv`.**
 
-- **The row `--top` adds** sums the groups it leaves out, so the columns still add up to the total line, which covers every group. Under `--json` it is `more`, holding the number of groups left out and their sums (`null` when none are).
+- **The row `--top` adds** sums the groups it leaves out, so the columns still add up to the Total row, which covers every group. Under `--json` it is `more`, holding the number of groups left out and their sums (`null` when none are).
 - **`--csv` writes a header row** naming the `--by` keys (`creator` followed by `creatorId`), `instances`, each status's hours (running and stopped first; none for a status counted alone, which is the total), `total_hours`, with `--cost` `estimated_cost`, and the share, `share_of_cost` with `--cost` else `share_of_time`, a fraction to four places, and nothing else on standard output.
-- **The table and `--csv` show what the Usage Explorer shows** for the same command line: the same statuses in the same order, and the same share, the table's `Share of time` or `Share of cost` column as a percentage. Warnings, and the instance types `--cost` had no price for, go to standard error.
+- **The table shows what the Usage Explorer shows** for the same command line: the same columns in the same order, a **Total** row at the foot, and the row count beneath. The explorer's command line carries `--columns` when it shows other columns than these. `--csv` has the same columns, and no Total row, so that a spreadsheet can sum it. Warnings, and the instance types `--cost` had no price for, go to standard error.
 
 **Sources.** The report names an Instance's Compute Source by its name alone, without its template or the template's namespace, which need not be the Compute Requirement's. Sources of the same name in different templates are therefore one row under `--by source` and are matched together by `--where source=`; add `namespace` or `requirement` to `--by` to tell them apart by where they were used.
 

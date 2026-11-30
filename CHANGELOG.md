@@ -4,6 +4,20 @@ The user-visible changes in each release of the YellowDog CLI, the newest first.
 
 ## Unreleased
 
+### Upgrading
+
+These changes alter what an existing script or configuration will see:
+
+- **`yd usage`'s table ends with a Total row**, and the line beneath it is the row count alone (`7 rows`, `5 of 872 rows`), as the Usage Explorer shows them; the summary line's figures are in the Total row. Totalled by `instance-id`, the table has no Instances column, each row being one Instance.
+
+### yd usage
+
+- **`--columns <column>[,...]` chooses the figure columns the table and `--csv` show** (`instances`, the statuses, `total`, `cost`, `share`), in their fixed order.
+
+### Commander
+
+- **The Usage Explorer's command line prints the table it shows**: it carries `--columns` where the columns shown are not `yd usage`'s default, and changes as columns are hidden or shown. The last column shown cannot be hidden.
+
 ## 15.25.0 — 2026-11-30
 
 ### Upgrading
