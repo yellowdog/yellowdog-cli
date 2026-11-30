@@ -607,7 +607,7 @@ Everything else is as in Commander: the explorer's own preferences are shared wi
 
 **Overlapping runs.** If you change the view, change a control or press **Refresh Report** or Cmd/Ctrl+R while a run is going, only the latest request's result is shown. The older run is left to finish, so a report it was fetching is kept for the views that follow, and its result is discarded.
 
-**Estimated cost.** The **Estimated cost** checkbox, ticked when the window first opens and remembered after that, adds the cost column (`--cost`). Instance types with no list price are not costed: a line says how many, and **Details** lists them. An Application that may not read cloud prices gets no estimate, and says so.
+**Estimated cost.** The **Estimated cost** checkbox, ticked when the window first opens and remembered after that, adds the cost column (`--cost`). The prices are today's list prices, not those when the Instances ran. Instance types with no list price are not costed: a line says how many, and **Details** lists them. An Application that may not read cloud prices, or an account whose prices cannot be read in any region, gets no estimate, and says so; the PDF report's cost tile then reads **Not estimated**, with why.
 
 **Statuses.** **Statuses**, beside **Estimated cost**, chooses the statuses whose time is counted (`--status`): untick all but **Running**, for example, to see which Instances ran and for how long. The menu stays open while you tick, and the view is counted again, on the same report, when it closes.
 

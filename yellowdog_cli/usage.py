@@ -638,7 +638,7 @@ def _costing(
     The prices '--cost' needs, for the places the Instances counted ran in,
     with a warning for each place whose prices could not be read, whose
     Instances go unpriced, or one warning when the Application may not read
-    cloud prices at all.
+    cloud prices at all, or when no region's could be read.
     """
     places = counted_places(report, where, creators, statuses)
     kept: dict = {}
@@ -658,6 +658,17 @@ def _costing(
     if found.refused:
         print_warning(
             "This Application may not read cloud prices; no cost is estimated"
+        )
+    elif len(found.unreadable) > 1 and not found.prices:
+        # Every region failing, as where Cloud Info is not offered to the
+        # account: one warning, with the reason where they all share it
+        reasons = {found.reasons.get(place, "") for place in found.unreadable}
+        reason = reasons.pop() if len(reasons) == 1 else ""
+        print_warning(
+            f"Could not read the list prices in any of the"
+            f" {len(found.unreadable)} regions"
+            + (f" ({reason})" if reason else "")
+            + "; no cost is estimated"
         )
     else:
         for provider, region in found.unreadable:

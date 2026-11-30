@@ -2434,7 +2434,7 @@ A namespace given with `--namespace` that the Application may not read usage in 
 
 **Cost.** `--cost` adds an *Est. cost (USD)* column and a total, pricing each Instance's running time at its instance type's hourly list price in its region: the prices `yd cloudinfo prices` shows. It is an estimate:
 
-- Prices are today's Linux list prices, not those at the time.
+- Prices are today's Linux list prices, not those when the Instances ran.
 - A spot Instance is priced at the mean of its region's spot prices, since the report does not say which sub-region it ran in (`yd cloudinfo instance-types --prices` shows the lowest).
 - Discounts, savings plans, licences and disks are not included.
 - Only time in the running status is costed.
@@ -2442,7 +2442,7 @@ A namespace given with `--namespace` that the Application may not read usage in 
 What else to expect:
 
 - **An Instance with no list price** is left out of its group's cost, which is then shown with a `+` as a lower bound, or as `-` where nothing in the group has a price. A warning names each instance type left out with its running time, the five with the most first and the rest summed in one line (`--json`'s `unpriced` lists them all).
-- **A region whose prices cannot be read** is said so, and its Instances are treated as having no list price; the other regions are still costed. An Application that may not read cloud prices at all gets one warning, and no cost.
+- **A region whose prices cannot be read** is said so, and its Instances are treated as having no list price; the other regions are still costed. Where no region's can be read (as where the account is not offered cloud prices), one warning says so, with the reason they share. An Application that may not read cloud prices at all gets one warning, and no cost.
 - **Prices are kept** for 24 hours per region and used again, saying so, until `--refresh` fetches them afresh. Prices that could not be read are not kept.
 - **Under `--json`**, each group has `estimatedCost` (`null` where nothing in it has a price) and `unpricedRunningHours`, and the document has `currency`, `unpriced`, `unreadablePrices` and `pricesRefused`.
 

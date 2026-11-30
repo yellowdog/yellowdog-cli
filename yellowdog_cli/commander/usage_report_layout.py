@@ -32,10 +32,13 @@ REPORT_TITLE_WITHOUT_COST = "Compute Usage"
 # What the cost estimate leaves out: the explorer's cost heading says it, and
 # the report's footer with the '+' explained
 COST_NOTE = (
-    "Linux list prices today; spot Instances at the region's mean spot price;"
-    " no discounts, savings plans, licences or disks; running time only"
+    "today's Linux list prices, not those when the Instances ran; spot"
+    " Instances at the region's mean spot price; no discounts, savings plans,"
+    " licences or disks; running time only"
 )
 COST_CAVEAT = f"Estimated at {COST_NOTE}; + marks a cost with unpriced time"
+# The cost tile's figure where nothing was priced
+NOT_ESTIMATED = "Not estimated"
 # What the explorer and the report say of a view with no groups
 NO_INSTANCES = "No Instances in this window"
 NO_MATCHING_INSTANCES = "No Instances in this window match the filters"
@@ -820,8 +823,17 @@ def _cost_tile(document: dict, by_name: dict[str, str]) -> Tile:
     """
     currency = str(document.get("currency") or "USD")
     figure = by_name.get("Est. cost", "0.00")
+    if figure == "-":
+        # Nothing priced: said so, rather than a dollar sign and a dash
+        if document.get("pricesRefused"):
+            why = "This Application may not read cloud prices"
+        elif document.get("unreadablePrices"):
+            why = "List prices could not be read"
+        else:
+            why = "No list price for its running time"
+        return Tile("Estimated cost", NOT_ESTIMATED, why)
     value = f"${figure}" if currency == "USD" else f"{figure} {currency}"
-    return Tile("Estimated cost", value, f"{currency}, list prices")
+    return Tile("Estimated cost", value, f"{currency}, today's list prices")
 
 
 def within_text(level: Level) -> str:

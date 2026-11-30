@@ -47,17 +47,22 @@ _ON_DEMAND = "on-demand"
 _SPOT = "spot"
 
 
+# The longest a failed price search's reason is said
+_REASON_CHARS = 100
+
+
 @dataclass
 class Prices:
     """
     What list_prices() found: the prices, the places whose prices could not
-    be read, in order, and whether that was because the Application may not
-    read cloud prices at all.
+    be read, in order, with why (the failure's first line), and whether that
+    was because the Application may not read cloud prices at all.
     """
 
     prices: dict[PriceKey, float] = field(default_factory=dict)
     unreadable: list[tuple[str, str]] = field(default_factory=list)
     refused: bool = False
+    reasons: dict[tuple[str, str], str] = field(default_factory=dict)
 
 
 def list_prices(ctx: RunContext, places: set[tuple[str, str]]) -> Prices:
@@ -79,6 +84,7 @@ def list_prices(ctx: RunContext, places: set[tuple[str, str]]) -> Prices:
 
     prices: dict[PriceKey, float] = {}
     unreadable: list[tuple[str, str]] = []
+    reasons: dict[tuple[str, str], str] = {}
     ordered = sorted(places)
     for index, (provider, region) in enumerate(ordered):
         if provider not in CloudProvider.__members__:
@@ -100,6 +106,7 @@ def list_prices(ctx: RunContext, places: set[tuple[str, str]]) -> Prices:
             if code is ExitCode.PERMISSION:
                 return Prices(unreadable=unreadable + ordered[index:], refused=True)
             unreadable.append((provider, region))
+            reasons[(provider, region)] = _failure_text(e)
             continue
         on_demand: dict[PriceKey, float] = {}
         spot: dict[PriceKey, list[float]] = defaultdict(list)
@@ -129,7 +136,15 @@ def list_prices(ctx: RunContext, places: set[tuple[str, str]]) -> Prices:
         found.update({key: sum(values) / len(values) for key, values in spot.items()})
         _keep(ctx, (provider, region), found)
         prices.update(found)
-    return Prices(prices, unreadable)
+    return Prices(prices, unreadable, reasons=reasons)
+
+
+def _failure_text(error: BaseException) -> str:
+    """
+    A failed search's first line, shortened, as a warning says why.
+    """
+    text = (str(error).strip().splitlines() or [""])[0] or type(error).__name__
+    return text if len(text) <= _REASON_CHARS else text[: _REASON_CHARS - 1] + "…"
 
 
 def _cache_key(ctx: RunContext, place: tuple[str, str]) -> str:

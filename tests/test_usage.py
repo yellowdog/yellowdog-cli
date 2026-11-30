@@ -2017,7 +2017,11 @@ class TestCost:
         ctx = _ctx()
         _priced(ctx, HTTPError(response=SimpleNamespace(status_code=500)))
         assert usage_cost.list_prices(ctx, {("AWS", "eu-west-2")}) == (
-            usage_cost.Prices(unreadable=[("AWS", "eu-west-2")])
+            usage_cost.Prices(
+                unreadable=[("AWS", "eu-west-2")],
+                # The failure named, as a warning says why
+                reasons={("AWS", "eu-west-2"): "HTTPError"},
+            )
         )
 
     def test_a_refusal_stops_the_searches(self, platform):
@@ -3244,3 +3248,32 @@ def test_a_rule_sets_the_total_row_apart(platform, capsys):
     )
     # The heading's own rule, again above the Total row
     assert lines[total - 1].startswith("├") and lines[total - 1] == lines[2]
+
+
+class TestPricesUnreadableEverywhere:
+    """
+    Where every region's price search fails alike (Cloud Info not offered to
+    the account, say), one warning says so, not one per region.
+    """
+
+    def _two_regions(self, platform) -> None:
+        elsewhere = INSTANCES[2].replace("eu-west-2", "us-east-1").replace("i-2", "i-9")
+        platform.content = _zip(instances=[*INSTANCES, elsewhere])
+
+    def test_one_warning_for_every_region_failing_alike(self, platform, capsys):
+        self._two_regions(platform)
+        failed = HTTPError(
+            "404 Client Error: Not Found", response=SimpleNamespace(status_code=404)
+        )
+        out, err, _ = _show_priced(capsys, failed, usage_cost=True)
+        text = out + err
+        assert text.count("Could not read the list prices") == 1
+        assert (
+            "Could not read the list prices in any of the 2 regions"
+            " (404 Client Error: Not Found); no cost is estimated"
+        ) in text
+
+    def test_a_region_failing_alone_is_named(self, platform, capsys):
+        failed = HTTPError(response=SimpleNamespace(status_code=500))
+        out, err, _ = _show_priced(capsys, failed, usage_cost=True)
+        assert "Could not read the list prices in AWS eu-west-2;" in out + err

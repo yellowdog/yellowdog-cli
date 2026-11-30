@@ -663,8 +663,9 @@ def test_the_top_level_shows_namespaces_and_the_total(explorer, children):
     assert explorer._model.headerData(
         cost, Qt.Orientation.Horizontal, Qt.ItemDataRole.ToolTipRole
     ) == (
-        "Linux list prices today; spot Instances at the region's mean spot"
-        " price; no discounts, savings plans, licences or disks; running time only"
+        "today's Linux list prices, not those when the Instances ran; spot"
+        " Instances at the region's mean spot price; no discounts, savings"
+        " plans, licences or disks; running time only"
     )
 
 

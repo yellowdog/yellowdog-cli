@@ -403,7 +403,7 @@ def test_tiles_with_cost_copy_the_total_row():
         Tile("Instances", "43", "in 4 rows"),
         Tile("Running time", "254:06", "hours:minutes"),
         Tile("Total time", "270:48", "hours:minutes, all statuses"),
-        Tile("Estimated cost", "$1,238.47+", "USD, list prices"),
+        Tile("Estimated cost", "$1,238.47+", "USD, today's list prices"),
     ]
     assert made().caveat == COST_CAVEAT
     assert made().title == "Compute Usage and Cost"
@@ -700,3 +700,28 @@ def test_within_names_a_creator_by_its_key_not_its_id():
     assert levels is not None
     report = made(levels=tuple(levels))
     assert "Within: Creator render-farm (Application)" in report.scope_lines
+
+
+def test_the_cost_is_said_to_be_at_todays_prices():
+    assert "not those when the Instances ran" in COST_CAVEAT
+    assert tile(made(), "Estimated cost").note == "USD, today's list prices"
+
+
+@pytest.mark.parametrize(
+    "document, note",
+    [
+        ({"pricesRefused": True}, "This Application may not read cloud prices"),
+        (
+            {"unreadablePrices": [{"provider": "AWS", "region": "eu-west-2"}]},
+            "List prices could not be read",
+        ),
+        ({}, "No list price for its running time"),
+    ],
+)
+def test_a_cost_with_nothing_priced_is_not_estimated(document, note):
+    total = [*CR_TOTAL[:-1], "-"]
+    report = made(
+        document=dict(OCTOBER, namespace="team-render", **document), total=total
+    )
+    cost = tile(report, "Estimated cost")
+    assert (cost.value, cost.note) == ("Not estimated", note)

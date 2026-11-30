@@ -12,10 +12,12 @@ These changes alter what an existing script or configuration will see:
 
 ### yd usage
 
+- **Where no region's list prices can be read, `--cost` warns once**, with the reason they share, rather than once per region.
 - **`--columns <column>[,...]` chooses the figure columns the table and `--csv` show** (`instances`, the statuses, `total`, `cost`, `share`), in their fixed order.
 
 ### Commander
 
+- **The Usage Explorer says its prices are today's**, not those when the Instances ran, in the cost's tooltip and the PDF report's footnote and cost tile; a cost with nothing priced shows on the PDF as **Not estimated**, with why, rather than `$-`.
 - **The PDF report's Within line names each key with its values** (`Within: Namespace team-render › Compute Requirement render-nightly`), not the values alone.
 - **The Usage Explorer's command line prints the table it shows**: it carries `--columns` where the columns shown are not `yd usage`'s default, and changes as columns are hidden or shown. The last column shown cannot be hidden.
 
