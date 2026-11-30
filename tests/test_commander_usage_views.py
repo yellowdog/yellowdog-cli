@@ -26,6 +26,7 @@ from yellowdog_cli.commander.usage_views import (
     eligible_keys,
     figure_keys,
     heading,
+    moved_key,
     narrowed,
     narrowed_rows,
     preset_window,
@@ -292,7 +293,13 @@ def test_months_are_utc_whatever_the_clock():
 
 
 def test_command_line_quotes():
-    assert command_line(["--where", "cr==a b"]) == "yd usage --where 'cr==a b'"
+    assert command_line(["--where", "cr==a b"], windows=False) == (
+        "yd usage --where 'cr==a b'"
+    )
+    # cmd.exe reads no single quotes: double quotes on Windows
+    assert command_line(["--from", "2026-10-01 00:00 UTC"], windows=True) == (
+        'yd usage --from "2026-10-01 00:00 UTC"'
+    )
 
 
 def test_command_line_leaves_out_the_explorers_output_options():
@@ -673,3 +680,12 @@ def test_a_rows_cells_follow_the_figure_keys():
     keys = figure_keys(False)
     assert cells[1 + keys.index("pending")] == "0:02"
     assert cells[1 + keys.index("total")] == "0:03"
+
+
+def test_a_grouping_key_moves_within_the_keys():
+    assert moved_key(("namespace", "region", "cr"), "region", -1) == (
+        "region",
+        "namespace",
+        "cr",
+    )
+    assert moved_key(("namespace", "region"), "region", 1) is None

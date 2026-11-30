@@ -2,6 +2,23 @@
 
 The user-visible changes in each release of the YellowDog CLI, the newest first. Releases up to v13.1.0 are not recorded here.
 
+## 15.25.0 — 2026-11-30
+
+### Upgrading
+
+These changes alter what an existing script or configuration will see:
+
+- **`yd usage --csv` has new columns and a new order**: the statuses' hours run running and stopped first (`running_hours, stopped_hours, pending_hours, …`), a status counted alone under `--status` has no column of its own (`total_hours` is its time), and a last column holds each row's share, `share_of_time`, or `share_of_cost` with `--cost`.
+
+### yd usage
+
+- **The table ends with each row's share** of the total time, or with `--cost` of the cost (`Share of time`, `Share of cost`), and with `--status` shows a column for every status given, as the Usage Explorer shows the same command line.
+
+### Commander
+
+- **A Usage Explorer heading's right-click menu moves or removes a grouping column** (**Move … Left**, **Move … Right**, **Remove …**), regrouping the level as `--by` would, and **hides a figure column** (**Hide …**).
+- **On Windows, the Usage Explorer's command line is quoted with double quotes**, so a copied command with a space in a value (`--from "2026-10-01 00:00 UTC"`) runs in Command Prompt, which reads no single quotes, as well as in PowerShell.
+
 ## 15.24.0 — 2026-11-29
 
 ### Commander

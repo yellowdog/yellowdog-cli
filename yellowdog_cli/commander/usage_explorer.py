@@ -126,6 +126,7 @@ from yellowdog_cli.commander.usage_views import (
     drill_rows,
     eligible_keys,
     heading,
+    moved_key,
     narrowed_rows,
     preset_window,
     row_count_text,
@@ -1193,7 +1194,7 @@ class UsageExplorer(QDialog):
         self._table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._table.customContextMenuRequested.connect(self._show_row_menu)
         header.setToolTip(
-            "Click a heading to sort by it; right-click to show or hide columns"
+            "Click a heading to sort by it; right-click to move a grouping column, or show or hide columns"
         )
         self._table.doubleClicked.connect(lambda index: self._drill(index.row()))
         # Return drills and Cmd/Ctrl+C copies: taken here, before the view's
@@ -2254,15 +2255,84 @@ class UsageExplorer(QDialog):
     def _show_column_menu(self, position: QPoint) -> None:
         header = self._table.horizontalHeader()
         if header is not None:
-            self._column_menu().exec(header.mapToGlobal(position))
+            column = header.logicalIndexAt(position)
+            self._column_menu(column).exec(header.mapToGlobal(position))
 
-    def _column_menu(self) -> QMenu:
+    def _column_menu(self, column: int = -1) -> QMenu:
         """
-        The heading's right-click menu: Columns' ticks (_fill_column_menu()).
+        The heading's right-click menu: for a grouping column, moving it a
+        place left or right among the keys the level is totalled by, and
+        removing it from them, a regrouping the command line shows as
+        '--by'; for a figure column, hiding it; then Columns' ticks
+        (_fill_column_menu()). A figure column does not move: yd usage
+        prints them in its own order, which the table keeps.
         """
         menu = _TickMenu(self)
+        model = self._model
+        # The ticks first, since filling them clears the menu
         self._fill_column_menu(menu)
+        if not 0 <= column < model.columnCount():
+            return menu
+        name = model.heading(column)
+        figure = model.figure_at(column)
+        actions: list[QAction] = []
+        if figure is None:
+            for text, step in (("Left", -1), ("Right", 1)):
+                moved = self._key_move(column, step)
+                action = QAction(f"Move '{name}' {text}", menu)
+                action.setEnabled(not self._busy and moved is not None)
+                action.triggered.connect(partial(self._regroup, moved))
+                actions.append(action)
+            removed = self._key_removed(column)
+            remove = QAction(f"Remove '{name}'", menu)
+            remove.setEnabled(not self._busy and removed is not None)
+            remove.triggered.connect(partial(self._regroup, removed))
+            actions.append(remove)
+        else:
+            hide = QAction(f"Hide '{name}'", menu)
+            hide.setEnabled(figure in HIDEABLE_COLUMNS)
+            hide.triggered.connect(partial(self._show_column, figure, False))
+            actions.append(hide)
+        first = menu.actions()[0] if menu.actions() else None
+        for action in actions:
+            menu.insertAction(first, action)
+        menu.insertSeparator(first)
         return menu
+
+    def _shown_by(self, column: int) -> tuple[tuple[str, ...], str] | None:
+        """
+        The keys the level shown totals by and the one a grouping column
+        shows; None for another column or with nothing shown.
+        """
+        shown = self._shown
+        if shown is None or self._model.figure_at(column) is not None:
+            return None
+        by = shown.levels[-1].by
+        return (by, by[column]) if column < len(by) else None
+
+    def _key_move(self, column: int, step: int) -> tuple[str, ...] | None:
+        """
+        The keys with a grouping column's moved a place left (-1) or right
+        (1); None at that end of them.
+        """
+        found = self._shown_by(column)
+        return moved_key(*found, step) if found is not None else None
+
+    def _key_removed(self, column: int) -> tuple[str, ...] | None:
+        """
+        The keys without a grouping column's; None for the last, as Total by
+        keeps it.
+        """
+        found = self._shown_by(column)
+        return toggled_by(*found) if found is not None else None
+
+    def _regroup(self, by: tuple[str, ...] | None, *_checked: bool) -> None:
+        """
+        The level shown totalled by these keys, as Total by regroups it.
+        """
+        if by is not None and not self._busy:
+            self._staged_by = by
+            self._apply_total_by()
 
     def _fill_column_menu(self, menu: QMenu) -> None:
         """

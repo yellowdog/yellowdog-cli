@@ -19,6 +19,7 @@ from yellowdog_cli.commander.usage_views import (
     row_cells,
     share_basis,
 )
+from yellowdog_cli.utils import usage_text
 
 # The value columns after the key columns, and the '--sort' key of each
 VALUE_COLUMNS: tuple[tuple[str, str], ...] = (
@@ -34,8 +35,8 @@ COST_SORT_KEY = "cost"
 # the time, sorting as the figure it is a share of
 SHARE_KEY = "share"
 SHARE_HEADING = "Share"
-SHARE_OF_COST_HEADING = "Share of cost"
-SHARE_OF_TIME_HEADING = "Share of time"
+SHARE_OF_COST_HEADING = usage_text.SHARE_OF_COST_HEADING
+SHARE_OF_TIME_HEADING = usage_text.SHARE_OF_TIME_HEADING
 RAW_SHARE_HEADING = "{heading} (fraction)"
 # What the estimate leaves out, said on its heading
 COST_TOOLTIP = COST_NOTE
@@ -258,6 +259,12 @@ class UsageTableModel(QAbstractTableModel):
                     row.append(str(source.get("hours", {}).get(figure, 0)))
             rows.append(row)
         return rows
+
+    def figure_at(self, column: int) -> str | None:
+        """
+        The figure a column shows, None for a key column.
+        """
+        return self._figure(column)
 
     def _figure(self, column: int) -> str | None:
         """

@@ -2464,11 +2464,12 @@ class TestSort:
         )
 
 
+# In the order the Usage Explorer shows them: running and stopped first
 _CSV_HOURS = [
-    "pending_hours",
     "running_hours",
-    "stopping_hours",
     "stopped_hours",
+    "pending_hours",
+    "stopping_hours",
     "terminating_hours",
     "unknown_hours",
     "total_hours",
@@ -2485,18 +2486,20 @@ class TestCsv:
         capsys.readouterr()
         out, _ = _show(capsys, csv_output=True)
         rows = self._rows(out)
-        assert rows[0] == ["namespace", "instances", *_CSV_HOURS]
+        assert rows[0] == ["namespace", "instances", *_CSV_HOURS, "share_of_time"]
         assert rows[1][0] == "team-render"  # most total time first
         assert rows[2] == [
             "team-train",
             "3",
-            "0.1",
             "1.75",
             "0.0",
+            "0.1",
             "0.0",
             "0.0",
             "0.0",
             "1.85",
+            # 1.85 of 3.85 hours in all
+            "0.4805",
         ]
         assert len(rows) == 3  # no info lines on stdout
 
@@ -2511,16 +2514,17 @@ class TestCsv:
             csv_output=True,
         )
         table = self._rows(out)
-        assert table[0][-1] == "estimated_cost"
-        assert table[1][0] == "i-1" and table[1][-1] == "0.0"
-        assert table[2][0] == "(3 more)" and table[2][-1] == "0.01"
+        assert table[0][-2:] == ["estimated_cost", "share_of_cost"]
+        assert table[1][0] == "i-1" and table[1][-2] == "0.0"
+        assert table[2][0] == "(3 more)" and table[2][-2] == "0.01"
         assert len(table) == 3
 
     def test_csv_leaves_an_unpriced_cost_empty(self, platform, capsys):
         out, _, _ = _show_priced(
             capsys, [], usage_by=("pricing",), usage_cost=True, csv_output=True
         )
-        assert [row[-1] for row in self._rows(out)[1:]] == ["", ""]
+        # Nothing priced: no cost, and no share of it
+        assert [row[-2:] for row in self._rows(out)[1:]] == [["", ""], ["", ""]]
 
     def test_csv_quotes_a_comma(self, platform, capsys):
         platform.content = _zip(
@@ -3013,6 +3017,7 @@ class TestTheStatusFilter:
             "running_hours",
             "stopped_hours",
             "total_hours",
+            "share_of_time",
         ]
 
     def test_nothing_in_the_statuses_given_says_so(self, platform, capsys):
@@ -3076,3 +3081,55 @@ def test_a_status_counted_alone_is_the_total_column(platform, capsys):
 def test_cost_with_running_counted_is_accepted():
     parsed = _parsed_usage("--status", "running,pending", "--cost")
     assert parsed.usage_cost is True
+
+
+class TestTheTableMatchesTheExplorer:
+    """
+    yd usage's table and --csv show what the Usage Explorer shows for the
+    same command line: the statuses asked for, in its order, and the share.
+    """
+
+    def _header(self, out: str) -> str:
+        return next(line for line in out.splitlines() if "Instances" in line)
+
+    def test_the_table_has_a_share_of_the_time(self, platform, capsys):
+        out, _ = _show(capsys)
+        header = self._header(out)
+        assert header.index("Total (h:mm)") < header.index("Share of time")
+        train = next(line for line in out.splitlines() if "team-train" in line)
+        # --json's share, 0.4805, as the Usage Explorer writes it
+        assert "48.0%" in train
+
+    def test_with_cost_the_share_is_of_the_cost(self, platform, capsys):
+        rows = [_price("t2.small", "ON_DEMAND", 0.04)]
+        out, _, _ = _show_priced(capsys, rows, usage_cost=True)
+        header = self._header(out)
+        assert header.index("Est. cost (USD)") < header.index("Share of cost")
+
+    def test_every_status_asked_for_has_a_column_running_first(self, platform, capsys):
+        out, _ = _show(capsys, usage_status=("pending", "running"))
+        header = self._header(out)
+        assert header.index("Running (h:mm)") < header.index("Pending (h:mm)")
+        assert header.index("Pending (h:mm)") < header.index("Total (h:mm)")
+        assert "Stopped (h:mm)" not in header
+
+    def test_without_status_the_table_keeps_running_and_stopped(self, platform, capsys):
+        header = self._header(_show(capsys)[0])
+        assert "Pending (h:mm)" not in header
+        assert "Running (h:mm)" in header and "Stopped (h:mm)" in header
+
+    def test_the_csv_of_one_status_is_the_total_alone(self, platform, capsys):
+        out, _ = _show(capsys, csv_output=True, usage_status=("running",))
+        assert out.splitlines()[0].split(",") == [
+            "namespace",
+            "instances",
+            "total_hours",
+            "share_of_time",
+        ]
+
+    def test_the_shown_status_order_is_the_explorers(self):
+        from yellowdog_cli.commander.usage_views import figure_keys
+        from yellowdog_cli.utils.usage_text import SHOWN_STATUS_ORDER
+
+        keys = figure_keys(False)
+        assert tuple(k for k in keys if k in SHOWN_STATUS_ORDER) == SHOWN_STATUS_ORDER

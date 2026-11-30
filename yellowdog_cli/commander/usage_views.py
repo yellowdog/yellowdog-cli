@@ -7,7 +7,6 @@ CLI's, read from its `--json` document.
 
 import fnmatch
 import re
-import shlex
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 
@@ -16,11 +15,14 @@ from yellowdog_cli.utils.command_registry import (
     USAGE_SORT_VALUE_KEYS,
     USAGE_STATUSES,
 )
+from yellowdog_cli.utils.shell_command import shell_command
 from yellowdog_cli.utils.usage_text import (
+    SHOWN_STATUS_ORDER,
     cost_text_of,
     duration_text,
     heading,
     report_time,
+    share_text_of,
 )
 
 __all__ = [
@@ -45,6 +47,7 @@ __all__ = [
     "eligible_keys",
     "figure_keys",
     "heading",
+    "moved_key",
     "narrowed",
     "narrowed_rows",
     "preset_window",
@@ -101,10 +104,8 @@ _RELATIVE_PRESETS = {
     "Last 30 days": "30 days ago",
 }
 
-# The seconds columns after Total, hidden until asked for, in the order shown
-_OTHER_STATE_KEYS = ("pending", "stopping", "terminating", "unknown")
-# The statuses' columns in the order shown, running and stopped first
-_STATUS_ORDER = ("running", "stopped", *_OTHER_STATE_KEYS)
+# The statuses' columns in the order shown, yd usage's own
+_STATUS_ORDER = SHOWN_STATUS_ORDER
 
 
 # How a fixed time is written in --from and --until: UTC, to the minute, as
@@ -543,10 +544,12 @@ EXPLORER_OUTPUT_OPTIONS = frozenset({"--nf", "-q", "--json"})
 EXPLORER_VALUE_OPTIONS = frozenset({"--top"})
 
 
-def command_line(arguments: list[str]) -> str:
+def command_line(arguments: list[str], windows: bool | None = None) -> str:
     """
     The command as typed in a shell, for display and copying, less
-    EXPLORER_OUTPUT_OPTIONS and EXPLORER_VALUE_OPTIONS with their values.
+    EXPLORER_OUTPUT_OPTIONS and EXPLORER_VALUE_OPTIONS with their values:
+    quoted for the platform's shell (shell_command(), 'windows' None for the
+    platform this runs on).
     """
     shown: list[str] = []
     skip = False
@@ -557,16 +560,16 @@ def command_line(arguments: list[str]) -> str:
             skip = True
         elif argument not in EXPLORER_OUTPUT_OPTIONS:
             shown.append(argument)
-    return " ".join(["yd usage", *(shlex.quote(a) for a in shown)])
+    return shell_command(["yd", "usage", *shown], windows)
 
 
 def figure_keys(cost: bool, statuses: tuple[str, ...] | None = None) -> list[str]:
     """
-    The figure columns in the order shown: the Instances, each status's time
-    (running and stopped first), then the total, the cost when asked for and
-    the share; of the statuses, only those 'statuses' names where it is
-    given (those the document counted), and none where it names one alone,
-    whose time is the total.
+    The figure columns in the order shown, every status before the total as
+    yd usage prints them: the Instances, each status's time (running and
+    stopped first), then the total, the cost when asked for and the share; of the statuses, only those
+    'statuses' names where it is given (those the document counted), and
+    none where it names one alone, whose time is the total.
     """
     counted = set(statuses) if statuses is not None else None
     if counted is not None and len(counted) == 1:
@@ -578,6 +581,20 @@ def figure_keys(cost: bool, statuses: tuple[str, ...] | None = None) -> list[str
         keys.append("cost")
     keys.append("share")
     return keys
+
+
+def moved_key(by: tuple[str, ...], key: str, step: int) -> tuple[str, ...] | None:
+    """
+    The keys a level totals by with 'key' moved one place left (-1) or right
+    (1); None where it is at that end already.
+    """
+    at = by.index(key)
+    to = at + step
+    if not 0 <= to < len(by):
+        return None
+    keys = list(by)
+    keys[at], keys[to] = keys[to], keys[at]
+    return tuple(keys)
 
 
 def row_cells(
@@ -629,8 +646,7 @@ def share_text(row: dict, cost: bool) -> str:
     A row's share of the total as a percentage to one place, '-' where it
     has none (nothing to share, or nothing priced).
     """
-    share = (row.get("share") or {}).get(share_basis(cost))
-    return f"{share * 100:.1f}%" if isinstance(share, int | float) else "-"
+    return share_text_of((row.get("share") or {}).get(share_basis(cost)))
 
 
 def shown_crumbs(widths: list[int], more: int, room: int) -> list[int]:

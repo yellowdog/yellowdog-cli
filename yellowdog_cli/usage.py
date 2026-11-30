@@ -11,7 +11,6 @@ said above the table. '--json' prints one document holding the same.
 """
 
 import csv
-import shlex
 import sys
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -26,6 +25,7 @@ from yellowdog_cli.utils.printing import (
     print_json,
     print_warning,
 )
+from yellowdog_cli.utils.shell_command import shell_command
 from yellowdog_cli.utils.tables import print_table
 from yellowdog_cli.utils.usage_cost import (
     COST_CURRENCY,
@@ -51,7 +51,14 @@ from yellowdog_cli.utils.usage_report import (
     size_text,
     usage_report,
 )
-from yellowdog_cli.utils.usage_text import duration_text, heading, report_time
+from yellowdog_cli.utils.usage_text import (
+    SHOWN_STATUS_ORDER,
+    duration_text,
+    heading,
+    report_time,
+    share_heading,
+    share_text_of,
+)
 from yellowdog_cli.utils.wrapper import main_wrapper
 
 _SECONDS_PER_HOUR = 3600
@@ -73,13 +80,13 @@ def main(ctx: RunContext):
 def reuse_command(kept: KeptReport) -> str:
     """
     The yd usage command that uses a kept report again: its own window, and
-    its namespace if it was fetched for one.
+    its namespace if it was fetched for one, quoted for the platform's shell.
     """
     words = ["yd", "usage", "--from", kept.report.from_time]
     words += ["--until", kept.report.until_time]
     if kept.namespace:
         words += ["-n", kept.namespace]
-    return " ".join(shlex.quote(word) for word in words)
+    return shell_command(words)
 
 
 def show_reports(ctx: RunContext) -> None:
@@ -257,7 +264,7 @@ def show_usage(ctx: RunContext) -> None:
 
     if ctx.args.csv_output:
         csv.writer(sys.stdout, lineterminator="\n").writerows(
-            csv_rows(by, shown, rest, costing is not None, statuses)
+            csv_rows(by, shown, rest, costing is not None, statuses, whole)
         )
         # A partial cost is the number alone in the CSV: what it leaves out
         # is warned of on standard error
@@ -278,18 +285,19 @@ def show_usage(ctx: RunContext) -> None:
     if not groups:
         print_warning(_nothing_counted(where, chosen))
         return
-    # Running and stopped, the statuses the table shows, where counted; a
-    # status counted alone is the total, headed by its name
-    shown_statuses = [
-        s for s in ("running", "stopped") if s in statuses and len(statuses) > 1
-    ]
+    # The statuses with a column, as the Usage Explorer shows them: running
+    # and stopped, or every status '--status' gives; a status counted alone
+    # is the total, headed by its name
+    shown_statuses = _shown_statuses(statuses) if chosen else ["running", "stopped"]
     total_heading = statuses[0].capitalize() if len(statuses) == 1 else "Total"
+    cost = costing is not None
     headers = (
         [heading(key) for key in by]
         + ["Instances"]
         + [f"{status.capitalize()} (h:mm)" for status in shown_statuses]
         + [f"{total_heading} (h:mm)"]
-        + ([f"Est. cost ({COST_CURRENCY})"] if costing is not None else [])
+        + ([f"Est. cost ({COST_CURRENCY})"] if cost else [])
+        + [share_heading(cost)]
     )
     rows = [
         [
@@ -297,7 +305,8 @@ def show_usage(ctx: RunContext) -> None:
             f"{group.instances:,}",
             *(duration_text(group.seconds[status]) for status in shown_statuses),
             duration_text(group.total_seconds),
-            *([cost_text(group)] if costing is not None else []),
+            *([cost_text(group)] if cost else []),
+            share_text_of(_share(group, whole, cost)),
         ]
         for group in shown + ([rest] if rest is not None else [])
     ]
@@ -374,11 +383,13 @@ def csv_rows(
     rest: UsageGroup | None,
     cost: bool,
     statuses: tuple[str, ...] = tuple(STATUS_COLUMNS),
+    whole: UsageGroup | None = None,
 ) -> list[list[str]]:
     """
     '--csv''s rows, the header first: the '--by' keys as '--json' names
-    them, the Instances, each status counted's hours and the total as
-    decimal hours,
+    them, the Instances, each status counted's hours (in the order the
+    Usage Explorer shows them; none for a status counted alone, which is the
+    total) and the total as decimal hours,
     and with '--cost' the estimate, a partial one as the number alone and
     one with nothing priced empty; '--top''s remainder last.
     """
@@ -391,10 +402,12 @@ def csv_rows(
             for k in ((key, "creatorId") if key == "creator" else (key,))
         ),
         "instances",
-        *(f"{status}_hours" for status in statuses),
+        *(f"{status}_hours" for status in _shown_statuses(statuses)),
         "total_hours",
         *(["estimated_cost"] if cost else []),
+        f"share_of_{'cost' if cost else 'time'}",
     ]
+    whole = whole or _total_group(groups + ([rest] if rest is not None else []), {})
     rows = [header]
     for group in groups + ([rest] if rest is not None else []):
         estimate = estimated_cost(group) if cost else None
@@ -412,7 +425,7 @@ def csv_rows(
                 str(group.instances),
                 *(
                     str(round(group.seconds[status] / _SECONDS_PER_HOUR, 3))
-                    for status in statuses
+                    for status in _shown_statuses(statuses)
                 ),
                 str(round(group.total_seconds / _SECONDS_PER_HOUR, 3)),
                 *(
@@ -420,9 +433,35 @@ def csv_rows(
                     if not cost
                     else ["" if estimate is None else str(round(estimate, 2))]
                 ),
+                _share_cell(_share(group, whole, cost)),
             ]
         )
     return rows
+
+
+def _shown_statuses(statuses: tuple[str, ...]) -> list[str]:
+    """
+    The statuses counted that have a column, in the order shown
+    (SHOWN_STATUS_ORDER); none for one counted alone, which is the total.
+    """
+    if len(statuses) <= 1:
+        return []
+    return [status for status in SHOWN_STATUS_ORDER if status in statuses]
+
+
+def _share(group: UsageGroup, whole: UsageGroup, cost: bool) -> float | None:
+    """
+    A group's share of every group's total: of the estimated cost with
+    '--cost' (None where either has none), else of the time.
+    """
+    if not cost:
+        return share_of(group.total_seconds, whole.total_seconds)
+    part, total = estimated_cost(group), estimated_cost(whole)
+    return share_of(part, total) if part is not None and total is not None else None
+
+
+def _share_cell(share: float | None) -> str:
+    return "" if share is None else str(share)
 
 
 # The '--sort' keys other than the '--by' keys, each a group's value, the
@@ -665,12 +704,9 @@ def _share_json(group: UsageGroup, whole: UsageGroup, cost: bool) -> dict:
     A group's share of every group's total: of the time, and with '--cost'
     of the estimated cost (None where either has no estimate).
     """
-    share: dict = {"hours": share_of(group.total_seconds, whole.total_seconds)}
+    share: dict = {"hours": _share(group, whole, False)}
     if cost:
-        part, total = estimated_cost(group), estimated_cost(whole)
-        share["cost"] = (
-            share_of(part, total) if part is not None and total is not None else None
-        )
+        share["cost"] = _share(group, whole, True)
     return share
 
 

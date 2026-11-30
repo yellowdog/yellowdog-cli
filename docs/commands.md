@@ -2333,12 +2333,12 @@ yd usage --from '2026-11-01' --until '2026-11-08' --by namespace,instance-type
 2026-11-19 07:48:25 : Fetching the usage report from the Platform
 2026-11-19 07:48:26 : Report fetched now (2026-11-19 07:48 UTC, 48.2 kB), in '$TMPDIR/yellowdog-cli-usage-501/81a02021fcca0d50/report.zip'
 2026-11-19 07:48:26 : Instance usage from 2026-11-01 00:00 UTC until 2026-11-08 00:00 UTC, by namespace, instance-type
-    ┌──────────────┬─────────────────┬─────────────┬──────────────────┬──────────────────┬────────────────┐
-    │ Namespace    │ Instance type   │ Instances   │ Running (h:mm)   │ Stopped (h:mm)   │ Total (h:mm)   │
-    ├──────────────┼─────────────────┼─────────────┼──────────────────┼──────────────────┼────────────────┤
-    │ team-render  │ g4dn.xlarge     │ 1           │ 0:00             │ 168:00           │ 168:00         │
-    │ team-train   │ t3a.2xlarge     │ 121         │ 11:12            │ 0:00             │ 12:00          │
-    └──────────────┴─────────────────┴─────────────┴──────────────────┴──────────────────┴────────────────┘
+    ┌──────────────┬─────────────────┬─────────────┬──────────────────┬──────────────────┬────────────────┬─────────────────┐
+    │ Namespace    │ Instance type   │ Instances   │ Running (h:mm)   │ Stopped (h:mm)   │ Total (h:mm)   │ Share of time   │
+    ├──────────────┼─────────────────┼─────────────┼──────────────────┼──────────────────┼────────────────┼─────────────────┤
+    │ team-render  │ g4dn.xlarge     │ 1           │ 0:00             │ 168:00           │ 168:00         │ 93.3%           │
+    │ team-train   │ t3a.2xlarge     │ 121         │ 11:12            │ 0:00             │ 12:00          │ 6.7%            │
+    └──────────────┴─────────────────┴─────────────┴──────────────────┴──────────────────┴────────────────┴─────────────────┘
 2026-11-19 07:48:26 : Total: 2 rows, 122 Instances, 11:12 running of 180:00 in all statuses
 ```
 
@@ -2354,7 +2354,7 @@ Key options:
 - `--sort <key>[,...]` — the order of the groups, one key or several separated by commas, the most significant first: any `--by` key, in alphabetical order, or `instances`, `running`, `stopped`, `total` or `cost` (with `--cost`), the most first; `total` if not given. A key that is not one of the `--by` keys, `cost` without `--cost`, or `running` or `stopped` when `--status` leaves it out, is a usage error (exit code 2)
 - `--reverse` — invert the whole order `--sort` gives
 - `--top <n>` — show the first `<n>` groups in the order `--sort` gives, the most total time first if not given, and the rest summed in one row, the total line saying how many are shown of them all (`Total: 5 of 872 rows, …`)
-- `--csv` — print the table's rows as CSV, with the hours as decimal hours; not with `--json`
+- `--csv` — print the table's rows as CSV, with the hours as decimal hours and every status counted; not with `--json`
 - `--json`/`-J` — print one JSON document holding the window, the account's name and the Platform's URL, when the report was fetched, whether it was reused from an earlier run (`reused`) and where it is kept, each group's Instance count, its time in every status, in hours and in exact seconds, and its `share` of the total, and `total`, every group summed:
 
 ```json
@@ -2451,7 +2451,7 @@ yd usage --status running --by cr
 
 - **Only the time in the statuses given is counted**: the total, each group's share, `--sort total` and `--top` all count it alone.
 - **An Instance with no time in any of them is left out**, and a group of nothing but such Instances.
-- **The table shows the statuses counted**: its Running and Stopped columns only where counted, and the total line says what it counts (`… 11:12 in running`). `--csv` has a column per status counted, and `--json` holds those statuses alone in `hours` and `seconds`, naming them in `statuses`.
+- **The table shows the statuses counted**: a column for each status given, running and stopped first, and the total line says what it counts (`… 11:12 in running`). Without `--status` it shows Running and Stopped, the Total including the rest. `--csv` has a column per status counted, and `--json` holds those statuses alone in `hours` and `seconds`, naming them in `statuses`.
 - **A status counted alone is the total**: the table heads its total column with the status's name (`Pending (h:mm)`) rather than repeating it.
 - **The cost is of running time**: `--cost` needs `running` among the statuses counted, and is a usage error (exit code 2) without it.
 
@@ -2460,7 +2460,8 @@ yd usage --status running --by cr
 **`--top` and `--csv`.**
 
 - **The row `--top` adds** sums the groups it leaves out, so the columns still add up to the total line, which covers every group. Under `--json` it is `more`, holding the number of groups left out and their sums (`null` when none are).
-- **`--csv` writes a header row** naming the `--by` keys (`creator` followed by `creatorId`), `instances`, each status's hours, `total_hours` and, with `--cost`, `estimated_cost`, and nothing else on standard output. Warnings, and the instance types `--cost` had no price for, go to standard error.
+- **`--csv` writes a header row** naming the `--by` keys (`creator` followed by `creatorId`), `instances`, each status's hours (running and stopped first; none for a status counted alone, which is the total), `total_hours`, with `--cost` `estimated_cost`, and the share, `share_of_cost` with `--cost` else `share_of_time`, a fraction to four places, and nothing else on standard output.
+- **The table and `--csv` show what the Usage Explorer shows** for the same command line: the same statuses in the same order, and the same share, the table's `Share of time` or `Share of cost` column as a percentage. Warnings, and the instance types `--cost` had no price for, go to standard error.
 
 **Sources.** The report names an Instance's Compute Source by its name alone, without its template or the template's namespace, which need not be the Compute Requirement's. Sources of the same name in different templates are therefore one row under `--by source` and are matched together by `--where source=`; add `namespace` or `requirement` to `--by` to tell them apart by where they were used.
 

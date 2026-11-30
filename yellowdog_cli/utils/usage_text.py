@@ -80,3 +80,32 @@ def size_text(size: int) -> str:
         if scaled < 1000:
             return f"{scaled:,.1f} {unit}"
     return f"{scaled / 1000:,.1f} GB"
+
+
+# The order statuses are shown in, by yd usage's table and --csv and by the
+# Usage Explorer alike: running and stopped first, the time that costs and
+# the time that idles, then the rest in the report's order
+SHOWN_STATUS_ORDER: tuple[str, ...] = (
+    "running",
+    "stopped",
+    "pending",
+    "stopping",
+    "terminating",
+    "unknown",
+)
+
+# A share's heading: of the estimated cost where there is one, else of the time
+SHARE_OF_COST_HEADING = "Share of cost"
+SHARE_OF_TIME_HEADING = "Share of time"
+
+
+def share_heading(cost: bool) -> str:
+    return SHARE_OF_COST_HEADING if cost else SHARE_OF_TIME_HEADING
+
+
+def share_text_of(share: float | None) -> str:
+    """
+    A share as a percentage to one place ('48.1%'), '-' for none (nothing to
+    share, or nothing priced).
+    """
+    return f"{share * 100:.1f}%" if isinstance(share, int | float) else "-"
