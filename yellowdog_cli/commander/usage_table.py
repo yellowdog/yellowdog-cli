@@ -1,8 +1,10 @@
 """
 The Usage Explorer's table model: one row per group of a `yd usage --json`
 document, its cells as the CLI writes them (usage_views.row_cells()), and the
-document's own total as the last row. Commander sorts and adds up nothing:
-the rows arrive in the CLI's order and the Total row is the CLI's 'total'.
+document's own total as the last row; a document totalled by no key ('--by
+none') shown as its Total row alone, labelled in a column of its own.
+Commander sorts and adds up nothing: the rows arrive in the CLI's order and
+the Total row is the CLI's 'total'.
 """
 
 from typing import Any
@@ -48,6 +50,9 @@ HIDEABLE_COLUMNS: tuple[str, ...] = tuple(
     key for key in figure_keys(cost=False) if key != COST_SORT_KEY
 )
 TOTAL_LABEL = "Total"
+# The heading of the column labelling the Total row of a document totalled by
+# no key, which has no key column to label it in
+TOTAL_LABEL_HEADING = ""
 # The row summing the groups '--top' left out, as yd usage's own table labels it
 MORE_LABEL = "({count:,} more)"
 MORE_TOOLTIP = (
@@ -99,6 +104,9 @@ class UsageTableModel(QAbstractTableModel):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._by: list[str] = []
+        # The columns before the figures: the keys', or with no key, the one
+        # labelling the Total row
+        self._key_columns = 0
         self._cost = False
         self._groups: list[dict] = []
         self._rows: list[list[str]] = []
@@ -127,7 +135,11 @@ class UsageTableModel(QAbstractTableModel):
         as it was.
         """
         by = [str(key) for key in document["by"]]
-        groups = [dict(group) for group in document["groups"]]
+        counted = [dict(group) for group in document["groups"]]
+        # Totalled by no key, the one group is every Instance: the Total row
+        # alone shows it
+        groups = counted if by else []
+        key_columns = len(by) or 1
         # Grouped by Instance ID, each row is one Instance: no Instances column
         counts = INSTANCE_LEVEL not in by
         # The statuses whose time the document counts (--status), each a
@@ -148,9 +160,9 @@ class UsageTableModel(QAbstractTableModel):
             rows.append(cells)
             sources.append(dict(more))
         total = document.get("total")
-        if groups and isinstance(total, dict):
+        if counted and isinstance(total, dict):
             cells = self._cells(total, by, cost, counts, statuses)
-            cells[: len(by)] = [TOTAL_LABEL] + [""] * (len(by) - 1)
+            cells[: len(by)] = [TOTAL_LABEL] + [""] * (key_columns - 1)
             rows.append(cells)
             sources.append(dict(total))
         # In row_cells()'s order, which figure_keys() gives both
@@ -159,12 +171,14 @@ class UsageTableModel(QAbstractTableModel):
         ]
         self.beginResetModel()
         self._by, self._cost, self._groups, self._rows = by, cost, groups, rows
+        self._key_columns = key_columns
         self._figures = figures
         self._sources = sources
         self._more_label = more_label
         self._alone = alone
         self._has_total = len(rows) > len(groups) + (more_label is not None)
-        self._headings = [heading(key) for key in by] + [
+        self._headings = [heading(key) for key in by] or [TOTAL_LABEL_HEADING]
+        self._headings += [
             self._figure_heading(key, document, cost, alone) for key in figures
         ]
         self.endResetModel()
@@ -240,11 +254,10 @@ class UsageTableModel(QAbstractTableModel):
             for column in columns:
                 figure = self._figure(column)
                 if figure is None:
-                    key = self._by[column]
                     row.append(
                         (label if column == 0 else "")
                         if label is not None
-                        else str(source.get(key, ""))
+                        else str(source.get(self._by[column], ""))
                     )
                 elif figure == "instances":
                     row.append(str(source.get("instances", 0)))
@@ -271,13 +284,14 @@ class UsageTableModel(QAbstractTableModel):
         The figure a column shows ('instances', a state or 'total' for its
         hours, or 'cost'); None for a key column.
         """
-        if column < len(self._by):
+        if column < self._key_columns:
             return None
-        return self._figures[column - len(self._by)]
+        return self._figures[column - self._key_columns]
 
     def clear(self) -> None:
         self.beginResetModel()
         self._by, self._groups, self._rows, self._headings = [], [], [], []
+        self._key_columns = 0
         self._figures = []
         self._sources = []
         self._more_label = None
@@ -288,6 +302,21 @@ class UsageTableModel(QAbstractTableModel):
     @property
     def by(self) -> list[str]:
         return list(self._by)
+
+    @property
+    def key_columns(self) -> int:
+        """
+        The columns before the figures: one per key, or with no key, the one
+        labelling the Total row; none while nothing is shown.
+        """
+        return self._key_columns
+
+    @property
+    def total_alone(self) -> bool:
+        """
+        Whether the Total row is the only row: a document totalled by no key.
+        """
+        return self._has_total and not self._by
 
     def group(self, row: int) -> dict | None:
         """
@@ -329,8 +358,8 @@ class UsageTableModel(QAbstractTableModel):
         column, which the CLI does not sort by. Read from the column's own
         figure, since the Instances column comes and goes.
         """
-        if column < len(self._by):
-            return self._by[column]
+        if column < self._key_columns:
+            return self._by[column] if column < len(self._by) else None
         figure = self._figure(column)
         if figure == SHARE_KEY:
             return COST_SORT_KEY if self._cost else "total"
@@ -377,7 +406,7 @@ class UsageTableModel(QAbstractTableModel):
         The column of a figure ('instances', 'running', 'pending', ...), None
         while nothing is shown.
         """
-        for column in range(len(self._by), len(self._headings)):
+        for column in range(self._key_columns, len(self._headings)):
             if self._figure(column) == key:
                 return column
         return None
@@ -432,7 +461,7 @@ class UsageTableModel(QAbstractTableModel):
             lines = []
             if mark is not None:
                 place, most_first = mark
-                figure = section >= len(self._by)
+                figure = section >= self._key_columns
                 lines.append(
                     f"Sorted {ordinal(place)}, {direction_text(figure, most_first)}"
                 )
@@ -444,7 +473,7 @@ class UsageTableModel(QAbstractTableModel):
     def _alignment(self, column: int) -> Qt.AlignmentFlag:
         horizontal = (
             Qt.AlignmentFlag.AlignLeft
-            if column < len(self._by)
+            if column < self._key_columns
             else Qt.AlignmentFlag.AlignRight
         )
         return horizontal | Qt.AlignmentFlag.AlignVCenter

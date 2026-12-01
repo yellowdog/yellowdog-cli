@@ -3777,12 +3777,23 @@ USAGE_GROUP_KEYS: tuple[str, ...] = (
 )
 
 
+# The '--by' value that totals by no key: every Instance counted as one group
+USAGE_BY_NONE = "none"
+
+
 def usage_group_keys(value: str) -> tuple[str, ...]:
     """
     A '--by' value: one grouping key, or several separated by commas, each
-    one of USAGE_GROUP_KEYS and none given twice.
+    one of USAGE_GROUP_KEYS and none given twice; or USAGE_BY_NONE alone, no
+    key at all.
     """
     keys = tuple(key.strip().lower() for key in value.split(","))
+    if USAGE_BY_NONE in keys:
+        if len(keys) > 1:
+            raise ArgumentTypeError(
+                f"'{USAGE_BY_NONE}' is given alone: it totals by no key"
+            )
+        return ()
     for key in keys:
         if key not in USAGE_GROUP_KEYS:
             raise ArgumentTypeError(
@@ -3941,12 +3952,14 @@ def check_usage_sort(args: Namespace, parser: ArgumentParser) -> None:
     key '--by' does not name, 'cost' without '--cost', or a status '--status'
     does not count.
     """
-    by = getattr(args, "usage_by", None) or ("namespace",)
+    by = getattr(args, "usage_by", None)
+    by = ("namespace",) if by is None else by
     statuses = getattr(args, "usage_status", None) or USAGE_STATUSES
     for key in getattr(args, "usage_sort", None) or ():
         if key in USAGE_GROUP_KEYS and key not in by:
             parser.error(
-                f"--sort {key} needs {key} in --by (the groups are by: {', '.join(by)})"
+                f"--sort {key} needs {key} in --by (the groups are by:"
+                f" {', '.join(by) or USAGE_BY_NONE})"
             )
         if key == "cost" and not getattr(args, "usage_cost", False):
             parser.error("--sort cost needs --cost")
@@ -4049,7 +4062,8 @@ COMMANDS["yd-usage"] = Command(
             help=(
                 "what to total the Instances by, one key or several separated"
                 f" by commas: {', '.join(USAGE_GROUP_KEYS)} ('namespace' if not"
-                " given)"
+                f" given); '{USAGE_BY_NONE}' alone for one row, every Instance's"
+                " usage in total"
             ),
         ),
         option(
@@ -4177,7 +4191,8 @@ COMMANDS["yd-usage"] = Command(
     tool_description=(
         "Show the hours Instances spent in each status (pending, running,"
         " stopping, stopped, terminating, unknown, and in all) over a time"
-        " window, totalled by namespace or by the keys 'usage_by' lists, from"
+        " window, totalled by namespace or by the keys 'usage_by' lists"
+        " ('none' alone for one group, every Instance in total), from"
         " the Platform's compute usage report, which counts only the time"
         " inside the window. 'usage_where' narrows the Instances counted, each"
         " entry 'key=pattern' (a glob in any case) or 'key==value' (exactly,"

@@ -2348,7 +2348,7 @@ yd usage --from '2026-11-01' --until '2026-11-08' --by namespace,instance-type
 
 Key options:
 - `--from` and `--until` — the window, each a date and time in any form the [dateparser](https://dateparser.readthedocs.io/) library reads (`2026-11-01`, `3 days ago`); `7 days ago` and `now` if not given
-- `--by` — what to total by, one key or several separated by commas: `namespace` (the default), `tag`, `cr` (the Compute Requirement's name), `cr-id` (its ID), `creator` (the Application or user that provisioned the Compute Requirement, by name), `creator-id` (its ID), `provider`, `region`, `instance-type`, `source` (the Compute Source's name), `pricing` (`spot` or `on-demand`) and `instance-id` (the Instance's ID)
+- `--by` — what to total by, one key or several separated by commas: `namespace` (the default), `tag`, `cr` (the Compute Requirement's name), `cr-id` (its ID), `creator` (the Application or user that provisioned the Compute Requirement, by name), `creator-id` (its ID), `provider`, `region`, `instance-type`, `source` (the Compute Source's name), `pricing` (`spot` or `on-demand`) and `instance-id` (the Instance's ID); or `none` alone, for one row, the Total, of every Instance counted
 - `--where` — count only the Instances matching a filter, `key=pattern`, over the keys `--by` takes, the pattern a glob in any case (`provider=aws`, `instance-type='g4dn.*'`), or `key==value`, the value exactly and with its case (`cr==Render`); repeatable, different keys all having to match and the same key again matching either
 - `--namespace`/`-n` — report on one namespace; every namespace if not given. A namespace that does not exist is an error (exit code 6) when nothing ran in it
 - `--refresh`/`-R` — fetch the report again (see below), and with `--cost` the list prices
@@ -2407,6 +2407,9 @@ yd usage --from '3 months' --cost --by provider,instance-id --sort provider,cost
 
 # Every Compute Requirement's hours, for a spreadsheet
 yd usage --by namespace,cr --csv > usage.csv
+
+# All usage in every namespace, one row, with its cost
+yd usage --by none --cost
 ```
 
 A date with no time, such as `2026-10-01`, is midnight in your local time zone; the summary line shows the window in UTC. To give a date in another time zone, add it: `--from '2026-10-01 UTC'` is midnight UTC wherever the command runs, and an offset (`'2026-10-01 09:00 +02:00'`) or an abbreviation (`EST`) works too, though a name such as `Europe/Paris` does not.
@@ -2466,6 +2469,7 @@ yd usage --status running --by cr
 **`--top` and `--csv`.**
 
 - **The row `--top` adds** sums the groups it leaves out, so the columns still add up to the Total row, which covers every group. Under `--json` it is `more`, holding the number of groups left out and their sums (`null` when none are).
+- **`--by none`** totals by no key: the table is its Total row alone, `--csv` one row of figures under the header, and `--json` one group holding no keys, `by` being `[]`. `--where`, `--status`, `--cost` and `--columns` apply as they do to any grouping.
 - **`--csv` writes a header row** naming the `--by` keys (`creator` followed by `creatorId`), `instances`, each status's hours (running and stopped first; none for a status counted alone, which is the total), `total_hours`, with `--cost` `estimated_cost`, and the share, `share_of_cost` with `--cost` else `share_of_time`, a fraction to four places, and nothing else on standard output.
 - **The table shows what the Usage Explorer shows** for the same command line: the same columns in the same order, a **Total** row at the foot, and the row count beneath. The explorer's command line carries `--columns` when it shows other columns than these. `--csv` has the same columns, and no Total row, so that a spreadsheet can sum it. Warnings, and the instance types `--cost` had no price for, go to standard error.
 

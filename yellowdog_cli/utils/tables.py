@@ -878,7 +878,8 @@ def print_table(headers: list[str], rows: list[list], total: bool = False) -> No
     printed as given: the builders format their numbers, which tabulate would
     otherwise reformat column by column ('0.3450' as '0.345'). With 'total',
     the last row is set apart by the heading's own rule, drawn here rather
-    than by tabulate's SEPARATING_LINE, which tabulate 0.9 draws broken.
+    than by tabulate's SEPARATING_LINE, which tabulate 0.9 draws broken; a
+    total alone is beneath the heading's rule already.
     """
     text = tabulate(
         rows,
@@ -886,7 +887,7 @@ def print_table(headers: list[str], rows: list[list], total: bool = False) -> No
         tablefmt="simple_outline",
         disable_numparse=True,
     )
-    if total and rows:
+    if total and len(rows) > 1:
         lines = text.split("\n")
         # Top border, headings, their rule, the rows, the bottom border
         lines.insert(len(lines) - 2, lines[2])

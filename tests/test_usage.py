@@ -264,6 +264,83 @@ class TestGroupKeys:
         with pytest.raises(ArgumentTypeError, match="invalid grouping 'spot'"):
             usage_group_keys("spot")
 
+    def test_none_alone_totals_by_nothing(self):
+        assert usage_group_keys("none") == ()
+        assert usage_group_keys(" None ") == ()
+
+    def test_none_with_a_key_is_refused(self):
+        with pytest.raises(ArgumentTypeError, match="'none' is given alone"):
+            usage_group_keys("none,namespace")
+
+    def test_the_parser_reads_none_as_no_keys(self):
+        assert _parsed_usage("--by", "none").usage_by == ()
+
+    def test_none_sorts_by_no_key(self, capsys):
+        with pytest.raises(SystemExit):
+            _parsed_usage("--by", "none", "--sort", "namespace")
+        assert (
+            "--sort namespace needs namespace in --by (the groups are by: none)"
+            in capsys.readouterr().err
+        )
+        assert _parsed_usage("--by", "none", "--sort", "running").usage_sort == (
+            "running",
+        )
+
+
+class TestNoGrouping:
+    """
+    '--by none': every Instance counted as one group, shown as the Total row
+    alone, as the Usage Explorer shows a level totalled by nothing.
+    """
+
+    def test_the_table_is_the_total_row_alone(self, platform, capsys):
+        out, err = _show(capsys, usage_by=())
+        assert err == ""
+        assert (
+            "Instance usage from 2026-11-01 00:00 UTC until 2026-11-08 00:00 UTC,"
+            " in total" in out
+        )
+        assert "team-render" not in out and "team-train" not in out
+        assert _total_row(out) == ["Total", "4", "1:45", "2:00", "3:51", "100.0%"]
+        header = next(line for line in out.splitlines() if "Instances" in line)
+        assert "Namespace" not in header
+        # One row, the total: no row count beneath it, and only the
+        # heading's rule above it
+        assert not out.rstrip().endswith("row")
+        assert len([line for line in out.splitlines() if "├" in line]) == 1
+
+    def test_json_has_one_group_without_keys(self, platform, capsys):
+        out, _ = _show(capsys, usage_by=(), json_output=True, json=True)
+        document = loads(out)
+        assert document["by"] == []
+        [group] = document["groups"]
+        assert group["instances"] == 4
+        assert next(iter(group)) == "instances"
+        assert group["hours"] == document["total"]["hours"]
+        assert document["total"]["groups"] == 1
+
+    def test_csv_is_one_row_of_figures(self, platform, capsys):
+        import csv
+
+        out, _ = _show(capsys, usage_by=(), csv_output=True)
+        rows = list(csv.reader(io.StringIO(out)))
+        assert rows[0] == ["instances", *_CSV_HOURS, "share_of_time"]
+        assert len(rows) == 2
+        assert rows[1][0] == "4" and rows[1][-1] == "1.0"
+
+    def test_the_filters_still_apply(self, platform, capsys):
+        out, _ = _show(
+            capsys,
+            usage_by=(),
+            usage_where=[("namespace", "team-train")],
+            json_output=True,
+            json=True,
+        )
+        document = loads(out)
+        assert document["by"] == []
+        [group] = document["groups"]
+        assert group["instances"] == 3
+
 
 class TestTheReportsWait:
     @pytest.mark.parametrize(
@@ -2902,6 +2979,7 @@ def platform_root(platform) -> Path:
         (["--cost"], "--cost"),
         (["--from", "3 days ago"], "--from"),
         (["--by", "region"], "--by"),
+        (["--by", "none"], "--by"),
         (["-n", "team-a"], "--namespace"),
         (["--csv"], "--csv"),
         (["--refresh"], "--refresh"),

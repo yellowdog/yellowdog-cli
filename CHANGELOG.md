@@ -4,6 +4,14 @@ The user-visible changes in each release of the YellowDog CLI, the newest first.
 
 ## Unreleased
 
+### yd usage
+
+- **`--by none` totals every Instance counted as one row**, the Total, with no subdivision: all usage in every namespace, or in those `-n` and `--where` choose. `--csv` gives one row of figures, and `--json` one group holding no keys.
+
+### Commander
+
+- **The Usage Explorer's Total by can be emptied**: unticking every key shows the level's usage as its Total row alone, which the CSV and PDF reports keep as the one row.
+
 ## 15.26.0 — 2026-11-30
 
 ### Upgrading

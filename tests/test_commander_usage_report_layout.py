@@ -350,6 +350,19 @@ def test_scope_lines():
     assert not any(line.startswith("Within") for line in top.scope_lines)
 
 
+def test_a_view_totalled_by_nothing_says_so():
+    content = made(
+        document=dict(OCTOBER, by=[]),
+        levels=(Level(()),),
+        headings=["", *CR_HEADINGS[1:]],
+        rows=[],
+        sort="Total (h:mm), most first",
+    )
+    # One row: no key, and no order to state
+    assert content.scope_lines[1] == "Totalled by nothing: every Instance in one row"
+    assert tile(content, "Instances") == Tile("Instances", "43", "in all")
+
+
 def test_a_find_is_stated_with_the_scope():
     levels = (
         DRILLED[0],

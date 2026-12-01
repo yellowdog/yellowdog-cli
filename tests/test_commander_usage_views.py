@@ -142,6 +142,20 @@ def test_sort_order_is_each_key_and_whether_the_most_or_z_is_first(level, expect
     assert sort_order(level) == expected
 
 
+def test_a_level_by_nothing_asks_for_by_none():
+    levels = [Level(("namespace",)), Level((), (("namespace", "team-render"),))]
+    args = view_args(Scope("a", "b", None, False), levels)
+    assert args[args.index("--by") + 1] == "none"
+    assert args[args.index("--where") + 1] == "namespace==team-render"
+    # Find has no column to look in
+    find = [Level((), match="render")]
+    assert "--where" not in view_args(Scope("a", "b", None, False), find)
+
+
+def test_a_level_by_nothing_drills_into_nothing():
+    assert drill([Level(())], {"instances": 3}) is None
+
+
 def test_drill_filters_exactly_and_moves_down_the_path():
     levels = drill([Level(("namespace",))], {"namespace": "team-render"})
     assert levels is not None
@@ -249,8 +263,9 @@ def test_the_eligible_keys_are_those_no_filter_fixes():
 def test_toggling_keys():
     assert toggled_by(("namespace",), "region") == ("namespace", "region")
     assert toggled_by(("namespace", "region"), "namespace") == ("region",)
-    # The last key stays
-    assert toggled_by(("namespace",), "namespace") is None
+    # The last key unticked totals by nothing: the Total row alone
+    assert toggled_by(("namespace",), "namespace") == ()
+    assert toggled_by((), "region") == ("region",)
     # Instance ID combines with the others, as any key does
     assert toggled_by(("namespace", "region"), INSTANCE_LEVEL) == (
         "namespace",
