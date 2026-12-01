@@ -24,16 +24,12 @@ from yellowdog_cli.commander.commander import (
 )
 from yellowdog_cli.commander.output_pane import default_output_font
 from yellowdog_cli.commander.startup import StartupSettings
-from yellowdog_cli.commander.usage_explorer import UsageExplorer
+from yellowdog_cli.commander.usage_explorer import UsageExplorer, explorer_title
 from yellowdog_cli.utils.output_style import ERROR_MARKER
 from yellowdog_cli.utils.paths import default_config_file
 
 SELECT_CAPTION = "Please select a configuration file"
 SELECT_FILTER = "*.toml"
-
-
-def explorer_title(config_file: str) -> str:
-    return f"Usage Explorer \N{EM DASH} {config_file}"
 
 
 def chosen_config_file(

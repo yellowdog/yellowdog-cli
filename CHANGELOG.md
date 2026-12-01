@@ -4,6 +4,10 @@ The user-visible changes in each release of the YellowDog CLI, the newest first.
 
 ## Unreleased
 
+### Commander
+
+- **The Usage Explorer's title names the CLI's version**, as Commander's own window does: `Usage Explorer (v<version>) — /path/to/config.toml`.
+
 ## 15.27.0 — 2026-12-01
 
 ### yd usage

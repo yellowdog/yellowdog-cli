@@ -81,6 +81,7 @@ from PyQt6.QtWidgets import (
     QWidgetAction,
 )
 
+from yellowdog_cli._version import __version__
 from yellowdog_cli.commander import file_dialogs
 from yellowdog_cli.commander.branding import BRANDING_IMAGE_SIZE, branding_pixmap
 from yellowdog_cli.commander.elision import elide_middle
@@ -528,6 +529,14 @@ class _View:
 
     scope: Scope
     levels: tuple[Level, ...]
+
+
+def explorer_title(config_file: str) -> str:
+    """
+    The window's title: the CLI's version, as Commander's own window names
+    it, and the configuration file explored.
+    """
+    return f"Usage Explorer (v{__version__}) \N{EM DASH} {config_file}"
 
 
 def _minutes_and_seconds(seconds: float) -> str:

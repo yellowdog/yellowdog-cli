@@ -90,7 +90,11 @@ from yellowdog_cli.commander.output_pane import (
 from yellowdog_cli.commander.results_panel import ResultsPanel
 from yellowdog_cli.commander.startup import StartupSettings
 from yellowdog_cli.commander.stderr_filter import install_stderr_filter
-from yellowdog_cli.commander.usage_explorer import UnusableArguments, UsageExplorer
+from yellowdog_cli.commander.usage_explorer import (
+    UnusableArguments,
+    UsageExplorer,
+    explorer_title,
+)
 from yellowdog_cli.commander.window_base import (
     CWD,
     UNDECORATED_YD_COMMANDS,
@@ -1131,7 +1135,7 @@ class YellowDogApp(WorkPanel, ComputePanel, ResultsPanel):
         The explorer's title, naming the configuration file by its full path,
         since one of the same name may sit in many directories.
         """
-        return f"Usage Explorer \N{EM DASH} {abspath(cast(str, self._config_file))}"
+        return explorer_title(abspath(cast(str, self._config_file)))
 
     def _show_usage_explorer_action(self) -> None:
         """

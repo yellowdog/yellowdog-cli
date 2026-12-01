@@ -20,6 +20,7 @@ from test_commander_usage_explorer import (  # noqa: F401
     usage_answer,
 )
 
+from yellowdog_cli._version import __version__
 from yellowdog_cli.commander import usage_explorer_app
 from yellowdog_cli.commander.commander import SETTING_DARK_MODE
 from yellowdog_cli.commander.launcher import parse_args
@@ -28,6 +29,12 @@ from yellowdog_cli.commander.usage_explorer_app import (
     chosen_config_file,
     explorer_title,
 )
+
+
+def test_the_title_names_the_version_and_the_configuration():
+    assert explorer_title("/work/config.toml") == (
+        f"Usage Explorer (v{__version__}) \N{EM DASH} /work/config.toml"
+    )
 
 
 @pytest.fixture

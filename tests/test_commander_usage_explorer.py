@@ -42,6 +42,7 @@ from PyQt6.QtWidgets import (
 )
 
 import yellowdog_cli.commander.usage_explorer as usage_explorer
+from yellowdog_cli._version import __version__
 from yellowdog_cli.commander import commander, usage_explorer
 from yellowdog_cli.commander.branding import BRANDING_IMAGE_SIZE
 from yellowdog_cli.commander.commander import YellowDogApp
@@ -2495,7 +2496,10 @@ def test_the_button_opens_one_explorer_and_raises_it(window, config, children):
     explorer = window._usage_explorer
     assert explorer is not None and explorer.isVisible()
     assert explorer.parent() is None
-    assert explorer.windowTitle() == f"Usage Explorer \N{EM DASH} {config}"
+    # Named with the CLI's version, as Commander's own window is
+    assert explorer.windowTitle() == (
+        f"Usage Explorer (v{__version__}) \N{EM DASH} {config}"
+    )
     settle(explorer)
     # No report until asked for
     assert usage_children(children) == []
@@ -2550,7 +2554,9 @@ def test_a_new_configuration_resets_the_explorer(window, config, children, tmp_p
     window._set_config_file(str(other))
     settle(explorer)
     assert window._usage_explorer is explorer
-    assert explorer.windowTitle() == f"Usage Explorer \N{EM DASH} {other}"
+    assert explorer.windowTitle() == (
+        f"Usage Explorer (v{__version__}) \N{EM DASH} {other}"
+    )
     assert explorer.breadcrumb_text() == "All"
     assert len(usage_children(children)) == runs
     fetch(explorer)
