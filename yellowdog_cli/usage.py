@@ -3,7 +3,8 @@
 """
 yd usage: the hours Instances spent in each status over a time window
 ('--from', '--until'), totalled by namespace or the other keys '--by'
-names, from the Platform's compute usage report (utils/usage_report.py).
+names ('--by none': every Instance as one group, the Total row alone),
+from the Platform's compute usage report (utils/usage_report.py).
 The report is kept as CSV files in a private temporary directory and used
 again for the same window and namespace until '--refresh' fetches it
 afresh; the window it covers, when it was fetched and where it is kept are
@@ -160,7 +161,8 @@ def show_usage(ctx: RunContext) -> None:
             f" ({_shown(until_time)})"
         )
     namespace = ctx.args.namespace or None
-    by = list(ctx.args.usage_by or ("namespace",))
+    # None of them for '--by none': every Instance counted is one group
+    by = list(("namespace",) if ctx.args.usage_by is None else ctx.args.usage_by)
     # The statuses whose time is counted, in the report's order: every one
     # without '--status'
     chosen = ctx.args.usage_status or None
@@ -288,7 +290,8 @@ def show_usage(ctx: RunContext) -> None:
     scope = f" in namespace '{namespace}'" if namespace else ""
     print_info(
         f"Instance usage{scope} from {_shown_text(report.from_time)} until"
-        f" {_shown_text(report.until_time)}, by {', '.join(by)}"
+        f" {_shown_text(report.until_time)}, "
+        + (f"by {', '.join(by)}" if by else "in total")
         + (f", where {_filter_text(where)}" if where else "")
         + (f", counting {', '.join(statuses)}" if chosen else "")
     )
@@ -301,15 +304,16 @@ def show_usage(ctx: RunContext) -> None:
     columns = _table_columns(ctx, by, cost, chosen)
     # A status counted alone is the total, headed by its name
     total_heading = statuses[0].capitalize() if len(statuses) == 1 else "Total"
-    headers = [heading(key) for key in by] + [
-        _column_heading(column, cost, total_heading) for column in columns
-    ]
+    # Totalled by no key, the one group is the Total row alone, its label in
+    # a column of its own, as the explorer shows it
+    headers = [heading(key) for key in by] or [""]
+    headers += [_column_heading(column, cost, total_heading) for column in columns]
     # The rows, '--top''s remainder, and the Total row, as the explorer ends
     whole_total = _total_group(groups, {})
     total_keys = ["Total"] + [""] * (len(by) - 1)
     rows = [
         [*group.keys.values(), *(_column_cell(c, group, whole, cost) for c in columns)]
-        for group in shown + ([rest] if rest is not None else [])
+        for group in (shown + ([rest] if rest is not None else []) if by else [])
     ]
     rows.append(
         [*total_keys, *(_column_cell(c, whole_total, whole, cost) for c in columns)]
@@ -317,8 +321,10 @@ def show_usage(ctx: RunContext) -> None:
     print_table(headers, rows, total=True)
     for line in _unpriced_lines(costing):
         print_warning(line)
-    # The row count beneath, as the explorer says it
-    print_info(_rows_text(len(shown), len(groups)))
+    # The row count beneath, as the explorer says it; none for the Total row
+    # alone
+    if by:
+        print_info(_rows_text(len(shown), len(groups)))
 
 
 def _table_columns(

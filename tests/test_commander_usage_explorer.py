@@ -57,6 +57,7 @@ from yellowdog_cli.commander.usage_explorer import (
     CRUMB_SEPARATOR,
     DARK_SEPARATOR_STYLE,
     EXPORTED_PDF_LOG,
+    KEPT_FAILED_TOOLTIP,
     KEPT_SEPARATOR,
     NAMESPACE_BOX_CHARS,
     NOT_COSTED_NOTE,
@@ -506,6 +507,10 @@ def usage_answer(command: str, args: list[str]):
         ]
         body = document(["cr"], groups, reused, unpriced=(UNPRICED,))
         return json.dumps(body), "", 0, 0
+    if by == "none":
+        # Every Instance as one group
+        groups = [group({}, 20, 53.2, 12.0, 279.80, 0.7)]
+        return json.dumps(document([], groups, reused)), "", 0, 0
     keys = by.split(",")
     groups = [group(dict.fromkeys(keys, "x"), 1, 1.0, 0.0, 1.0)]
     return json.dumps(document(keys, groups, reused)), "", 0, 0
@@ -890,17 +895,28 @@ def test_the_command_line_is_the_views_and_can_be_copied(explorer, children, qap
     assert FROM_TEXT in explorer._command_line.text()
 
 
-def test_a_fetch_is_logged_and_a_regroup_is_not(explorer, children):
+def test_every_view_is_logged_as_executed_and_a_fetch_too(explorer, children, tmp_path):
     # Quoted for this platform's shell: double quotes on Windows
     quote = '"' if sys.platform == "win32" else "'"
-    assert explorer.log_lines == [
-        "Fetched the usage report: yd usage -c config.toml"
+    line = (
+        "yd usage -c config.toml"
         f" --from {quote}7 days ago{quote} --until now --by namespace --cost"
+    )
+    # The namespace and kept-report listings are not views: not logged
+    # As Commander logs its own commands
+    assert explorer.log_lines == [
+        f"Executing: '{line}' in directory '{tmp_path}'",
+        f"Fetched the usage report: {line}",
     ]
     assert "fetched" in explorer._report.text()
     double_click_row(explorer, 0)
     settle(explorer)
-    assert len(explorer.log_lines) == 1
+    # A regrouping of the report fetched: executed, nothing fetched
+    assert len(explorer.log_lines) == 3
+    assert "--where namespace==team-render" in explorer.log_lines[-1]
+    assert explorer.log_lines[-1] == (
+        f"Executing: '{explorer._command_line.text()}' in directory '{tmp_path}'"
+    )
     assert "reused" in explorer._report.text()
     assert "2026-11-18 15:02 → 2026-11-25 15:02 UTC" in explorer._report.text()
 
@@ -996,12 +1012,12 @@ def test_total_by_adds_and_removes_keys_and_keeps_the_filter(explorer, children)
     settle(explorer)
     assert value_of(usage_args(children), "--by") == "region"
     assert explorer._model.headerData(0, Qt.Orientation.Horizontal) == "Region"
-    # The last key stays
-    started = len(children.started)
+    # The last key unticked totals by nothing
     tick(explorer, "region")
-    QApplication.processEvents()
-    assert len(children.started) == started
-    assert ticked(explorer) == ["Region"]
+    settle(explorer)
+    assert value_of(usage_args(children), "--by") == "none"
+    assert wheres(usage_args(children)) == ["namespace==team-render"]
+    assert ticked(explorer) == []
 
 
 def test_instance_id_combines_with_the_keys_ticked(explorer, children):
@@ -1500,7 +1516,8 @@ def test_refresh_refetches_from_the_typed_window(explorer, children):
     assert args[:4] == ["--from", "7 days ago", "--until", "now"]
     assert wheres(args) == []
     assert explorer.breadcrumb_text() == "All"
-    assert len(explorer.log_lines) == 2
+    fetches = [line for line in explorer.log_lines if line.startswith("Fetched")]
+    assert len(fetches) == 2
 
 
 def test_keys_drill_back_and_copy(explorer, children, qapp):
@@ -1581,6 +1598,34 @@ def test_a_namespace_listing_failure_is_logged(qapp, children, tmp_path):
     try:
         assert window._namespace.count() == 1
         assert "yd list namespaces failed (exit 4): no permission" in logged
+    finally:
+        window.shut_down()
+
+
+def test_a_kept_reports_listing_failure_is_said_not_taken_for_none(
+    qapp, children, tmp_path
+):
+    def answer(command, args):
+        if "--reports" in args:
+            error = "ERROR : Invalid properties in 'config.toml': 'executable'\n"
+            return "", error, 3, 0
+        return usage_answer(command, args)
+
+    children.answer = answer
+    logged: list[str] = []
+    window = UsageExplorer(
+        "t", lambda: str(tmp_path), lambda: list(BASE_ARGS), QFont(), False
+    )
+    window.logged.connect(logged.append)
+    window.show()
+    settle(window)
+    try:
+        message = "Invalid properties in 'config.toml': 'executable'"
+        assert not window._kept.isEnabled()
+        assert window._kept.toolTip() == KEPT_FAILED_TOOLTIP.format(message=message)
+        assert f"yd usage --reports failed (exit 3): {message}" in logged
+        # Said beneath the table too, nothing being shown yet
+        assert message in window._notes.toPlainText()
     finally:
         window.shut_down()
 
@@ -3355,8 +3400,73 @@ def test_a_grouping_column_is_removed_by_regrouping(explorer, children):
     heading_menu(explorer, "Namespace")["Remove 'Namespace'"].trigger()
     settle(explorer)
     assert value_of(usage_args(children), "--by") == "region"
-    # The last key stays, as Total by keeps it
-    assert not heading_menu(explorer, "Region")["Remove 'Region'"].isEnabled()
+    # The last key removed totals by nothing, as Total by does
+    heading_menu(explorer, "Region")["Remove 'Region'"].trigger()
+    settle(explorer)
+    assert value_of(usage_args(children), "--by") == "none"
+
+
+def total_alone(explorer, children) -> None:
+    """
+    The top level totalled by nothing: the last key unticked.
+    """
+    tick(explorer, "namespace")
+    settle(explorer)
+    assert value_of(usage_args(children), "--by") == "none"
+
+
+def test_a_level_by_nothing_shows_the_total_row_alone(explorer, children):
+    total_alone(explorer, children)
+    model = explorer._model
+    assert model.rowCount() == 1 and model.is_total(0)
+    assert cells(explorer, 0)[:2] == ["Total", "20"]
+    assert model.heading(0) == ""
+    assert explorer._total_by.text() == "None"
+    assert ticked(explorer) == []
+    assert not explorer._row_count.isVisible()
+    assert "--by none" in explorer._command_line.text()
+    # Find has no key column to look in
+    assert not explorer._find.isEnabled()
+    # Nothing to drill into
+    started = len(children.started)
+    double_click_row(explorer, 0)
+    QApplication.processEvents()
+    assert len(children.started) == started
+    # A key ticked subdivides it again
+    tick(explorer, "region")
+    settle(explorer)
+    assert value_of(usage_args(children), "--by") == "region"
+    assert explorer._total_by.text() == "Region"
+    assert explorer._find.isEnabled()
+
+
+def test_the_total_label_column_neither_moves_nor_is_removed(explorer, children):
+    total_alone(explorer, children)
+    menu = explorer._column_menu(0)
+    texts = [a.text() for a in menu.actions() if not a.isSeparator()]
+    assert not any(text.startswith(("Move", "Remove", "Hide")) for text in texts)
+    # Its heading sorts by nothing
+    assert explorer._model.sort_key(0) is None
+
+
+@pytest.mark.parametrize("raw", [False, True])
+def test_the_total_row_alone_is_exported_whatever_include_total_says(
+    explorer, children, tmp_path, monkeypatch, raw
+):
+    total_alone(explorer, children)
+    explorer._export_total.setChecked(False)
+    target = tmp_path / "usage.csv"
+    export_to(explorer, target, monkeypatch, raw=raw)
+    rows = read_csv(target)
+    assert len(rows) == 2
+    assert rows[0][0] == "" and rows[1][:2] == ["Total", "20"]
+
+
+def test_a_pdf_of_the_total_row_alone(explorer, children, tmp_path, monkeypatch):
+    total_alone(explorer, children)
+    target = tmp_path / "usage.pdf"
+    export_pdf_to(explorer, target, monkeypatch)
+    assert target.read_bytes().startswith(b"%PDF")
 
 
 def test_a_grouping_column_moves_by_regrouping(explorer, children):

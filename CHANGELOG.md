@@ -2,6 +2,23 @@
 
 The user-visible changes in each release of the YellowDog CLI, the newest first. Releases up to v13.1.0 are not recorded here.
 
+## 15.27.0 — 2026-12-01
+
+### yd usage
+
+- **`--by none` totals every Instance counted as one row**, the Total, with no subdivision: all usage in every namespace, or in those `-n` and `--where` choose. `--csv` gives one row of figures, and `--json` one group holding no keys.
+- **Kept reports emptied by the system are removed.** The system's cleaning of its temporary directory (after three days unused on macOS) removes a report's files but not its directory. Such a directory is now removed by the next run that fetches or uses a report, and no longer counts among the 20 kept.
+
+### Commander
+
+- **The Usage Explorer logs each view's command** in Commander's output (`Executing: 'yd usage …'`), as Commander logs its own commands, not only the fetches.
+- **The Usage Explorer says why Kept Reports could not be listed**, as for a configuration file `yd` refuses, on the button and beneath the table, rather than reading as though no report were kept.
+- **The Usage Explorer's Total by can be emptied**: unticking every key shows the level's usage as its Total row alone, which the CSV and PDF reports keep as the one row.
+
+### Other
+
+- **YellowDog SDK 16.4.2 is now the minimum.**
+
 ## 15.26.0 — 2026-11-30
 
 ### Upgrading

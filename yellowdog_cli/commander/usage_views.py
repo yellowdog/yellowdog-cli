@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 
 from yellowdog_cli.utils.command_registry import (
+    USAGE_BY_NONE,
     USAGE_GROUP_KEYS,
     USAGE_SORT_VALUE_KEYS,
     USAGE_STATUSES,
@@ -327,9 +328,10 @@ def view_args(scope: Scope, levels: list[Level], refresh: bool = False) -> list[
     args = ["--from", scope.from_text, "--until", scope.until_text]
     if scope.namespace:
         args += ["-n", scope.namespace]
-    args += ["--by", ",".join(current.by)]
+    args += ["--by", ",".join(current.by) or USAGE_BY_NONE]
     values = _filter_values(levels)
-    match_key = current.by[0] if current.match else None
+    # Find looks in the first key's column: none without a key
+    match_key = current.by[0] if current.match and current.by else None
     pattern = f"*{glob_literal(current.match)}*".casefold()
     if match_key in values:
         # Find among the values chosen, as yd usage would match them: a
@@ -344,7 +346,7 @@ def view_args(scope: Scope, levels: list[Level], refresh: bool = False) -> list[
         # view is empty
         for value in chosen or [""]:
             args += ["--where", f"{key}=={value}"]
-    if current.match and match_key not in values:
+    if match_key is not None and match_key not in values:
         args += ["--where", f"{match_key}=*{glob_literal(current.match)}*"]
     if current.sort:
         args += ["--sort", ",".join(current.sort)]
@@ -403,14 +405,14 @@ def eligible_keys(levels: list[Level] | tuple[Level, ...]) -> tuple[str, ...]:
     return tuple(key for key in USAGE_GROUP_KEYS if key not in fixed)
 
 
-def toggled_by(by: tuple[str, ...], key: str) -> tuple[str, ...] | None:
+def toggled_by(by: tuple[str, ...], key: str) -> tuple[str, ...]:
     """
     The keys to total by after ticking or unticking one: a key ticked is
-    added after the others, Instance ID too; None for the last key
-    unticked, which stays.
+    added after the others, Instance ID too; the last unticked leaves none,
+    every Instance totalled as one row ('--by none').
     """
     if key in by:
-        return None if len(by) == 1 else tuple(k for k in by if k != key)
+        return tuple(k for k in by if k != key)
     return (*by, key)
 
 
@@ -493,12 +495,13 @@ def drill_rows(levels: list[Level], rows: list[dict]) -> list[Level] | None:
     The levels after drilling into rows: each of their keys as exact
     filters, a key matching any of the rows' values, and the next key down
     the default path, after the rows' keys and not fixed above, to total
-    by. None at the Instance level, which is a leaf, and for several rows of
-    several keys, whose values matched key by key would take in rows not
-    chosen. A creator is filtered by its ID.
+    by. None at the Instance level, which is a leaf, at a level totalled by
+    no key, whose one row is every Instance, and for several rows of several
+    keys, whose values matched key by key would take in rows not chosen. A
+    creator is filtered by its ID.
     """
     current = levels[-1]
-    if current.leaf or (len(rows) > 1 and len(current.by) > 1):
+    if current.leaf or not current.by or (len(rows) > 1 and len(current.by) > 1):
         return None
     filters: list[tuple[str, str]] = []
     shown: list[str] = []

@@ -85,6 +85,10 @@ SCOPE_SIZE = 7.5
 # The labels the scope lines lead with, drawn bold
 WINDOW_LEAD = "Window:"
 TOTALLED_LEAD = "Totalled by"
+# What the Totalled by line says of a view totalled by no key ('--by none')
+TOTALLED_BY_NOTHING = "nothing: every Instance in one row"
+# The Instances tile's note for a view totalled by no key: no rows to count
+INSTANCES_IN_ALL = "in all"
 WITHIN_LEAD = "Within:"
 WHERE_LEAD = "Where:"
 FETCHED_LEAD = "Report fetched"
@@ -719,12 +723,18 @@ def report_content(
         f"{window_time(str(document.get('from', ''))).removesuffix(' UTC')} →"
         f" {window_time(str(document.get('until', '')))}"
     )
+    # Totalled by no key, the one row is every Instance, in no order
+    nothing = document.get("by") == []
     scope_lines = [
         f"{WINDOW_LEAD} {window} · "
         + (f"Namespace: {namespace}" if namespace else "All namespaces"),
         f"{TOTALLED_LEAD} "
-        + ", ".join(headings[:key_columns])
-        + (f" · sorted by {sort}" if sort else ""),
+        + (
+            TOTALLED_BY_NOTHING
+            if nothing
+            else ", ".join(headings[:key_columns])
+            + (f" · sorted by {sort}" if sort else "")
+        ),
     ]
     if len(levels) > 1:
         scope_lines.append(
@@ -755,7 +765,12 @@ def report_content(
         ),
         subtitle=f"{period} · {namespace or 'all namespaces'}",
         scope_lines=scope_lines,
-        tiles=_tiles(document, total_by_heading, _group_count(document, rows), cost),
+        tiles=_tiles(
+            document,
+            total_by_heading,
+            None if nothing else _group_count(document, rows),
+            cost,
+        ),
         headings=headings,
         key_columns=key_columns,
         rows=rows,
@@ -779,12 +794,14 @@ def _group_count(document: dict, rows: list[list[str]]) -> int:
 
 
 def _tiles(
-    document: dict, total: dict[str, str] | None, groups: int, cost: bool
+    document: dict, total: dict[str, str] | None, groups: int | None, cost: bool
 ) -> list[Tile]:
     """
     The headline tiles from the Total row's cells, found by their headings'
-    names ('Running' of 'Running (h:mm)'): the Instances, the running time,
-    the total time in every status beside it, and the cost (with it).
+    names ('Running' of 'Running (h:mm)'): the Instances (in how many rows;
+    'groups' None for a view totalled by no key, which has none but its
+    Total), the running time, the total time in every status beside it, and
+    the cost (with it).
     """
     by_name = {
         heading_lines(heading)[0]: cell for heading, cell in (total or {}).items()
@@ -792,8 +809,10 @@ def _tiles(
     # Grouped by Instance ID there is no Instances column: each row is one
     instances = Tile(
         "Instances",
-        by_name.get("Instances", f"{groups:,}"),
-        f"in {groups:,} row{'' if groups == 1 else 's'}",
+        by_name.get("Instances", f"{groups or 0:,}"),
+        INSTANCES_IN_ALL
+        if groups is None
+        else f"in {groups:,} row{'' if groups == 1 else 's'}",
     )
     counted = counted_statuses(document)
     costed = [_cost_tile(document, by_name)] if cost else []

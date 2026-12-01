@@ -85,6 +85,7 @@ from yellowdog_cli.commander import file_dialogs
 from yellowdog_cli.commander.branding import BRANDING_IMAGE_SIZE, branding_pixmap
 from yellowdog_cli.commander.elision import elide_middle
 from yellowdog_cli.commander.host import MACOS, cli_program
+from yellowdog_cli.commander.output_model import EXECUTING
 from yellowdog_cli.commander.output_pane import (
     ERROR_RGB_DARK,
     ERROR_RGB_LIGHT,
@@ -151,6 +152,11 @@ from yellowdog_cli.utils.ydid_utils import YDID_HIGHLIGHT_RE
 FIND_DELAY_MS = 400
 # Find's width beyond its placeholder's: its margins and the clear button
 FIND_FIELD_ROOM = 40
+# Find's placeholder at a level totalled by no key, which it has no column of
+# to look in
+FIND_NOTHING_TEXT = "Find"
+# What Total by says while no key is ticked: every Instance in the Total row
+TOTAL_BY_NONE_TEXT = "None"
 # The calendar icon at the end of From and Until, in points (drawn at twice
 # that for high-resolution screens), and its strokes' colour in each mode
 CALENDAR_ICON_SIZE = 16
@@ -495,6 +501,10 @@ KEPT_TOOLTIP = (
     " see it again, without fetching it"
 )
 NO_KEPT_TOOLTIP = "No reports are kept for this configuration yet"
+# Kept Reports' tooltip, and the note beneath an empty table, when the kept
+# reports could not be listed (a configuration yd usage refuses, say): never
+# taken for none kept
+KEPT_FAILED_TOOLTIP = "Could not list the kept reports: {message}"
 FETCH_TEXT = "Fetch the usage report for this window and namespace"
 FETCHED_LOG = "Fetched the usage report: {command}"
 FAILED_LOG = "{command} failed (exit {code}): {message}"
@@ -1677,7 +1687,8 @@ class UsageExplorer(QDialog):
     def _on_reports(self, result: RunResult) -> None:
         """
         Kept Reports filled with the reports listed, the last fetched first;
-        disabled with none, or when they could not be listed.
+        disabled with none, or when they could not be listed, which is
+        logged and said on it, and beneath the table while it shows nothing.
         """
         document = result.document
         reports = (
@@ -1685,6 +1696,19 @@ class UsageExplorer(QDialog):
             if result.exit_code == 0 and isinstance(document, list)
             else []
         )
+        failure = None
+        if result.exit_code not in (0, STOPPED_EXIT_CODE):
+            lines = error_lines(result.error) or [result.error.strip()]
+            failure = KEPT_FAILED_TOOLTIP.format(message=lines[0])
+            self.logged.emit(
+                FAILED_LOG.format(
+                    command="yd usage --reports",
+                    code=result.exit_code,
+                    message=lines[0],
+                )
+            )
+            if self._shown is None:
+                self._say([failure], error=True)
         self._kept_items = reports
         menu = cast(QMenu, self._kept.menu())
         menu.clear()
@@ -1704,7 +1728,7 @@ class UsageExplorer(QDialog):
             )
             action.triggered.connect(partial(self._use_kept_report, item))
         self._kept.setEnabled(bool(reports))
-        self._kept.setToolTip(KEPT_TOOLTIP if reports else NO_KEPT_TOOLTIP)
+        self._kept.setToolTip(failure or (KEPT_TOOLTIP if reports else NO_KEPT_TOOLTIP))
 
     def _use_kept_report(self, item: dict) -> None:
         """
@@ -1755,6 +1779,12 @@ class UsageExplorer(QDialog):
             # The runner reports it as that request's failure
             self._requested_args = None
             self._requested_line = ""
+        if self._requested_line:
+            # Every view's command, as Commander logs its own
+            self.logged.emit(
+                f"{EXECUTING}'{self._requested_line}'"
+                f" in directory '{self._working_dir()}'"
+            )
         self._runner.run(arguments)
         viewport = self._table.viewport()
         if viewport is not None:
@@ -2048,11 +2078,9 @@ class UsageExplorer(QDialog):
     def _stage_total_by(self, key: str) -> None:
         """
         A key ticked or unticked in Total by's menu, which stays open: the
-        ticks staged (toggled_by()), the last key unticked staying ticked.
+        ticks staged (toggled_by()), none ticked totalling by nothing.
         """
-        by = toggled_by(self._staged_by, key)
-        if by is not None:
-            self._staged_by = by
+        self._staged_by = toggled_by(self._staged_by, key)
         for action in cast(QMenu, self._total_by.menu()).actions():
             action.setChecked(action.data() in self._staged_by)
 
@@ -2078,7 +2106,7 @@ class UsageExplorer(QDialog):
             reverse=level.reverse if sort else False,
             # Find looks in the first key's column: another first key, another
             # column, so it is emptied
-            match=level.match if by[0] == level.by[0] else "",
+            match=level.match if by[:1] == level.by[:1] else "",
         )
         self._request_levels((*current.levels[:-1], changed))
 
@@ -2127,16 +2155,22 @@ class UsageExplorer(QDialog):
         if current is None or self._busy or current.levels[-1].match == text:
             return
         level = current.levels[-1]
+        if not level.by:
+            return
         self._request_levels((*current.levels[:-1], replace(level, match=text)))
 
     def _show_find(self, level: Level) -> None:
         """
-        Find as a level has it: its text, and the column it looks in.
+        Find as a level has it: its text, and the column it looks in; at a
+        level totalled by no key, none, and Find greyed.
         """
         self._find_timer.stop()
         if self._find.text() != level.match:
             self._find.setText(level.match)
-        placeholder = f"Find in {heading(level.by[0])}…"
+        placeholder = (
+            f"Find in {heading(level.by[0])}…" if level.by else FIND_NOTHING_TEXT
+        )
+        self._find.setEnabled(bool(level.by))
         self._find.setPlaceholderText(placeholder)
         # Wide enough to read its placeholder, the clear button beside it
         self._find.setMinimumWidth(
@@ -2277,7 +2311,8 @@ class UsageExplorer(QDialog):
         removing it from them, a regrouping the command line shows as
         '--by'; for a figure column, hiding it; then Columns' ticks
         (_fill_column_menu()). A figure column does not move: yd usage
-        prints them in its own order, which the table keeps.
+        prints them in its own order, which the table keeps; nor does the
+        Total row's label column at a level totalled by no key.
         """
         menu = _TickMenu(self)
         model = self._model
@@ -2288,7 +2323,7 @@ class UsageExplorer(QDialog):
         name = model.heading(column)
         figure = model.figure_at(column)
         actions: list[QAction] = []
-        if figure is None:
+        if figure is None and model.by:
             for text, step in (("Left", -1), ("Right", 1)):
                 moved = self._key_move(column, step)
                 action = QAction(f"Move '{name}' {text}", menu)
@@ -2300,7 +2335,7 @@ class UsageExplorer(QDialog):
             remove.setEnabled(not self._busy and removed is not None)
             remove.triggered.connect(partial(self._regroup, removed))
             actions.append(remove)
-        else:
+        elif figure is not None:
             hide = QAction(f"Hide '{name}'", menu)
             hide.setEnabled(
                 figure in HIDEABLE_COLUMNS and self._visible_figures() != [figure]
@@ -2334,8 +2369,8 @@ class UsageExplorer(QDialog):
 
     def _key_removed(self, column: int) -> tuple[str, ...] | None:
         """
-        The keys without a grouping column's; None for the last, as Total by
-        keeps it.
+        The keys without a grouping column's, none for the last: totalled by
+        nothing, as Total by does.
         """
         found = self._shown_by(column)
         return toggled_by(*found) if found is not None else None
@@ -2399,7 +2434,7 @@ class UsageExplorer(QDialog):
         model = self._model
         return [
             figure
-            for column in range(len(model.by), model.columnCount())
+            for column in range(model.key_columns, model.columnCount())
             if not self._table.isColumnHidden(column)
             and (figure := model.figure_at(column)) is not None
         ]
@@ -2466,7 +2501,7 @@ class UsageExplorer(QDialog):
             for column in range(self._model.columnCount())
             if not self._table.isColumnHidden(column)
         ]
-        keys = [column for column in visible if column < len(self._model.by)]
+        keys = [column for column in visible if column < self._model.key_columns]
         if not keys:
             return
         natural = self._natural_widths
@@ -2486,9 +2521,10 @@ class UsageExplorer(QDialog):
         """
         The view's row count beneath the table, every row counted, those
         '--top' summed included (the document's total says); none for a view
-        with no rows, which its note says.
+        with no rows, which its note says, and for the Total row alone (a
+        level totalled by no key).
         """
-        shown = len(document["groups"])
+        shown = len(document["groups"]) if document["by"] else 0
         total = document.get("total")
         every = total.get("groups") if isinstance(total, dict) else None
         every = every if isinstance(every, int) else shown
@@ -2509,7 +2545,8 @@ class UsageExplorer(QDialog):
         """
         The table's visible columns, saved to a CSV file the user names, in
         UTF-8: raw figures (UsageTableModel.raw_rows()) or the cells as shown,
-        the Total row left out unless Include Total Row is ticked; the outcome
+        the Total row left out unless Include Total Row is ticked or it is the
+        only row (a level totalled by no key); the outcome
         logged, and a failure shown too.
         """
         columns = [
@@ -2520,7 +2557,12 @@ class UsageExplorer(QDialog):
         if not columns:
             return
         rows = self._model.raw_rows(columns) if raw else self._model.text_rows(columns)
-        if self._model.has_total and not self._export_total.isChecked():
+        # The Total row alone is the view, whatever Include Total Row says
+        if (
+            self._model.has_total
+            and not self._model.total_alone
+            and not self._export_total.isChecked()
+        ):
             rows = rows[:-1]
         name = datetime.now().strftime(EXPORT_NAME_FORMAT)
         path = self._file_dialogs.save_file(
@@ -2567,7 +2609,7 @@ class UsageExplorer(QDialog):
         if model.has_total:
             all_rows = model.text_rows(every)
             total_by_heading = dict(zip(all_rows[0], all_rows[-1], strict=True))
-        key_columns = len([column for column in visible if column < len(model.by)])
+        key_columns = len([column for column in visible if column < model.key_columns])
         sort_keys = [
             (model.heading(column), key in USAGE_SORT_VALUE_KEYS, most_first)
             for key, most_first in sort_order(shown.levels[-1])
@@ -2884,7 +2926,9 @@ class UsageExplorer(QDialog):
         if levels is None:
             levels = self._shown.levels if self._shown else (TOP_LEVEL,)
         by = levels[-1].by
-        self._total_by.setText(", ".join(heading(key) for key in by))
+        self._total_by.setText(
+            ", ".join(heading(key) for key in by) or TOTAL_BY_NONE_TEXT
+        )
         self._staged_by = by
         menu = cast(QMenu, self._total_by.menu())
         menu.clear()
