@@ -500,6 +500,10 @@ KEPT_TOOLTIP = (
     " see it again, without fetching it"
 )
 NO_KEPT_TOOLTIP = "No reports are kept for this configuration yet"
+# Kept Reports' tooltip, and the note beneath an empty table, when the kept
+# reports could not be listed (a configuration yd usage refuses, say): never
+# taken for none kept
+KEPT_FAILED_TOOLTIP = "Could not list the kept reports: {message}"
 FETCH_TEXT = "Fetch the usage report for this window and namespace"
 FETCHED_LOG = "Fetched the usage report: {command}"
 FAILED_LOG = "{command} failed (exit {code}): {message}"
@@ -1682,7 +1686,8 @@ class UsageExplorer(QDialog):
     def _on_reports(self, result: RunResult) -> None:
         """
         Kept Reports filled with the reports listed, the last fetched first;
-        disabled with none, or when they could not be listed.
+        disabled with none, or when they could not be listed, which is
+        logged and said on it, and beneath the table while it shows nothing.
         """
         document = result.document
         reports = (
@@ -1690,6 +1695,19 @@ class UsageExplorer(QDialog):
             if result.exit_code == 0 and isinstance(document, list)
             else []
         )
+        failure = None
+        if result.exit_code not in (0, STOPPED_EXIT_CODE):
+            lines = error_lines(result.error) or [result.error.strip()]
+            failure = KEPT_FAILED_TOOLTIP.format(message=lines[0])
+            self.logged.emit(
+                FAILED_LOG.format(
+                    command="yd usage --reports",
+                    code=result.exit_code,
+                    message=lines[0],
+                )
+            )
+            if self._shown is None:
+                self._say([failure], error=True)
         self._kept_items = reports
         menu = cast(QMenu, self._kept.menu())
         menu.clear()
@@ -1709,7 +1727,7 @@ class UsageExplorer(QDialog):
             )
             action.triggered.connect(partial(self._use_kept_report, item))
         self._kept.setEnabled(bool(reports))
-        self._kept.setToolTip(KEPT_TOOLTIP if reports else NO_KEPT_TOOLTIP)
+        self._kept.setToolTip(failure or (KEPT_TOOLTIP if reports else NO_KEPT_TOOLTIP))
 
     def _use_kept_report(self, item: dict) -> None:
         """

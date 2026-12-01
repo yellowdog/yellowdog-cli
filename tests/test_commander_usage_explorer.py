@@ -57,6 +57,7 @@ from yellowdog_cli.commander.usage_explorer import (
     CRUMB_SEPARATOR,
     DARK_SEPARATOR_STYLE,
     EXPORTED_PDF_LOG,
+    KEPT_FAILED_TOOLTIP,
     KEPT_SEPARATOR,
     NAMESPACE_BOX_CHARS,
     NOT_COSTED_NOTE,
@@ -1585,6 +1586,34 @@ def test_a_namespace_listing_failure_is_logged(qapp, children, tmp_path):
     try:
         assert window._namespace.count() == 1
         assert "yd list namespaces failed (exit 4): no permission" in logged
+    finally:
+        window.shut_down()
+
+
+def test_a_kept_reports_listing_failure_is_said_not_taken_for_none(
+    qapp, children, tmp_path
+):
+    def answer(command, args):
+        if "--reports" in args:
+            error = "ERROR : Invalid properties in 'config.toml': 'executable'\n"
+            return "", error, 3, 0
+        return usage_answer(command, args)
+
+    children.answer = answer
+    logged: list[str] = []
+    window = UsageExplorer(
+        "t", lambda: str(tmp_path), lambda: list(BASE_ARGS), QFont(), False
+    )
+    window.logged.connect(logged.append)
+    window.show()
+    settle(window)
+    try:
+        message = "Invalid properties in 'config.toml': 'executable'"
+        assert not window._kept.isEnabled()
+        assert window._kept.toolTip() == KEPT_FAILED_TOOLTIP.format(message=message)
+        assert f"yd usage --reports failed (exit 3): {message}" in logged
+        # Said beneath the table too, nothing being shown yet
+        assert message in window._notes.toPlainText()
     finally:
         window.shut_down()
 
