@@ -34,7 +34,9 @@ was last used. The directory is under the system's temporary directory,
 per user and mode 0700 on POSIX (completion_cache.cache_directory()).
 
 An Instance's namespace, tag and Compute Requirement name come from its
-Compute Requirement's row.
+Compute Requirement's row; where the report lists none, as for an Instance
+whose Compute Requirement the Platform has purged, its namespace and tag
+are UNLISTED_REQUIREMENT and its name its ID.
 
 The first read of a report sums its Instances alike in every column a
 grouping, a filter or a price reads (SUMMED_COLUMNS: every one but the
@@ -153,6 +155,11 @@ _CREATOR_KINDS = {"app": "Application", "user": "User"}
 
 # A creator its ID alone shows: one the listings did not name
 _UNRESOLVED = "(?)"
+
+# The namespace and tag of an Instance whose Compute Requirement the report
+# does not list, which they are read from: unknown, rather than '-', which
+# is a listed Compute Requirement with no tag
+UNLISTED_REQUIREMENT = "(unknown)"
 
 
 @dataclass
@@ -1415,8 +1422,12 @@ def _value(
 ) -> str:
     match key:
         case "namespace":
+            if not requirement:
+                return UNLISTED_REQUIREMENT
             return requirement.get("Namespace") or "-"
         case "tag":
+            if not requirement:
+                return UNLISTED_REQUIREMENT
             return requirement.get("Tag") or "-"
         case "cr":
             return requirement.get("Name") or instance["Compute Requirement ID"]

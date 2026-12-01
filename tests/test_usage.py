@@ -625,8 +625,29 @@ class TestGrouping:
             instances=[INSTANCES_HEADER, _instance(CR_GONE, "t3a.small", 60)]
         )
         report = _report(_ctx())
-        (group,) = usage_report.grouped_usage(report, ["namespace", "cr", "cr-id"])
-        assert group.keys == {"namespace": "-", "cr": CR_GONE, "cr-id": CR_GONE}
+        (group,) = usage_report.grouped_usage(
+            report, ["namespace", "tag", "cr", "cr-id"]
+        )
+        assert group.keys == {
+            "namespace": "(unknown)",
+            "tag": "(unknown)",
+            "cr": CR_GONE,
+            "cr-id": CR_GONE,
+        }
+
+    def test_an_unlisted_requirement_is_matched_as_unknown(self, platform):
+        # As Commander drills into its row: --where namespace==(unknown)
+        platform.content = _zip(
+            instances=[
+                INSTANCES_HEADER,
+                _instance(CR_GONE, "t3a.small", 60, instance_id="i-1"),
+                _instance(CR_TRAIN, "t3a.small", 60, instance_id="i-2"),
+            ],
+        )
+        groups = usage_report.grouped_usage(
+            _report(_ctx()), ["instance-id"], {"namespace": ["=(unknown)"]}
+        )
+        assert [g.keys for g in groups] == [{"instance-id": "i-1"}]
 
     def test_by_cr_id_separates_requirements_sharing_a_name(self, platform):
         # A name reused, here in two namespaces: one row by cr, two by cr-id

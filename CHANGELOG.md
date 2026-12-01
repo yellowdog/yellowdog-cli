@@ -4,6 +4,10 @@ The user-visible changes in each release of the YellowDog CLI, the newest first.
 
 ## Unreleased
 
+### yd usage
+
+- **An Instance whose Compute Requirement the report does not list**, usually one purged by the Platform, has its namespace and tag shown as `(unknown)` rather than `-`, which is kept for a Compute Requirement with no tag. `--where 'namespace==(unknown)'` selects such Instances, as the Usage Explorer does when you open their row.
+
 ### Commander
 
 - **The Usage Explorer's title names the CLI's version**, as Commander's own window does: `Usage Explorer (v<version>) — /path/to/config.toml`.

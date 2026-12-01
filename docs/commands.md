@@ -2433,9 +2433,16 @@ A namespace given with `--namespace` that the Application may not read usage in 
 - **`--where creator=`** matches a creator as the table shows it, its name alone or its ID, and `--json` gives each group's `creatorId` beside its `creator`.
 - **The `creator-id` key** gives the ID alone, without reading the account's Applications or Users, and `--where creator-id=` matches only the ID.
 
-**Exact filters.** `--where key==value` matches the value as shown, character for character, so `*`, `?` and `[` are themselves and `-` is the missing value (`--where tag==-`); a glob whose first character is a literal `=` is written `[=]...`.
+**Exact filters.** `--where key==value` matches the value as shown, character for character, so `*`, `?` and `[` are themselves `-` is the missing value (`--where tag==-`), and `(unknown)` a namespace or tag the report does not give (`--where 'namespace==(unknown)'`); a glob whose first character is a literal `=` is written `[=]...`.
 
 **Compute Requirements.** The `cr` key totals Compute Requirements by name, so those sharing a name, in different namespaces or one after another, are one row; `cr-id` gives each its own row. A Compute Requirement the report does not list is shown by its ID under `cr` too.
+
+**`(unknown)` namespaces and tags.** An Instance's namespace and tag are read from its Compute Requirement. Where the report does not list that Compute Requirement, both are shown as `(unknown)`.
+
+- **The usual cause is a purged Compute Requirement.** The Platform deletes a finished Compute Requirement's record a day after it ends, and an Instance still counted after that, such as one left in the terminating status, has nothing to read them from.
+- **`yd usage --where 'namespace==(unknown)' --by cr-id,instance-id`** lists such Instances with their Compute Requirement IDs.
+- **They are left out by `--namespace`**, which reports on one namespace's Compute Requirements, so they appear only in a report on every namespace.
+- **A tag shown as `-`** is a Compute Requirement that has no tag.
 
 **Cost.** `--cost` adds an *Est. cost (USD)* column and a total, pricing each Instance's running time at its instance type's hourly list price in its region: the prices `yd cloudinfo prices` shows. It is an estimate:
 
