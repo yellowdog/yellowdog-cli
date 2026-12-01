@@ -56,6 +56,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import sys
 import time
 import zipfile
@@ -334,6 +335,7 @@ def usage_report(
             if cached is not None:
                 _LOG.debug("Using the usage report kept in %s", cached.directory)
                 _touch(cached.directory)
+                prune(root, keep=cached.directory)
                 return cached
     else:
         import tempfile
@@ -503,9 +505,13 @@ def prune(root: Path, keep: Path, now: float | None = None) -> None:
     """
     Remove the kept reports unused for USAGE_REPORTS_UNUSED_SECONDS, then
     the least recently used beyond USAGE_REPORTS_KEPT, never 'keep' (the
-    report just fetched); a partial directory another fetch left is removed
-    once it is that old. Each removal that fails is logged and left for the
-    next.
+    report just fetched or used); a partial directory another fetch left is
+    removed once it is that old. A directory no longer holding a whole
+    report (when it was fetched, and the zip) is removed at once and takes
+    no place among those kept: the system's cleaning of its temporary
+    directory removes files unused for some days (three on macOS), never
+    the directories, whose time it makes recent. Each removal that fails is
+    logged and left for the next.
     """
     now = time.time() if now is None else now
     try:
@@ -522,11 +528,23 @@ def prune(root: Path, keep: Path, now: float | None = None) -> None:
             continue
         if now - info.st_mtime > USAGE_REPORTS_UNUSED_SECONDS:
             _remove(path, "unused for a week")
-        elif ".part-" not in path.name:
+        elif ".part-" in path.name:
+            continue
+        elif stat.S_ISDIR(info.st_mode) and not _whole(path):
+            _remove(path, "its report's files are gone")
+        else:
             used.append((info.st_mtime, path))
     surplus = len(used) + 1 - USAGE_REPORTS_KEPT  # 'keep' counts too
     for _, path in sorted(used)[: max(surplus, 0)]:
         _remove(path, f"beyond the {USAGE_REPORTS_KEPT} most recently used")
+
+
+def _whole(directory: Path) -> bool:
+    """
+    Whether a kept report's directory still holds the files a report is read
+    from (_read_kept()): when it was fetched, and the zip.
+    """
+    return (directory / FETCHED_JSON).is_file() and (directory / REPORT_ZIP).is_file()
 
 
 def _remove(path: Path, why: str) -> None:

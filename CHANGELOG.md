@@ -7,6 +7,7 @@ The user-visible changes in each release of the YellowDog CLI, the newest first.
 ### yd usage
 
 - **`--by none` totals every Instance counted as one row**, the Total, with no subdivision: all usage in every namespace, or in those `-n` and `--where` choose. `--csv` gives one row of figures, and `--json` one group holding no keys.
+- **Kept reports emptied by the system are removed.** The system's cleaning of its temporary directory (after three days unused on macOS) removes a report's files but not its directory. Such a directory is now removed by the next run that fetches or uses a report, and no longer counts among the 20 kept.
 
 ### Commander
 

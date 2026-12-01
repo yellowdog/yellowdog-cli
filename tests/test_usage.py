@@ -1421,13 +1421,59 @@ class TestPruning:
     NOW = 1_800_000_000.0
     DAY = 24 * 60 * 60
 
-    def _report_dir(self, root: Path, name: str, age_days: float) -> Path:
+    def _report_dir(
+        self,
+        root: Path,
+        name: str,
+        age_days: float,
+        files: tuple[str, ...] | None = None,
+    ) -> Path:
+        """
+        A kept report's directory, last used 'age_days' ago, holding 'files'
+        (by default a whole report's: when it was fetched, and the zip).
+        """
         path = root / name
         path.mkdir()
-        (path / "instances.csv").write_text("x", encoding="utf-8")
+        if files is None:
+            files = (usage_report.FETCHED_JSON, usage_report.REPORT_ZIP)
+        for file in files:
+            (path / file).write_text("x", encoding="utf-8")
         when = self.NOW - age_days * self.DAY
         os.utime(path, (when, when))
         return path
+
+    def test_a_directory_whose_report_is_gone_is_removed_at_once(self, tmp_path):
+        # The system's temporary-file cleaning removes files, not directories
+        self._report_dir(tmp_path, "empty", 0, files=())
+        self._report_dir(tmp_path, "summed", 0, files=("summed-v2.csv",))
+        self._report_dir(tmp_path, "no-zip", 0, files=(usage_report.FETCHED_JSON,))
+        self._report_dir(tmp_path, "whole", 0)
+        just = self._report_dir(tmp_path, "just", 0)
+        usage_report.prune(tmp_path, keep=just, now=self.NOW)
+        assert sorted(path.name for path in tmp_path.iterdir()) == ["just", "whole"]
+
+    def test_remnants_take_no_place_among_the_twenty(self, tmp_path):
+        kept = [self._report_dir(tmp_path, f"r{n:02}", 1 + n / 10) for n in range(19)]
+        # Emptied last night: the directory's time is newer than any report's
+        for n in range(3):
+            self._report_dir(tmp_path, f"gone{n}", 0, files=("summed-v2.csv",))
+        just = self._report_dir(tmp_path, "just", 0)
+        usage_report.prune(tmp_path, keep=just, now=self.NOW)
+        remaining = sorted(path.name for path in tmp_path.iterdir())
+        assert remaining == sorted([p.name for p in kept] + ["just"])
+
+    def test_a_fetch_still_writing_is_no_remnant(self, tmp_path):
+        live = self._report_dir(tmp_path, "abc.part-456", 0, files=())
+        just = self._report_dir(tmp_path, "just", 0)
+        usage_report.prune(tmp_path, keep=just, now=self.NOW)
+        assert live.exists()
+
+    def test_a_report_used_again_prunes_the_remnants(self, platform):
+        report = _report(_ctx())
+        remnant = report.directory.parent / "0123456789abcdef"
+        remnant.mkdir()
+        assert _report(_ctx()).from_cache
+        assert not remnant.exists() and report.directory.exists()
 
     def test_reports_unused_for_a_week_are_removed(self, tmp_path):
         old = self._report_dir(tmp_path, "old", 8)

@@ -2486,7 +2486,9 @@ A later run for the same `--namespace` uses a report kept rather than fetching t
 - **Of several kept reports that match**, the last fetched is used.
 - **A namespace with no report of its own** (`-n team-render`) is read from a kept report of every namespace for the same window, which holds the same rows, and the line above the table says `Reusing the report of every namespace`. Where the Application may read usage in some namespaces only, this is done only for a namespace that report covered; any other is fetched.
 - **`--refresh`** fetches a new one regardless.
-- **Each fetch removes** the reports not used for a week, and then the least recently used beyond 20, so the directory stays small on every platform.
+- **Each run that fetches or uses a report removes** the reports not used for a week, and then the least recently used beyond 20, so the directory stays small on every platform.
+- **The system may remove a report sooner.** It cleans its temporary directory of files unused for some days: three on macOS, and on Linux, as `systemd-tmpfiles` is set up, ten days or at each start. A report whose files have gone is fetched again when next asked for.
+- **What the system's cleaning leaves is removed too.** It removes files but not their directories, so the next run removes a directory that no longer holds a whole report.
 
 **Listing the kept reports.** `yd usage --reports` lists the reports kept for the configuration's account and Application, the last fetched first: each one's window, the namespace it was fetched for (`(all)` for every namespace), when it was fetched and last used, and its size. Beneath the table is the command that uses each again, its window and namespace as `--from`, `--until` and `-n`; add `--by` and the rest as usual. Listing a report does not count as using it. With `--json` the list is an array, each report with `from`, `until`, `namespace`, `namespaces`, `fetched`, `lastUsed`, `bytes`, `reportFile` and `command`.
 
