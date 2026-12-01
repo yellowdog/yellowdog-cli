@@ -651,7 +651,7 @@ Everything else is as in Commander: the explorer's own preferences are shared wi
 
 **The configuration.** Selecting another configuration file resets an open explorer to the top for it, awaiting **Fetch Report**, and deselecting the configuration closes it. Commander closing closes it too, stopping any run.
 
-**The output window.** Only a report being fetched, a failure and an export are logged there, not each regrouping of a kept report. An export that fails is also said beneath the table.
+**The output window.** Each view's `yd usage` command is logged there as it runs (`Executing: 'yd usage …' in directory '…'`, the command line shown beneath the table, as Commander logs its own commands), followed by a line when it fetched a report or failed; exports are logged too. Listing the namespaces and the kept reports is not. An export that fails is also said beneath the table.
 
 **Kept Reports.** The menu lists the reports `yd usage` keeps for this configuration's account and Application, the last fetched first, each by its window (in UTC) and namespace, its tooltip saying when it was fetched and last used. It is listed again whenever a report is fetched, and is disabled while none is kept. Where the reports cannot be listed at all, as with a configuration file `yd` refuses, it is disabled too, and its tooltip and the space beneath the table say why. A report fetched for a window ending now is listed by its fixed dates, so choosing it shows that report as it was. Reports are kept for a week unused, at most 20 of them, though the system's cleaning of its temporary directory may remove one sooner (after three days unused on macOS), when it is fetched again.
 

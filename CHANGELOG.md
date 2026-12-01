@@ -11,6 +11,7 @@ The user-visible changes in each release of the YellowDog CLI, the newest first.
 
 ### Commander
 
+- **The Usage Explorer logs each view's command** in Commander's output (`Executing: 'yd usage …'`), as Commander logs its own commands, not only the fetches.
 - **The Usage Explorer says why Kept Reports could not be listed**, as for a configuration file `yd` refuses, on the button and beneath the table, rather than reading as though no report were kept.
 - **The Usage Explorer's Total by can be emptied**: unticking every key shows the level's usage as its Total row alone, which the CSV and PDF reports keep as the one row.
 

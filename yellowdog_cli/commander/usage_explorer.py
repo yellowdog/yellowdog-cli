@@ -85,6 +85,7 @@ from yellowdog_cli.commander import file_dialogs
 from yellowdog_cli.commander.branding import BRANDING_IMAGE_SIZE, branding_pixmap
 from yellowdog_cli.commander.elision import elide_middle
 from yellowdog_cli.commander.host import MACOS, cli_program
+from yellowdog_cli.commander.output_model import EXECUTING
 from yellowdog_cli.commander.output_pane import (
     ERROR_RGB_DARK,
     ERROR_RGB_LIGHT,
@@ -1778,6 +1779,12 @@ class UsageExplorer(QDialog):
             # The runner reports it as that request's failure
             self._requested_args = None
             self._requested_line = ""
+        if self._requested_line:
+            # Every view's command, as Commander logs its own
+            self.logged.emit(
+                f"{EXECUTING}'{self._requested_line}'"
+                f" in directory '{self._working_dir()}'"
+            )
         self._runner.run(arguments)
         viewport = self._table.viewport()
         if viewport is not None:

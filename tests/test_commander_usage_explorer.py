@@ -895,17 +895,28 @@ def test_the_command_line_is_the_views_and_can_be_copied(explorer, children, qap
     assert FROM_TEXT in explorer._command_line.text()
 
 
-def test_a_fetch_is_logged_and_a_regroup_is_not(explorer, children):
+def test_every_view_is_logged_as_executed_and_a_fetch_too(explorer, children, tmp_path):
     # Quoted for this platform's shell: double quotes on Windows
     quote = '"' if sys.platform == "win32" else "'"
-    assert explorer.log_lines == [
-        "Fetched the usage report: yd usage -c config.toml"
+    line = (
+        "yd usage -c config.toml"
         f" --from {quote}7 days ago{quote} --until now --by namespace --cost"
+    )
+    # The namespace and kept-report listings are not views: not logged
+    # As Commander logs its own commands
+    assert explorer.log_lines == [
+        f"Executing: '{line}' in directory '{tmp_path}'",
+        f"Fetched the usage report: {line}",
     ]
     assert "fetched" in explorer._report.text()
     double_click_row(explorer, 0)
     settle(explorer)
-    assert len(explorer.log_lines) == 1
+    # A regrouping of the report fetched: executed, nothing fetched
+    assert len(explorer.log_lines) == 3
+    assert "--where namespace==team-render" in explorer.log_lines[-1]
+    assert explorer.log_lines[-1] == (
+        f"Executing: '{explorer._command_line.text()}' in directory '{tmp_path}'"
+    )
     assert "reused" in explorer._report.text()
     assert "2026-11-18 15:02 → 2026-11-25 15:02 UTC" in explorer._report.text()
 
@@ -1505,7 +1516,8 @@ def test_refresh_refetches_from_the_typed_window(explorer, children):
     assert args[:4] == ["--from", "7 days ago", "--until", "now"]
     assert wheres(args) == []
     assert explorer.breadcrumb_text() == "All"
-    assert len(explorer.log_lines) == 2
+    fetches = [line for line in explorer.log_lines if line.startswith("Fetched")]
+    assert len(fetches) == 2
 
 
 def test_keys_drill_back_and_copy(explorer, children, qapp):
