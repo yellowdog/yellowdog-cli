@@ -900,9 +900,9 @@ class TestCreator:
             f"{USER_ALICE} (?)",
         }
 
-    def test_no_creator_is_a_dash(self, platform):
+    def test_no_creator_is_a_dash_and_an_unlisted_one_unknown(self, platform):
         # One Instance whose requirement is not in the report, and one whose
-        # requirement's row names no creator
+        # requirement's row names no creator: two groups
         platform.content = _zip(
             instances=[
                 INSTANCES_HEADER,
@@ -914,10 +914,15 @@ class TestCreator:
                 f"team-train,train-1,,2026-11-02T00:00:00Z,,,{CR_TRAIN}",
             ],
         )
-        (group,) = self._groups(platform, ["creator"])
-        assert group.keys == {"creator": "-"}
-        assert group.creator_id is None
-        assert group.instances == 2
+        groups = self._groups(platform, ["creator"])
+        assert sorted(g.keys["creator"] for g in groups) == ["(unknown)", "-"]
+        assert all(g.creator_id is None and g.instances == 1 for g in groups)
+        by_id = self._groups(platform, ["creator-id"])
+        assert sorted(g.keys["creator-id"] for g in by_id) == ["(unknown)", "-"]
+        (unknown,) = self._groups(
+            platform, ["instance-id"], where=[("creator", "=(unknown)")]
+        )
+        assert unknown.keys == {"instance-id": "i-1"}
 
     def test_creators_sharing_a_name_stay_apart(self, platform):
         other = "ydid:app:000000:cccccccc-0000-0000-0000-000000000003"

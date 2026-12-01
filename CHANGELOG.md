@@ -6,7 +6,7 @@ The user-visible changes in each release of the YellowDog CLI, the newest first.
 
 ### yd usage
 
-- **An Instance whose Compute Requirement the report does not list**, usually one purged by the Platform, has its namespace and tag shown as `(unknown)` rather than `-`, which is kept for a Compute Requirement with no tag. `--where 'namespace==(unknown)'` selects such Instances, as the Usage Explorer does when you open their row.
+- **An Instance whose Compute Requirement the report does not list**, usually one purged by the Platform, has its namespace, tag and creator shown as `(unknown)` rather than `-`, which is kept for a Compute Requirement with no tag or creator, and the two are totalled apart under `--by creator`. `--where 'namespace==(unknown)'` selects such Instances, as the Usage Explorer does when you open their row.
 
 ### Commander
 

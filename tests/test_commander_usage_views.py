@@ -175,6 +175,12 @@ def test_a_creator_row_with_no_creator_drills_by_a_dash():
     assert levels[-1].filters == (("creator-id", "-"),)
 
 
+def test_an_unknown_creator_row_drills_by_unknown():
+    levels = drill([Level(("creator",))], {"creator": "(unknown)", "creatorId": None})
+    assert levels is not None
+    assert levels[-1].filters == (("creator-id", "(unknown)"),)
+
+
 def test_a_creator_row_drills_by_its_id():
     levels = drill(
         [Level(("creator",))],

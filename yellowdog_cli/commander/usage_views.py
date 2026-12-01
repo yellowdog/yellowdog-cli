@@ -419,11 +419,11 @@ def toggled_by(by: tuple[str, ...], key: str) -> tuple[str, ...]:
 def _exact_filter(key: str, row: dict) -> tuple[str, str]:
     """
     The '--where key==value' filter matching a row's value of a key: a
-    creator by its ID, no creator (null) as '-', as the CLI shows and
-    matches it.
+    creator by its ID, one with none (null) as shown, '-' or '(unknown)',
+    as the CLI shows and matches its creator-id.
     """
     if key == "creator":
-        return "creator-id", str(row.get("creatorId") or "-")
+        return "creator-id", str(row.get("creatorId") or row.get("creator") or "-")
     return key, str(row.get(key, ""))
 
 
