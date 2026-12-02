@@ -732,6 +732,10 @@ def pytest_configure(config):
     # directory of the session's own, empty, in its place, which every child
     # process inherits; a test of that file sets its own
     os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp(prefix="yd-tests-xdg-")
+    # Nor keep anything in the developer's own cache directory (yd usage's
+    # reports): one of the session's own, which a test may replace with its
+    # own, and which every child process inherits
+    os.environ["XDG_CACHE_HOME"] = tempfile.mkdtemp(prefix="yd-tests-xdg-cache-")
     _build_what_import_built(config)
     config.addinivalue_line(
         "markers", "demos: mark test to run only when '--run-demos' is specified"

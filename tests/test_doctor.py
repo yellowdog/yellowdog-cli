@@ -673,6 +673,7 @@ class TestInstallation:
             "rclone",
             "yd on PATH",
             "Shell completion",
+            "Usage reports",
             # Ahead of PyPI, which goes through the proxy PAC resolves
             "Proxy",
             "Certificates",
@@ -1744,6 +1745,39 @@ class TestWithoutTheSdk:
         rows = {row["check"]: row for row in json.loads(result.stdout)}
         assert rows["SDK imports"]["status"] == "FAIL", result.stderr
         assert result.returncode == 1
+
+
+class TestUsageReports:
+    @pytest.fixture(autouse=True)
+    def _cache(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+
+    def test_none_kept_creates_no_directory(self, tmp_path):
+        r = dc.check_usage_reports(_ctx())
+        assert r.status is dc.Status.OK and r.detail.startswith("none kept, in ")
+        assert not (tmp_path / "yellowdog-cli").exists()
+
+    def test_the_reports_kept_are_counted(self, tmp_path):
+        from yellowdog_cli.utils import usage_report
+
+        root = usage_report.reports_directory()
+        assert root is not None
+        for name in ("a", "b"):
+            (root / name).mkdir()
+            (root / name / usage_report.FETCHED_JSON).write_text("{}", encoding="utf-8")
+            (root / name / usage_report.REPORT_ZIP).write_bytes(b"x" * 1000)
+        r = dc.check_usage_reports(_ctx())
+        assert r.status is dc.Status.OK
+        assert r.detail.startswith("2 kept, 2.0 kB of the 500.0 MB allowed, in ")
+        assert "yd usage --clear-reports" in r.detail
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions")
+    def test_a_directory_others_can_reach_warns(self, tmp_path):
+        directory = tmp_path / "yellowdog-cli" / "usage"
+        directory.mkdir(parents=True)
+        directory.chmod(0o755)
+        r = dc.check_usage_reports(_ctx())
+        assert r.status is dc.Status.WARN and r.remedy
 
 
 class TestYdOnPath:

@@ -1858,7 +1858,7 @@ yd cloudinfo sub-regions --provider aws --region us-east-1
 
 ### yd cloudinfo instance-types
 
-The `yd cloudinfo instance-types` command lists the cloud providers' instance types, with the options described under [`yd cloudinfo`](#yd-cloudinfo).
+The `yd cloudinfo instance-types` command lists the cloud providers' instance types, with the options described under [`yd cloudinfo`](#yd-cloudinfo). Each type's Regions column counts the regions it is offered in and Region Names names them; with `--region`, a Sub-regions column names the type's sub-regions there instead.
 
 ```shell
 yd cloudinfo instance-types [options]
@@ -1872,6 +1872,7 @@ Key options:
 ```shell
 yd cloudinfo instance-types --region eu-west-2 --vcpus 4-8 --ram 16- --prices --sort spot
 yd cloudinfo instance-types --region eu-west-2 --vcpus 16- --prices --sort spot-per-vcpu --top 10
+yd cloudinfo instance-types --provider oci --name VM.Standard.E2.1
 ```
 
 ### yd cloudinfo prices
@@ -2333,7 +2334,7 @@ yd usage --from '2026-11-01' --until '2026-11-08' --by namespace,instance-type
 
 ```
 2026-11-19 07:48:25 : Fetching the usage report from the Platform
-2026-11-19 07:48:26 : Report fetched now (2026-11-19 07:48 UTC, 48.2 kB), in '$TMPDIR/yellowdog-cli-usage-501/81a02021fcca0d50/report.zip'
+2026-11-19 07:48:26 : Report fetched now (2026-11-19 07:48 UTC, 48.2 kB), in '~/Library/Caches/yellowdog-cli/usage/81a02021fcca0d50/report.zip'
 2026-11-19 07:48:26 : Instance usage from 2026-11-01 00:00 UTC until 2026-11-08 00:00 UTC, by namespace, instance-type
     ┌──────────────┬─────────────────┬─────────────┬──────────────────┬──────────────────┬────────────────┬─────────────────┐
     │ Namespace    │ Instance type   │ Instances   │ Running (h:mm)   │ Stopped (h:mm)   │ Total (h:mm)   │ Share of time   │
@@ -2353,6 +2354,7 @@ Key options:
 - `--namespace`/`-n` — report on one namespace; every namespace if not given. A namespace that does not exist is an error (exit code 6) when nothing ran in it
 - `--refresh`/`-R` — fetch the report again (see below), and with `--cost` the list prices
 - `--reports` — list the reports kept from earlier runs for this account and Application, rather than show one (see below); it takes no other report option
+- `--clear-reports` — remove every report kept from earlier runs, of every account, rather than show one; it takes no other report option
 - `--cost` — add each group's estimated cost at the cloud providers' list prices (see **Cost** below)
 - `--columns <column>[,...]` — the figure columns the table and `--csv` show, shown in this order whatever the order given: `instances`, `running`, `stopped`, `pending`, `stopping`, `terminating`, `unknown`, `total`, `cost` (with `--cost`), `share`. Without it, the Instances (none totalled by `instance-id`, each row being one), running and stopped time (or the statuses `--status` gives), the total, the cost and the share. A status `--status` does not count, or counts alone, is a usage error (exit code 2)
 - `--status <status>[,...]` — count only the time in these statuses, one or several separated by commas: `pending`, `running`, `stopping`, `stopped`, `terminating`, `unknown`; every status if not given (see **Statuses** below)
@@ -2363,7 +2365,7 @@ Key options:
 - `--json`/`-J` — print one JSON document holding the window, the account's name and the Platform's URL, when the report was fetched, whether it was reused from an earlier run (`reused`) and where it is kept, each group's Instance count, its time in every status, in hours and in exact seconds, and its `share` of the total, and `total`, every group summed:
 
 ```json
-{"from": "...", "until": "...", "accountName": "...", "url": "...", "namespace": null, "namespaces": null, "by": ["namespace"], "where": {}, "statuses": ["pending", "running", "stopping", "stopped", "terminating", "unknown"], "fetched": "...", "reused": false, "reportFile": "...", "groups": [{"namespace": "team-render", "instances": 1, "hours": {"pending": 0.0, "running": 0.0, "stopping": 0.0, "stopped": 168.0, "terminating": 0.0, "unknown": 0.0, "total": 168.0}, "seconds": {"pending": 0, "running": 0, "stopping": 0, "stopped": 604800, "terminating": 0, "unknown": 0, "total": 604800}, "share": {"hours": 1.0}}], "total": {"groups": 1, "instances": 1, "hours": {"pending": 0.0, "running": 0.0, "stopping": 0.0, "stopped": 168.0, "terminating": 0.0, "unknown": 0.0, "total": 168.0}, "seconds": {"pending": 0, "running": 0, "stopping": 0, "stopped": 604800, "terminating": 0, "unknown": 0, "total": 604800}, "share": {"hours": 1.0}}}
+{"from": "...", "until": "...", "accountName": "...", "url": "...", "namespace": null, "namespaces": null, "reportNamespaces": ["team-render"], "by": ["namespace"], "where": {}, "statuses": ["pending", "running", "stopping", "stopped", "terminating", "unknown"], "fetched": "...", "reused": false, "reportFile": "...", "groups": [{"namespace": "team-render", "instances": 1, "hours": {"pending": 0.0, "running": 0.0, "stopping": 0.0, "stopped": 168.0, "terminating": 0.0, "unknown": 0.0, "total": 168.0}, "seconds": {"pending": 0, "running": 0, "stopping": 0, "stopped": 604800, "terminating": 0, "unknown": 0, "total": 604800}, "share": {"hours": 1.0}}], "total": {"groups": 1, "instances": 1, "hours": {"pending": 0.0, "running": 0.0, "stopping": 0.0, "stopped": 168.0, "terminating": 0.0, "unknown": 0.0, "total": 168.0}, "seconds": {"pending": 0, "running": 0, "stopping": 0, "stopped": 604800, "terminating": 0, "unknown": 0, "total": 604800}, "share": {"hours": 1.0}}}
 ```
 
 Some uses:
@@ -2433,9 +2435,16 @@ A namespace given with `--namespace` that the Application may not read usage in 
 - **`--where creator=`** matches a creator as the table shows it, its name alone or its ID, and `--json` gives each group's `creatorId` beside its `creator`.
 - **The `creator-id` key** gives the ID alone, without reading the account's Applications or Users, and `--where creator-id=` matches only the ID.
 
-**Exact filters.** `--where key==value` matches the value as shown, character for character, so `*`, `?` and `[` are themselves and `-` is the missing value (`--where tag==-`); a glob whose first character is a literal `=` is written `[=]...`.
+**Exact filters.** `--where key==value` matches the value as shown, character for character, so `*`, `?` and `[` are themselves `-` is the missing value (`--where tag==-`), and `(unknown)` a namespace, tag or creator the report does not give (`--where 'namespace==(unknown)'`); a glob whose first character is a literal `=` is written `[=]...`.
 
 **Compute Requirements.** The `cr` key totals Compute Requirements by name, so those sharing a name, in different namespaces or one after another, are one row; `cr-id` gives each its own row. A Compute Requirement the report does not list is shown by its ID under `cr` too.
+
+**`(unknown)` namespaces, tags and creators.** An Instance's namespace, tag and creator are read from its Compute Requirement. Where the report does not list that Compute Requirement, each is shown as `(unknown)`.
+
+- **The usual cause is a purged Compute Requirement.** The Platform deletes a finished Compute Requirement's record a day after it ends, and an Instance still counted after that, such as one left in the terminating status, has nothing to read them from.
+- **`yd usage --where 'namespace==(unknown)' --by cr-id,instance-id`** lists such Instances with their Compute Requirement IDs.
+- **They are left out by `--namespace`**, which reports on one namespace's Compute Requirements, so they appear only in a report on every namespace.
+- **A tag or creator shown as `-`** is a Compute Requirement that has none.
 
 **Cost.** `--cost` adds an *Est. cost (USD)* column and a total, pricing each Instance's running time at its instance type's hourly list price in its region: the prices `yd cloudinfo prices` shows. It is an estimate:
 
@@ -2475,7 +2484,15 @@ yd usage --status running --by cr
 
 **Sources.** The report names an Instance's Compute Source by its name alone, without its template or the template's namespace, which need not be the Compute Requirement's. Sources of the same name in different templates are therefore one row under `--by source` and are matched together by `--where source=`; add `namespace` or `requirement` to `--by` to tell them apart by where they were used.
 
-The report is a zip of three CSV files (a summary, the Compute Requirements, and one row per Instance), kept as it arrives in a directory of your own under the system's temporary directory. The line above the table names the zip, the temporary directory written as the variable that names it (`$TMPDIR`, or `%TEMP%` on Windows), and `reportFile` under `--json` gives its full path.
+The report is a zip of three CSV files (a summary, the Compute Requirements, and one row per Instance), kept as it arrives in a directory of your own (readable only by you) under your cache directory:
+
+| Platform | Directory |
+|---|---|
+| macOS | `~/Library/Caches/yellowdog-cli/usage` |
+| Linux | `~/.cache/yellowdog-cli/usage` |
+| Windows | `%LOCALAPPDATA%\yellowdog-cli\Cache\usage` |
+
+Where `XDG_CACHE_HOME` is set, on any platform, it is `$XDG_CACHE_HOME/yellowdog-cli/usage` instead. The line above the table names the zip, its directory shortened as a shell writes it (`~`, `$XDG_CACHE_HOME` or `%LOCALAPPDATA%`), and `reportFile` under `--json` gives its full path.
 
 The first time a report is read, its Instances alike in everything but their IDs, and in the statuses they spent time in, are summed into one row each, kept beside the zip (`summed-v2.csv`), so a report of a million Instances is read again in under a second. Only `--by instance-id`, or `--where instance-id=`, reads every Instance from the zip.
 
@@ -2486,15 +2503,15 @@ A later run for the same `--namespace` uses a report kept rather than fetching t
 - **Of several kept reports that match**, the last fetched is used.
 - **A namespace with no report of its own** (`-n team-render`) is read from a kept report of every namespace for the same window, which holds the same rows, and the line above the table says `Reusing the report of every namespace`. Where the Application may read usage in some namespaces only, this is done only for a namespace that report covered; any other is fetched.
 - **`--refresh`** fetches a new one regardless.
-- **Each run that fetches or uses a report removes** the reports not used for a week, and then the least recently used beyond 20, so the directory stays small on every platform.
-- **The system may remove a report sooner.** It cleans its temporary directory of files unused for some days: three on macOS, and on Linux, as `systemd-tmpfiles` is set up, ten days or at each start. A report whose files have gone is fetched again when next asked for.
-- **What the system's cleaning leaves is removed too.** It removes files but not their directories, so the next run removes a directory that no longer holds a whole report.
+- **Each run that fetches or uses a report removes** the reports not used for 30 days, then the least recently used beyond 20, then the least recently used until the reports take no more than 500 MB, so the directory stays bounded.
+- **`yd usage --clear-reports` removes them all**, of every account, saying how many and the space freed. `yd usage --reports` and `yd doctor` say where they are kept and how much space they take. Deleting the directory by hand is safe too: a report whose files have gone is fetched again when next asked for, and what is left of it is removed.
 
-**Listing the kept reports.** `yd usage --reports` lists the reports kept for the configuration's account and Application, the last fetched first: each one's window, the namespace it was fetched for (`(all)` for every namespace), when it was fetched and last used, and its size. Beneath the table is the command that uses each again, its window and namespace as `--from`, `--until` and `-n`; add `--by` and the rest as usual. Listing a report does not count as using it. With `--json` the list is an array, each report with `from`, `until`, `namespace`, `namespaces`, `fetched`, `lastUsed`, `bytes`, `reportFile` and `command`.
+**Listing the kept reports.** `yd usage --reports` lists the reports kept for the configuration's account and Application, the last fetched first: each one's window, the namespace it was fetched for (`(all)` for every namespace), when it was fetched and last used, and its size. Beneath the table is the command that uses each again, its window and namespace as `--from`, `--until` and `-n`; add `--by` and the rest as usual. Listing a report does not count as using it. The last line says how many reports are kept for every account, the space they take of the 500 MB allowed, and where. With `--json` the list is an array, each report with `from`, `until`, `namespace`, `namespaces`, `fetched`, `lastUsed`, `bytes`, `reportFile` and `command`.
 
 ```shell
 yd usage --reports
 yd usage --from 2026-10-01T00:00:00Z --until 2026-11-01T00:00:00Z -n team-render --by cr
+yd usage --clear-reports
 ```
 
 ## yd application

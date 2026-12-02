@@ -103,10 +103,13 @@ COMPLETION_CACHE_SECONDS = 30
 # rather than fetch another: a window of fixed past dates matches exactly
 # and is used for good, one ending now for this long after it was fetched
 USAGE_REPORT_REUSE_SECONDS = 600
-# The kept usage reports: each fetch removes those unused for this long, and
-# then the least recently used beyond this many
-USAGE_REPORTS_UNUSED_SECONDS = 7 * 24 * 60 * 60
+# The kept usage reports: each fetch or use removes those unused for this
+# long, then the least recently used beyond this many, then the least
+# recently used until they take no more than this many bytes
+USAGE_REPORTS_UNUSED_DAYS = 30
+USAGE_REPORTS_UNUSED_SECONDS = USAGE_REPORTS_UNUSED_DAYS * 24 * 60 * 60
 USAGE_REPORTS_KEPT = 20
+USAGE_REPORTS_MAX_BYTES = 500 * 1000 * 1000
 # How long 'yd usage --cost' keeps a region's list prices before searching
 # again: list prices change rarely, and the estimate uses today's spot prices
 # rather than those of the time anyway

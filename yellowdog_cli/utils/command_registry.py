@@ -930,6 +930,7 @@ MCP_EXCLUDED_OPTIONS: frozenset[str] = frozenset(
         # Machine maintenance, not platform work
         "--upgrade-rclone",
         "--which-rclone",
+        "--clear-reports",
         # yd-version's single-version flags, exclusive with the '--json' the
         # server passes
         "--cli",
@@ -4004,11 +4005,21 @@ _USAGE_REPORT_OPTIONS: tuple[tuple[str, str, object], ...] = (
 
 def check_usage_reports_alone(args: Namespace, parser: ArgumentParser) -> None:
     """
-    On yd-usage, refuse '--reports' with an option that shapes a report: it
-    lists the reports kept, and shows none of them.
+    On yd-usage, refuse '--reports' or '--clear-reports' with an option that
+    shapes a report, or with each other: the one lists the reports kept and
+    the other removes them, and neither shows one.
     """
-    if not getattr(args, "usage_reports", False):
+    listing = getattr(args, "usage_reports", False)
+    clearing = getattr(args, "usage_clear_reports", False)
+    if listing and clearing:
+        parser.error("--reports and --clear-reports cannot be given together")
+    if not (listing or clearing):
         return
+    action = (
+        "--reports lists the kept reports"
+        if listing
+        else "--clear-reports removes the kept reports"
+    )
     for dest, flag, default in _USAGE_REPORT_OPTIONS:
         given = getattr(args, dest, default)
         if dest in (
@@ -4019,7 +4030,7 @@ def check_usage_reports_alone(args: Namespace, parser: ArgumentParser) -> None:
         ) and isinstance(given, tuple):
             given = ",".join(given)
         if given not in (default, None, False):
-            parser.error(f"--reports lists the kept reports: it takes no {flag}")
+            parser.error(f"{action}: it takes no {flag}")
 
 
 COMMANDS["yd-usage"] = Command(
@@ -4104,6 +4115,16 @@ COMMANDS["yd-usage"] = Command(
                 "list the reports kept from earlier runs for this account and"
                 " Application, each with the window and namespace that use it"
                 " again, rather than show one"
+            ),
+        ),
+        option(
+            "--clear-reports",
+            dest="usage_clear_reports",
+            action="store_true",
+            required=False,
+            help=(
+                "remove every usage report kept from earlier runs, of every"
+                " account, rather than show one"
             ),
         ),
         option(

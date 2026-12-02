@@ -19,6 +19,7 @@ from typing import Any
 
 from yellowdog_cli.utils.context import RunContext
 from yellowdog_cli.utils.exit_codes import NotFoundError
+from yellowdog_cli.utils.limits import USAGE_REPORTS_MAX_BYTES
 from yellowdog_cli.utils.output_style import UNPRICED_TYPES_SHOWN
 from yellowdog_cli.utils.printing import (
     counted,
@@ -42,11 +43,14 @@ from yellowdog_cli.utils.usage_report import (
     KeptReport,
     Report,
     UsageGroup,
+    clear_reports,
     counted_places,
     creator_names,
     filter_of,
     grouped_usage,
+    kept_space,
     namespace_exists,
+    report_namespaces,
     reports_kept,
     shown_path,
     size_text,
@@ -76,6 +80,8 @@ _DATEPARSER_SETTINGS = {
 def main(ctx: RunContext):
     if ctx.args.usage_reports:
         show_reports(ctx)
+    elif ctx.args.usage_clear_reports:
+        clear_kept_reports(ctx)
     else:
         show_usage(ctx)
 
@@ -118,6 +124,7 @@ def show_reports(ctx: RunContext) -> None:
         return
     if not kept:
         print_info("No usage reports are kept for this account and Application")
+        _say_kept_space()
         return
     print_info(
         f"{counted(len(kept), 'usage report')} kept for this account and"
@@ -145,6 +152,46 @@ def show_reports(ctx: RunContext) -> None:
     print_info("Each is used again by its window and namespace:")
     for number, item in enumerate(kept, start=1):
         print_info(f"{number}: {reuse_command(item)}")
+    _say_kept_space()
+
+
+def _say_kept_space() -> None:
+    """
+    Where the reports of every account are kept, and the space they take of
+    the most they are allowed.
+    """
+    space = kept_space()
+    if space is None:
+        return
+    print_info(
+        f"Every account's kept reports ({counted(space.reports, 'report')}) take"
+        f" {size_text(space.bytes)} of the {size_text(USAGE_REPORTS_MAX_BYTES)}"
+        f" allowed, in '{shown_path(space.directory)}'; 'yd usage"
+        " --clear-reports' removes them"
+    )
+
+
+def clear_kept_reports(ctx: RunContext) -> None:
+    """
+    yd usage --clear-reports: remove every report kept, of every account.
+    """
+    space = clear_reports()
+    if ctx.args.json_output:
+        print_json(
+            {
+                "directory": None if space is None else str(space.directory),
+                "removed": 0 if space is None else space.reports,
+                "bytes": 0 if space is None else space.bytes,
+            }
+        )
+        return
+    if space is None or (space.reports == 0 and space.bytes == 0):
+        print_info("No usage reports are kept")
+        return
+    print_info(
+        f"Removed {counted(space.reports, 'kept usage report')}"
+        f" ({size_text(space.bytes)}) from '{shown_path(space.directory)}'"
+    )
 
 
 def show_usage(ctx: RunContext) -> None:
@@ -242,6 +289,7 @@ def show_usage(ctx: RunContext) -> None:
                 "url": ctx.config.url,
                 "namespace": namespace,
                 "namespaces": report.namespaces,
+                "reportNamespaces": report_namespaces(report),
                 "by": by,
                 "where": where,
                 "statuses": list(statuses),

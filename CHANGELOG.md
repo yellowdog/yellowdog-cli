@@ -2,6 +2,31 @@
 
 The user-visible changes in each release of the YellowDog CLI, the newest first. Releases up to v13.1.0 are not recorded here.
 
+## 15.28.0 — 2026-12-02
+
+### Upgrading
+
+These changes alter what an existing script or configuration will see:
+
+- **`yd usage` shows `(unknown)` for the namespace, tag and creator of an Instance whose Compute Requirement the report does not list**, usually one purged by the Platform, where it showed `-`. `-` is kept for a Compute Requirement with no tag or creator, and the two are totalled apart under `--by creator`. `--where 'namespace==(unknown)'` selects such Instances, as the Usage Explorer does when you open their row.
+- **`yd cloudinfo instance-types --csv` has a `region_names` column** after `regions`, when listing without `--region`.
+
+### yd cloudinfo
+
+- **`yd cloudinfo instance-types` names the regions each type is offered in**, in a Region Names column after the Regions count (`region_names` under `--csv`, separated by spaces).
+- **A table with a cell of several lines has a rule between its rows**, so one row's lines no longer run on into the next's.
+
+### yd usage
+
+- **Kept reports are kept in your cache directory** (`~/Library/Caches/yellowdog-cli/usage` on macOS, `~/.cache/yellowdog-cli/usage` on Linux, `%LOCALAPPDATA%\yellowdog-cli\Cache\usage` on Windows, or under `$XDG_CACHE_HOME` where it is set) rather than the system's temporary directory, whose cleaning removed them after a few days unused on macOS. A report is kept until unused for 30 days (a week before), the 20 most recently used at most, taking no more than 500 MB together. Reports kept in the temporary directory are not moved: each is fetched again when next asked for.
+- **`--clear-reports` removes every kept report**, of every account. `--reports` and `yd doctor`'s new *Usage reports* row say where they are kept and the space they take.
+- **`--json` gives `reportNamespaces`**, the namespaces the report's Instances ran in.
+
+### Commander
+
+- **The Usage Explorer's Namespace list adds the namespaces a report has usage in** that the Platform does not list, marked `(ad-hoc)`: namespaces that exist only because Compute Requirements use them, which an account may have many of and the list showed none of.
+- **The Usage Explorer's title names the CLI's version**, as Commander's own window does: `Usage Explorer (v<version>) — /path/to/config.toml`.
+
 ## 15.27.0 — 2026-12-01
 
 ### yd usage

@@ -159,6 +159,13 @@ def _per_vcpu(price: float | None, instance_type: InstanceType) -> float | None:
     return price / vcpus
 
 
+def region_names(instance_type: InstanceType) -> list[str]:
+    """
+    The names of the regions an instance type is offered in, sorted.
+    """
+    return sorted(entry.name for entry in instance_type.regions or [] if entry.name)
+
+
 def gpu_count(instance_type: InstanceType) -> int:
     """
     The instance type's GPUs, of every model; 0 for a type that names none.

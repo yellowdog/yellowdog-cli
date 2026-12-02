@@ -5,11 +5,15 @@ import, Commander -- can use them.
 """
 
 import os
+import sys
 from os.path import abspath, expanduser, isfile, join, relpath
 
 from yellowdog_cli.utils.settings import (
     CONFIG_FILE_NAME,
+    LOCAL_APP_DATA,
+    USER_CACHE_DIRECTORY,
     USER_CONFIG_DIRECTORY,
+    XDG_CACHE_HOME,
     XDG_CONFIG_HOME,
 )
 
@@ -33,6 +37,26 @@ def user_config_file() -> str:
     """
     base = os.environ.get(XDG_CONFIG_HOME) or join(expanduser("~"), ".config")
     return join(base, USER_CONFIG_DIRECTORY, CONFIG_FILE_NAME)
+
+
+def user_cache_directory() -> str:
+    """
+    The user's cache directory for the CLI, whether or not it exists:
+    USER_CACHE_DIRECTORY under $XDG_CACHE_HOME where it is set, on any
+    platform, else under the platform's own place for caches, which its
+    cleaning of temporary files never reaches.
+    """
+    base = os.environ.get(XDG_CACHE_HOME)
+    if base:
+        return join(base, USER_CACHE_DIRECTORY)
+    if sys.platform == "darwin":
+        return join(expanduser("~"), "Library", "Caches", USER_CACHE_DIRECTORY)
+    if sys.platform == "win32":
+        local = os.environ.get(LOCAL_APP_DATA) or join(
+            expanduser("~"), "AppData", "Local"
+        )
+        return join(local, USER_CACHE_DIRECTORY, "Cache")
+    return join(expanduser("~"), ".cache", USER_CACHE_DIRECTORY)
 
 
 def default_config_file() -> str:
