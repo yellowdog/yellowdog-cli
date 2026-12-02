@@ -6,10 +6,12 @@ The user-visible changes in each release of the YellowDog CLI, the newest first.
 
 ### yd usage
 
+- **`--json` gives `reportNamespaces`**, the namespaces the report's Instances ran in.
 - **An Instance whose Compute Requirement the report does not list**, usually one purged by the Platform, has its namespace, tag and creator shown as `(unknown)` rather than `-`, which is kept for a Compute Requirement with no tag or creator, and the two are totalled apart under `--by creator`. `--where 'namespace==(unknown)'` selects such Instances, as the Usage Explorer does when you open their row.
 
 ### Commander
 
+- **The Usage Explorer's Namespace list adds the namespaces a report has usage in** that the Platform does not list, marked `(ad-hoc)`: namespaces that exist only because Compute Requirements use them, which an account may have many of and the list showed none of.
 - **The Usage Explorer's title names the CLI's version**, as Commander's own window does: `Usage Explorer (v<version>) — /path/to/config.toml`.
 
 ## 15.27.0 — 2026-12-01

@@ -649,6 +649,17 @@ class TestGrouping:
         )
         assert [g.keys for g in groups] == [{"instance-id": "i-1"}]
 
+    def test_the_report_namespaces_are_those_of_its_listed_requirements(self, platform):
+        # Not the unlisted requirement's, which has none
+        platform.content = _zip(
+            instances=[
+                INSTANCES_HEADER,
+                _instance(CR_GONE, "t3a.small", 60, instance_id="i-1"),
+                _instance(CR_TRAIN, "t3a.small", 60, instance_id="i-2"),
+            ],
+        )
+        assert usage_report.report_namespaces(_report(_ctx())) == ["team-train"]
+
     def test_by_cr_id_separates_requirements_sharing_a_name(self, platform):
         # A name reused, here in two namespaces: one row by cr, two by cr-id
         platform.content = _zip(
@@ -1383,6 +1394,8 @@ class TestANamespaceFromTheReportOfEvery:
             "team-render",
             ["team-render"],
         )
+        # Read from the report of every namespace, for this one alone
+        assert document["reportNamespaces"] == ["team-render"]
         assert [group["namespace"] for group in document["groups"]] == ["team-render"]
 
     def test_a_namespace_that_does_not_exist_is_still_not_found(self, platform, capsys):

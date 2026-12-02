@@ -74,6 +74,7 @@ from yellowdog_cli.commander.usage_explorer import (
     UsageExplorer,
     UsageRunner,
     grid_colour,
+    namespace_of,
 )
 from yellowdog_cli.commander.usage_table import (
     DURATION_HEADING,
@@ -3535,3 +3536,58 @@ def test_the_last_figure_column_cannot_be_hidden(explorer, children):
     menu = heading_menu(explorer, "Total (h:mm)")
     assert not menu["Hide 'Total (h:mm)'"].isEnabled()
     assert not menu["Total"].isEnabled()
+
+
+def test_a_reports_namespaces_the_listing_lacks_are_added_ad_hoc(
+    qapp, children, tmp_path
+):
+    # The Platform lists team-render alone; the report names team-sim too
+    def answer(command, args):
+        if command == "yd list":
+            return json.dumps(NAMESPACES[:1]), "", 0, 0
+        out, err, code, delay = usage_answer(command, args)
+        if is_view(command, args):
+            body = json.loads(out)
+            body["reportNamespaces"] = ["team-render", "team-sim"]
+            out = json.dumps(body)
+        return out, err, code, delay
+
+    children.answer = answer
+    window = UsageExplorer(
+        "t", lambda: str(tmp_path), lambda: list(BASE_ARGS), QFont(), False
+    )
+    window.resize(1000, 640)
+    window.show()
+    settle(window)
+    try:
+        combo = window._namespace
+        assert [combo.itemText(i) for i in range(combo.count())] == [
+            "All namespaces",
+            "team-render",
+        ]
+        fetch(window)
+        assert [combo.itemText(i) for i in range(combo.count())] == [
+            "All namespaces",
+            "team-render",
+            "team-sim (ad-hoc)",
+        ]
+        # Chosen, an ad-hoc namespace is asked for by its name alone
+        window._kept_items = []
+        combo.setCurrentIndex(2)
+        combo.activated.emit(2)
+        fetch(window)
+        assert value_of(usage_args(children), "-n") == "team-sim"
+        # A new configuration starts from its own listing again
+        window.reset("u")
+        settle(window)
+        assert [combo.itemText(i) for i in range(combo.count())] == [
+            "All namespaces",
+            "team-render",
+        ]
+    finally:
+        window.shut_down()
+
+
+def test_namespace_of_drops_the_ad_hoc_suffix():
+    assert namespace_of("team-sim (ad-hoc)") == "team-sim"
+    assert namespace_of(" team-sim ") == "team-sim"

@@ -184,6 +184,14 @@ STOPPED_EXIT_CODE = -1
 STOPPED_MESSAGE = "Stopped"
 
 
+def namespace_of(text: str) -> str:
+    """
+    The namespace a Namespace box's text names: as typed, or as listed
+    without its AD_HOC_SUFFIX.
+    """
+    return text.removesuffix(AD_HOC_SUFFIX).strip()
+
+
 class UnusableArguments(Exception):
     """
     Raised by the base arguments' callable when Commander cannot build them
@@ -478,6 +486,9 @@ CUSTOM_PRESET = "Custom"
 BACK_TEXT = "\u2039 Back"
 FORWARD_TEXT = "Forward \u203a"
 ALL_NAMESPACES = "All namespaces"
+# A namespace the reports shown name that the Platform's listing does not:
+# one in use without being created as a Namespace resource
+AD_HOC_SUFFIX = " (ad-hoc)"
 OVERLAY_TICK_MS = 1000
 OVERLAY_ALPHA = 190
 # The table's inset from its frame's left and top edges, in pixels
@@ -978,6 +989,11 @@ class UsageExplorer(QDialog):
         self._shown_document: dict | None = None
         self._shown_notes: list[str] = []
         self._kept_items: list[dict] = []
+        # The namespaces 'yd list namespaces' gives, and those the reports
+        # shown for this configuration name (their 'reportNamespaces'), the
+        # Namespace list being both, the second's others marked ad hoc
+        self._listed_namespaces: list[str] = []
+        self._report_namespaces: set[str] = set()
         # Whether the latest request is a new scope's first run, still
         # running (the view actions wait for it), and with '--refresh'
         self._resolving = False
@@ -1520,6 +1536,8 @@ class UsageExplorer(QDialog):
         self.setWindowTitle(title)
         self._namespace.clear()
         self._namespace.addItem(ALL_NAMESPACES)
+        self._listed_namespaces = []
+        self._report_namespaces = set()
         self._shown = None
         self._shown_inputs = None
         self._shown_window = None
@@ -1838,7 +1856,7 @@ class UsageExplorer(QDialog):
         return (
             self._from.text().strip(),
             self._until.text().strip(),
-            None if namespace in ("", ALL_NAMESPACES) else namespace,
+            None if namespace in ("", ALL_NAMESPACES) else namespace_of(namespace),
         )
 
     def _resolve(self, refresh: bool, window: tuple[str, str] | None = None) -> None:
@@ -2760,6 +2778,7 @@ class UsageExplorer(QDialog):
         if result.exit_code == 0 and isinstance(document, dict):
             try:
                 self._show_document(view, document, result.warnings)
+                self._add_report_namespaces(document)
                 return
             except (KeyError, TypeError, ValueError, AttributeError):
                 result = replace(
@@ -2961,17 +2980,46 @@ class UsageExplorer(QDialog):
                     )
                 )
             return
-        names = sorted(
+        self._listed_namespaces = sorted(
             {
                 str(item["namespace"])
                 for item in document
                 if isinstance(item, dict) and item.get("namespace")
             }
         )
+        self._fill_namespaces()
+
+    def _add_report_namespaces(self, document: dict) -> None:
+        """
+        Add the namespaces a report shown names to the Namespace list, where
+        they are new: the Platform lists only namespaces created as Namespace
+        resources, so one only in use is known from the report alone.
+        """
+        names = document.get("reportNamespaces")
+        if not isinstance(names, list):
+            return
+        found = {name for name in names if isinstance(name, str) and name}
+        if not found <= self._report_namespaces:
+            self._report_namespaces |= found
+            self._fill_namespaces()
+
+    def _fill_namespaces(self) -> None:
+        """
+        The Namespace list: All namespaces, then the listed namespaces and
+        the reports' others, marked AD_HOC_SUFFIX, in one order by name; the
+        text in the box kept.
+        """
+        listed = set(self._listed_namespaces)
+        names = sorted(listed | self._report_namespaces)
         text = self._namespace.currentText()
         self._namespace.blockSignals(True)
         self._namespace.clear()
-        self._namespace.addItems([ALL_NAMESPACES, *names])
+        self._namespace.addItems(
+            [
+                ALL_NAMESPACES,
+                *(name if name in listed else name + AD_HOC_SUFFIX for name in names),
+            ]
+        )
         self._namespace.setCurrentText(text)
         self._namespace.blockSignals(False)
         self._fit_namespace_list()

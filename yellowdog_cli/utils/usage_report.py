@@ -1097,6 +1097,28 @@ def _records(archive: zipfile.ZipFile, prefix: str) -> list[dict[str, str]]:
         return list(csv.DictReader(file))
 
 
+def report_namespaces(report: Report) -> list[str]:
+    """
+    The namespaces of the Instances the report counts, sorted: those of
+    their Compute Requirements' rows, so none for an Instance whose
+    Compute Requirement it does not list, and for a namespace read from a
+    report of every namespace (Report.only_namespace) that one alone.
+    """
+    contents = _contents(report)
+    namespaces = {
+        namespace
+        for row in contents.summed
+        if (
+            namespace := contents.requirements.get(row.values[CR_ID], {}).get(
+                "Namespace"
+            )
+        )
+    }
+    if report.only_namespace is not None:
+        namespaces &= {report.only_namespace}
+    return sorted(namespaces)
+
+
 def grouped_usage(
     report: Report,
     by: list[str],
