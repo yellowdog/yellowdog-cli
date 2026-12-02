@@ -4,6 +4,10 @@ The user-visible changes in each release of the YellowDog CLI, the newest first.
 
 ## Unreleased
 
+### yd cloudinfo
+
+- **`yd cloudinfo instance-types` names the regions each type is offered in**, in a Region Names column after the Regions count (`region_names` under `--csv`, separated by spaces).
+
 ### yd usage
 
 - **`--json` gives `reportNamespaces`**, the namespaces the report's Instances ran in.

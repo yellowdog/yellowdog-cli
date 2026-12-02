@@ -1858,7 +1858,7 @@ yd cloudinfo sub-regions --provider aws --region us-east-1
 
 ### yd cloudinfo instance-types
 
-The `yd cloudinfo instance-types` command lists the cloud providers' instance types, with the options described under [`yd cloudinfo`](#yd-cloudinfo).
+The `yd cloudinfo instance-types` command lists the cloud providers' instance types, with the options described under [`yd cloudinfo`](#yd-cloudinfo). Each type's Regions column counts the regions it is offered in and Region Names names them; with `--region`, a Sub-regions column names the type's sub-regions there instead.
 
 ```shell
 yd cloudinfo instance-types [options]
@@ -1872,6 +1872,7 @@ Key options:
 ```shell
 yd cloudinfo instance-types --region eu-west-2 --vcpus 4-8 --ram 16- --prices --sort spot
 yd cloudinfo instance-types --region eu-west-2 --vcpus 16- --prices --sort spot-per-vcpu --top 10
+yd cloudinfo instance-types --provider oci --name VM.Standard.E2.1
 ```
 
 ### yd cloudinfo prices

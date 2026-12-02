@@ -8,6 +8,7 @@ these build on.
 
 from __future__ import annotations
 
+import textwrap
 from collections.abc import Callable, Sequence
 from functools import cache
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -20,6 +21,7 @@ from yellowdog_cli.utils.output_settings import OUTPUT
 from yellowdog_cli.utils.output_style import (
     MAX_LINES_COLOURED_TABLE,
     MAX_TABLE_DESCRIPTION,
+    REGION_NAMES_WIDTH,
     task_group_status_text,
 )
 from yellowdog_cli.utils.printing import CONSOLE_TABLE, counted, indent, print_info
@@ -879,12 +881,18 @@ def print_table(headers: list[str], rows: list[list], total: bool = False) -> No
     otherwise reformat column by column ('0.3450' as '0.345'). With 'total',
     the last row is set apart by the heading's own rule, drawn here rather
     than by tabulate's SEPARATING_LINE, which tabulate 0.9 draws broken; a
-    total alone is beneath the heading's rule already.
+    total alone is beneath the heading's rule already. A table with a cell
+    of several lines has a rule between every row ('simple_grid', drawn with
+    the outline's own characters), or one row's lines would run on into the
+    next's.
     """
+    multi_line = not total and any(
+        isinstance(cell, str) and "\n" in cell for row in rows for cell in row
+    )
     text = tabulate(
         rows,
         headers=headers,
-        tablefmt="simple_outline",
+        tablefmt="simple_grid" if multi_line else "simple_outline",
         disable_numparse=True,
     )
     if total and len(rows) > 1:
@@ -917,11 +925,16 @@ def instance_types_table(
     instance_types: list[InstanceType], region: str | None
 ) -> tuple[list[str], list[list]]:
     """
-    Instance types, with the number of regions each is offered in, or, for
-    a listing in one region, its sub-regions there.
+    Instance types, with the number of regions each is offered in and their
+    names, or, for a listing in one region, its sub-regions there.
     """
-    headers = [*_INSTANCE_TYPE_HEADERS, "Regions" if region is None else "Sub-regions"]
-    return headers, [_instance_type_row(t, region) for t in instance_types]
+    if region is not None:
+        headers = [*_INSTANCE_TYPE_HEADERS, "Sub-regions"]
+        return headers, [_instance_type_row(t, region) for t in instance_types]
+    headers = [*_INSTANCE_TYPE_HEADERS, "Regions", "Region Names"]
+    return headers, [
+        [*_instance_type_row(t, None), _region_names_text(t)] for t in instance_types
+    ]
 
 
 def priced_instance_types_table(
@@ -1055,7 +1068,29 @@ def _gpus_text(gpus: dict[str, int] | None) -> str | None:
     return f"{sum(gpus.values())} ({', '.join(sorted(gpus))})"
 
 
+def _region_names_text(instance_type: InstanceType) -> str | None:
+    """
+    The names of the regions the type is offered in, sorted and wrapped to
+    REGION_NAMES_WIDTH.
+    """
+    from yellowdog_cli.utils.cloud_info import region_names
+
+    names = region_names(instance_type)
+    if not names:
+        return None
+    return textwrap.fill(
+        ", ".join(names),
+        REGION_NAMES_WIDTH,
+        break_long_words=False,
+        break_on_hyphens=False,
+    )
+
+
 def _regions_text(instance_type: InstanceType, region: str | None) -> str | None:
+    """
+    The number of regions the type is offered in, or its sub-regions in the
+    region asked for.
+    """
     if region is None:
         return str(len(instance_type.regions or []))
     for entry in instance_type.regions or []:

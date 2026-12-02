@@ -11,7 +11,11 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from yellowdog_cli.utils.cloud_info import PricedInstanceType, gpu_count
+from yellowdog_cli.utils.cloud_info import (
+    PricedInstanceType,
+    gpu_count,
+    region_names,
+)
 from yellowdog_cli.utils.entity_names import (
     CI_INSTANCE_TYPES,
     CI_PRICES,
@@ -154,10 +158,14 @@ def csv_table(
                 "currency",
             ]
             return headers, [_priced_row(p, region) for p in items]
-        headers = [
-            *_INSTANCE_TYPE_HEADERS,
-            "regions" if region is None else "sub_regions",
+        if region is not None:
+            headers = [*_INSTANCE_TYPE_HEADERS, "sub_regions"]
+            return headers, [_instance_type_row(t, region) for t in items]
+        # The names after the number, separated by spaces
+        headers = [*_INSTANCE_TYPE_HEADERS, "regions", "region_names"]
+        return headers, [
+            [*_instance_type_row(t, None), " ".join(region_names(t)) or None]
+            for t in items
         ]
-        return headers, [_instance_type_row(t, region) for t in items]
     headers, row = _ROWS[info_type]
     return headers, [row(item, region) for item in items]

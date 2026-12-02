@@ -7,6 +7,8 @@ import re
 
 DEFAULT_LOG_WIDTH = 120
 MAX_TABLE_DESCRIPTION = 50
+# The width the instance-types table wraps an instance type's region names to
+REGION_NAMES_WIDTH = 48
 # The namespaces a namespace pattern matched that a progress line names,
 # before 'and N more' (the --debug trace names them all)
 NAMESPACE_SCOPE_SHOWN = 10

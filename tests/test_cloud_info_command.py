@@ -22,7 +22,7 @@ import pytest
 from yellowdog_client.model import Price
 
 import yellowdog_cli.cloud_info as yd_cloud_info
-from tests.cloud_info_fixtures import FakeCloudInfo
+from tests.cloud_info_fixtures import FakeCloudInfo, _type
 from yellowdog_cli.utils import tables
 from yellowdog_cli.utils.args import CLIParser
 from yellowdog_cli.utils.cloud_info import (
@@ -40,6 +40,7 @@ from yellowdog_cli.utils.command_registry import (
     resolve_cloud_info_type,
 )
 from yellowdog_cli.utils.context import RunContext
+from yellowdog_cli.utils.output_style import REGION_NAMES_WIDTH, TABLE_OUTLINE_CHARS
 
 
 def _args(**overrides: Any) -> SimpleNamespace:
@@ -234,18 +235,32 @@ class TestOutput:
 
 
 class TestTables:
-    def test_an_instance_type_without_a_region_shows_its_region_count(self):
+    def test_an_instance_type_without_a_region_shows_its_regions_and_their_number(
+        self,
+    ):
         fake = FakeCloudInfo()
         found = instance_types(fake.ctx, CloudInfoQuery(name_glob="g4dn.xlarge"))
         headers, rows = tables.instance_types_table(found, None)
-        assert headers[-1] == "Regions"
-        assert rows == [["AWS", "g4dn.xlarge", "X86_64", "4", "16", "1 (T4)", "1"]]
+        assert headers[-2:] == ["Regions", "Region Names"]
+        assert rows == [
+            ["AWS", "g4dn.xlarge", "X86_64", "4", "16", "1 (T4)", "1", "eu-west-2"]
+        ]
+
+    def test_several_regions_are_counted_sorted_and_wrapped(self):
+        names = [f"region-{n:02}" for n in range(12, 0, -1)]
+        found = [_type("m5.large", 2, 8192, regions={name: [] for name in names})]
+        _, [row] = tables.instance_types_table(found, None)
+        assert row[-2] == "12"
+        lines = row[-1].split("\n")
+        assert len(lines) > 1
+        assert all(len(line) <= REGION_NAMES_WIDTH for line in lines)
+        assert " ".join(lines) == ", ".join(sorted(names))
 
     def test_a_type_the_service_says_little_about_shows_blanks(self):
         fake = FakeCloudInfo()
         found = instance_types(fake.ctx, CloudInfoQuery(name_glob="u-unknown"))
         _, rows = tables.instance_types_table(found, None)
-        assert rows == [["AWS", "u-unknown", None, None, None, None, "0"]]
+        assert rows == [["AWS", "u-unknown", None, None, None, None, "0", None]]
 
     def test_a_region_wide_price_has_no_sub_region_and_a_missing_value_a_blank(self):
         fake = FakeCloudInfo()
@@ -513,6 +528,21 @@ class TestPrintTable:
         assert "0.3450" in printed[0]
         assert "0.1504" in printed[0]
 
+    def test_rows_are_ruled_apart_only_where_a_cell_has_several_lines(
+        self, monkeypatch
+    ):
+        printed: list[str] = []
+        monkeypatch.setattr(tables, "print_table_core", printed.append)
+        tables.print_table(["Name", "Regions"], [["a", "r-1,\nr-2"], ["b", "r-3"]])
+        tables.print_table(["Name", "Regions"], [["a", "r-1"], ["b", "r-3"]])
+        ruled, plain = (text.splitlines() for text in printed)
+        # Beneath the headings, and between the two rows
+        assert sum(line.lstrip().startswith("├") for line in ruled) == 2
+        assert sum(line.lstrip().startswith("├") for line in plain) == 1
+        # Drawn with the outline's characters alone
+        drawn = {c for line in ruled for c in line.strip() if not c.isalnum()}
+        assert drawn <= set(TABLE_OUTLINE_CHARS) | set(" ,-")
+
 
 class TestMinors:
     def test_a_region_wide_spot_price_shows_no_spot_zone(self):
@@ -606,11 +636,11 @@ class TestCsv:
             "AWS,g4dn.xlarge,X86_64,4,16,1,eu-west-2a eu-west-2b,,,,,,,"
         )
 
-    def test_instance_types_without_a_region_give_a_region_count(self, output, capsys):
+    def test_instance_types_without_a_region_give_their_regions(self, output, capsys):
         _run(cloud_info_type="instance-types", name_glob="t3.micro", csv_output=True)
         assert capsys.readouterr().out.splitlines() == [
-            "provider,name,arch,vcpus,ram_gib,gpus,regions",
-            "AWS,t3.micro,X86_64,2,1,0,1",
+            "provider,name,arch,vcpus,ram_gib,gpus,regions,region_names",
+            "AWS,t3.micro,X86_64,2,1,0,1,eu-west-2",
         ]
 
     def test_nothing_matched_is_the_header_alone(self, output, capsys):
