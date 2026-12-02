@@ -9,6 +9,8 @@ and the JSON document.
 
 import io
 import os
+import stat
+import sys
 import time
 import zipfile
 from argparse import ArgumentTypeError
@@ -26,6 +28,7 @@ from yellowdog_cli.utils import (
     completion_cache,
     entity_utils,
     output_settings,
+    paths,
     usage_cost,
     usage_report,
 )
@@ -166,6 +169,7 @@ def platform(monkeypatch, tmp_path) -> _Platform:
     The report endpoint, and the cache under the test's own directory.
     """
     monkeypatch.setattr(completion_cache, "_temp_root", lambda: tmp_path)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     fake = _Platform()
     monkeypatch.setattr(usage_report.direct_http, "put", fake)
     return fake
@@ -181,6 +185,7 @@ def _ctx(**args) -> RunContext:
         "usage_until": "2026-11-08",
         "usage_by": ("namespace",),
         "usage_refresh": False,
+        "usage_clear_reports": False,
         "usage_where": None,
         "usage_cost": False,
         "usage_top": None,
@@ -500,13 +505,7 @@ class TestFetchProgress:
         monkeypatch.setattr(usage_report.direct_http, "put", broken)
         with pytest.raises(ConnectionError, match="connection lost"):
             _fetch_shown()
-        assert not list(
-            Path(
-                completion_cache.cache_directory(
-                    usage_report.USAGE_CACHE_DIRECTORY_NAME
-                )
-            ).glob("*/report.zip")
-        )
+        assert not list(Path(usage_report.reports_directory()).glob("*/report.zip"))
 
     def test_an_empty_report_breaks_no_rate(self, platform, terminal):
         platform.content = b""
@@ -531,7 +530,8 @@ class TestTheReportIsFetchedAndKept:
     def test_the_zip_is_kept_as_it_arrived(self, platform, tmp_path):
         report = _report(_ctx())
         assert not report.from_cache
-        assert report.directory.parent.parent == tmp_path
+        assert report.directory.parent == usage_report.reports_directory()
+        assert report.directory.is_relative_to(tmp_path / "cache")
         assert {path.name for path in report.directory.iterdir()} == {
             "report.zip",
             "fetched.json",
@@ -584,8 +584,8 @@ class TestTheReportIsFetchedAndKept:
         platform.content = content
         with pytest.raises(usage_report.UsageReportError, match=message):
             _report(_ctx())
-        (cache,) = tmp_path.iterdir()
-        assert list(cache.iterdir()) == []
+        root = usage_report.reports_directory()
+        assert root is not None and list(root.iterdir()) == []
 
 
 class TestGrouping:
@@ -1415,6 +1415,7 @@ class TestANamespaceAScopedReportDidNotCover:
         from yellowdog_cli.utils import entity_utils
 
         monkeypatch.setattr(completion_cache, "_temp_root", lambda: tmp_path)
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
         fake = _ScopedPlatform({"team-render", "team-train"})
         monkeypatch.setattr(usage_report.direct_http, "put", fake)
         monkeypatch.setattr(
@@ -1514,10 +1515,10 @@ class TestPruning:
         assert _report(_ctx()).from_cache
         assert not remnant.exists() and report.directory.exists()
 
-    def test_reports_unused_for_a_week_are_removed(self, tmp_path):
-        old = self._report_dir(tmp_path, "old", 8)
-        recent = self._report_dir(tmp_path, "recent", 6)
-        just = self._report_dir(tmp_path, "just", 30)  # the one just fetched
+    def test_reports_unused_for_thirty_days_are_removed(self, tmp_path):
+        old = self._report_dir(tmp_path, "old", 31)
+        recent = self._report_dir(tmp_path, "recent", 29)
+        just = self._report_dir(tmp_path, "just", 40)  # the one just fetched
         usage_report.prune(tmp_path, keep=just, now=self.NOW)
         assert not old.exists()
         assert recent.exists() and just.exists()
@@ -1530,8 +1531,22 @@ class TestPruning:
         # The 19 most recently used, and the one just fetched
         assert remaining == sorted([p.name for p in kept[:19]] + ["just"])
 
+    def test_over_the_size_allowed_the_least_recently_used_are_removed(
+        self, tmp_path, monkeypatch
+    ):
+        # Four of 40 bytes each, the one just fetched among them, allowed 100
+        monkeypatch.setattr(usage_report, "USAGE_REPORTS_MAX_BYTES", 100)
+        kept = [self._report_dir(tmp_path, f"r{n}", n + 1) for n in range(3)]
+        just = self._report_dir(tmp_path, "just", 5)
+        for path in (*kept, just):
+            (path / usage_report.REPORT_ZIP).write_bytes(b"x" * 39)
+        usage_report.prune(tmp_path, keep=just, now=self.NOW)
+        remaining = sorted(path.name for path in tmp_path.iterdir())
+        # The most recently used, and the one just fetched however old
+        assert remaining == ["just", "r0"]
+
     def test_a_partial_directory_is_removed_only_once_old(self, tmp_path):
-        stale = self._report_dir(tmp_path, "abc.part-123", 8)
+        stale = self._report_dir(tmp_path, "abc.part-123", 31)
         live = self._report_dir(tmp_path, "def.part-456", 0)
         just = self._report_dir(tmp_path, "just", 0)
         usage_report.prune(tmp_path, keep=just, now=self.NOW)
@@ -1540,7 +1555,7 @@ class TestPruning:
     def test_a_removal_that_fails_is_logged_and_left(
         self, tmp_path, monkeypatch, caplog
     ):
-        old = self._report_dir(tmp_path, "old", 8)
+        old = self._report_dir(tmp_path, "old", 31)
         just = self._report_dir(tmp_path, "just", 0)
 
         def refuse(path, *args, **kwargs):
@@ -1555,16 +1570,16 @@ class TestPruning:
 
     def test_a_report_read_again_is_kept_as_recently_used(self, platform, tmp_path):
         report = _report(_ctx())
-        week_ago = time.time() - 8 * self.DAY
-        os.utime(report.directory, (week_ago, week_ago))
+        month_ago = time.time() - 31 * self.DAY
+        os.utime(report.directory, (month_ago, month_ago))
         assert _report(_ctx()).from_cache  # read, so touched
         _report(_ctx(namespace="team-render"))  # a fetch, which prunes
         assert report.directory.exists()
 
     def test_a_fetch_prunes_the_kept_reports(self, platform, tmp_path):
         first = _report(_ctx())
-        week_ago = time.time() - 8 * self.DAY
-        os.utime(first.directory, (week_ago, week_ago))
+        month_ago = time.time() - 31 * self.DAY
+        os.utime(first.directory, (month_ago, month_ago))
         _report(_ctx(namespace="team-render"), refresh=True)
         assert not first.directory.exists()
 
@@ -1576,12 +1591,33 @@ def test_a_kept_zip_that_cannot_be_read_is_fetched_again(platform):
     assert len(platform.calls) == 2
 
 
+def _no_shown_variables(monkeypatch) -> None:
+    for variable, _ in usage_report._SHOWN_VARIABLES:
+        monkeypatch.delenv(variable, raising=False)
+
+
 class TestTheShownPath:
+    def test_the_cache_directory_is_written_as_its_variable(
+        self, monkeypatch, tmp_path
+    ):
+        _no_shown_variables(monkeypatch)
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+        path = tmp_path / "yellowdog-cli" / "usage" / "0123456789abcdef"
+        assert usage_report.shown_path(path) == "$XDG_CACHE_HOME" + os.sep + (
+            os.path.join("yellowdog-cli", "usage", "0123456789abcdef")
+        )
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="cmd.exe reads no '~'")
+    def test_the_home_directory_is_written_as_a_tilde(self, monkeypatch, tmp_path):
+        _no_shown_variables(monkeypatch)
+        monkeypatch.setenv("HOME", str(tmp_path))
+        path = tmp_path / "Library" / "Caches" / "yellowdog-cli" / "usage"
+        assert usage_report.shown_path(path) == "~/Library/Caches/yellowdog-cli/usage"
+
     def test_the_temporary_directory_is_written_as_its_variable(
         self, monkeypatch, tmp_path
     ):
-        for variable in ("TMPDIR", "TEMP", "TMP"):
-            monkeypatch.delenv(variable, raising=False)
+        _no_shown_variables(monkeypatch)
         monkeypatch.setenv("TMPDIR", str(tmp_path) + os.sep)
         path = tmp_path / "yellowdog-cli-usage-501" / "0123456789abcdef" / "report.zip"
         assert usage_report.shown_path(path) == "$TMPDIR" + os.sep + os.path.join(
@@ -1589,15 +1625,13 @@ class TestTheShownPath:
         )
 
     def test_windows_temp_is_written_as_cmd_writes_it(self, monkeypatch, tmp_path):
-        for variable in ("TMPDIR", "TEMP", "TMP"):
-            monkeypatch.delenv(variable, raising=False)
+        _no_shown_variables(monkeypatch)
         monkeypatch.setenv("TEMP", str(tmp_path))
         shown = usage_report.shown_path(tmp_path / "x" / "report.zip")
         assert shown == "%TEMP%" + os.sep + os.path.join("x", "report.zip")
 
     def test_a_path_elsewhere_is_shown_in_full(self, monkeypatch, tmp_path):
-        for variable in ("TMPDIR", "TEMP", "TMP"):
-            monkeypatch.delenv(variable, raising=False)
+        _no_shown_variables(monkeypatch)
         monkeypatch.setenv("TMPDIR", str(tmp_path / "other"))
         path = tmp_path / "otherwise" / "report.zip"
         assert usage_report.shown_path(path) == str(path)
@@ -1822,6 +1856,7 @@ class TestANamespaceScopedApplication:
         from yellowdog_cli.utils import entity_utils
 
         monkeypatch.setattr(completion_cache, "_temp_root", lambda: tmp_path)
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
 
         def install(readable, usable, every=("team-render", "team-train")):
             fake = _ScopedPlatform(set(usable))
@@ -3049,11 +3084,125 @@ class TestTheReportsKept:
         assert "-n team-a" in out
 
 
+class TestTheReportsDirectory:
+    """
+    The user's cache directory: $XDG_CACHE_HOME's on any platform where it
+    is set, else the platform's own place for caches.
+    """
+
+    @pytest.fixture
+    def home(self, monkeypatch, tmp_path) -> Path:
+        monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+        monkeypatch.delenv("LOCALAPPDATA", raising=False)
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("USERPROFILE", str(tmp_path))
+        return tmp_path
+
+    def _on(self, monkeypatch, platform: str) -> None:
+        monkeypatch.setattr(paths, "sys", SimpleNamespace(platform=platform))
+
+    def test_xdg_cache_home_where_it_is_set(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+        self._on(monkeypatch, "darwin")
+        assert usage_report.reports_path() == tmp_path / "yellowdog-cli" / "usage"
+
+    def test_macos(self, monkeypatch, home):
+        self._on(monkeypatch, "darwin")
+        assert usage_report.reports_path() == (
+            home / "Library" / "Caches" / "yellowdog-cli" / "usage"
+        )
+
+    def test_linux(self, monkeypatch, home):
+        self._on(monkeypatch, "linux")
+        assert (
+            usage_report.reports_path() == home / ".cache" / "yellowdog-cli" / "usage"
+        )
+
+    def test_windows(self, monkeypatch, home):
+        self._on(monkeypatch, "win32")
+        monkeypatch.setenv("LOCALAPPDATA", str(home / "Local"))
+        assert usage_report.reports_path() == (
+            home / "Local" / "yellowdog-cli" / "Cache" / "usage"
+        )
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions")
+    def test_created_private(self, platform):
+        root = usage_report.reports_directory()
+        assert root is not None
+        assert stat.S_IMODE(root.stat().st_mode) == 0o700
+        assert stat.S_IMODE(root.parent.stat().st_mode) == 0o700
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions")
+    def test_one_others_can_reach_is_not_used(self, platform):
+        root = usage_report.reports_path()
+        root.mkdir(parents=True)
+        root.chmod(0o755)
+        assert usage_report.reports_directory() is None
+
+    def test_not_created_when_not_asked_to(self, platform):
+        assert usage_report.reports_directory(create=False) is None
+        assert not usage_report.reports_path().exists()
+
+
+class TestClearingTheReports:
+    def _clear(self, capsys, **args) -> tuple[str, str]:
+        capsys.readouterr()
+        ctx = _ctx(usage_clear_reports=True, **args)
+        with output_settings.configured(ctx.args):
+            usage.clear_kept_reports(ctx)
+        captured = capsys.readouterr()
+        return captured.out, captured.err
+
+    def test_every_accounts_reports_are_removed(self, platform, capsys):
+        _kept_two(platform)
+        ctx = _ctx()
+        ctx.config.key = "another-key"
+        _report(ctx)
+        out, _ = self._clear(capsys)
+        assert "Removed 3 kept usage reports" in out
+        assert not list(platform_root(platform).iterdir())
+
+    def test_none_kept_is_said(self, platform, capsys):
+        out, _ = self._clear(capsys)
+        assert "No usage reports are kept" in out
+
+    def test_as_json(self, platform, capsys):
+        _kept_two(platform)
+        document = loads(self._clear(capsys, json_output=True, json=True)[0])
+        assert document["removed"] == 2 and document["bytes"] > 0
+        assert document["directory"] == str(platform_root(platform))
+
+    def test_the_listing_says_the_space_taken_and_how_to_clear_it(
+        self, platform, capsys
+    ):
+        _kept_two(platform)
+        out, _ = _reports(capsys)
+        assert "Every account's kept reports (2 reports) take" in out
+        assert "of the 500.0 MB allowed" in out
+        assert "'yd usage --clear-reports' removes them" in out
+
+
+def test_clear_reports_and_reports_are_refused_together(capsys):
+    with pytest.raises(SystemExit):
+        _parsed_usage("--reports", "--clear-reports")
+    assert "--reports and --clear-reports cannot be given together" in (
+        capsys.readouterr().err
+    )
+
+
+def test_clear_reports_takes_no_report_option(capsys):
+    with pytest.raises(SystemExit):
+        _parsed_usage("--clear-reports", "--from", "3 days ago")
+    assert "--clear-reports removes the kept reports: it takes no --from" in (
+        capsys.readouterr().err
+    )
+
+
 def platform_root(platform) -> Path:
     """
     The cache directory the reports are kept in, under the test's own.
     """
-    root = completion_cache.cache_directory(usage_report.USAGE_CACHE_DIRECTORY_NAME)
+    root = usage_report.reports_directory()
     assert root is not None
     return root
 

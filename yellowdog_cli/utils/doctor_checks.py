@@ -531,6 +531,38 @@ def _environment_proxy() -> str | None:
     return os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
 
 
+def check_usage_reports(ctx: Context) -> Result:
+    """
+    Where yd usage keeps its reports, how many and the space they take of
+    the most allowed, the directory never created; a WARN where it cannot be
+    used, which leaves each report in a temporary directory of its own.
+    """
+    from yellowdog_cli.utils.limits import USAGE_REPORTS_MAX_BYTES
+    from yellowdog_cli.utils.usage_report import kept_space, reports_path, shown_path
+    from yellowdog_cli.utils.usage_text import size_text
+
+    directory = reports_path()
+    # Never created here, which would leave a directory for no report
+    if not os.path.lexists(directory):
+        return Result(Status.OK, f"none kept, in {shown_path(directory)}")
+    space = kept_space(create=False)
+    if space is None:
+        return Result(
+            Status.WARN,
+            f"cannot keep them in {shown_path(directory)}",
+            "Make it a directory of your own that only you can reach; until"
+            " then each yd usage run fetches its report again",
+        )
+    if space.reports == 0:
+        return Result(Status.OK, f"none kept, in {shown_path(space.directory)}")
+    return Result(
+        Status.OK,
+        f"{space.reports} kept, {size_text(space.bytes)} of the"
+        f" {size_text(USAGE_REPORTS_MAX_BYTES)} allowed, in"
+        f" {shown_path(space.directory)} (yd usage --clear-reports removes them)",
+    )
+
+
 def check_proxy(ctx: Context) -> Result:
     """
     The proxy the live checks, and every command, will use: HTTPS_PROXY, or
@@ -1213,6 +1245,7 @@ CHECKS: tuple[Check, ...] = (
     Check("rclone", "Installation", Need.NOTHING, check_rclone),
     Check("yd on PATH", "Installation", Need.NOTHING, check_yd_on_path),
     Check("Shell completion", "Installation", Need.NOTHING, check_shell_completion),
+    Check("Usage reports", "Installation", Need.NOTHING, check_usage_reports),
     # Ahead of the PyPI check, so that the proxy PAC resolves, kept in
     # HTTPS_PROXY, is the one it goes through
     Check("Proxy", "Installation", Need.NOTHING, check_proxy),

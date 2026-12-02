@@ -113,6 +113,14 @@ CONFIG_FILE_NAME = "config.toml"
 USER_CONFIG_DIRECTORY = "yellowdog"
 XDG_CONFIG_HOME = "XDG_CONFIG_HOME"
 
+# The user's cache directory, USER_CACHE_DIRECTORY under $XDG_CACHE_HOME
+# where it is set, else the platform's own: ~/Library/Caches on macOS,
+# %LOCALAPPDATA% (its own 'Cache' beneath) on Windows, ~/.cache elsewhere
+# (paths.py). What the CLI keeps there is rebuilt when it is gone
+USER_CACHE_DIRECTORY = "yellowdog-cli"
+XDG_CACHE_HOME = "XDG_CACHE_HOME"
+LOCAL_APP_DATA = "LOCALAPPDATA"
+
 # What a resubmitted Work Requirement's name takes after the original's:
 # '<name>-resubmit-<n>'
 RESUBMIT_SUFFIX = "-resubmit-"

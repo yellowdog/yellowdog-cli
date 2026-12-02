@@ -10,6 +10,8 @@ The user-visible changes in each release of the YellowDog CLI, the newest first.
 
 ### yd usage
 
+- **Kept reports are kept in your cache directory** (`~/Library/Caches/yellowdog-cli/usage` on macOS, `~/.cache/yellowdog-cli/usage` on Linux, `%LOCALAPPDATA%\yellowdog-cli\Cache\usage` on Windows, or under `$XDG_CACHE_HOME` where it is set) rather than the system's temporary directory, whose cleaning removed them after a few days unused on macOS. A report is kept until unused for 30 days (a week before), the 20 most recently used at most, taking no more than 500 MB together. Reports kept in the temporary directory are not moved: each is fetched again when next asked for.
+- **`--clear-reports` removes every kept report**, of every account. `--reports` and `yd doctor`'s new *Usage reports* row say where they are kept and the space they take.
 - **`--json` gives `reportNamespaces`**, the namespaces the report's Instances ran in.
 - **An Instance whose Compute Requirement the report does not list**, usually one purged by the Platform, has its namespace, tag and creator shown as `(unknown)` rather than `-`, which is kept for a Compute Requirement with no tag or creator, and the two are totalled apart under `--by creator`. `--where 'namespace==(unknown)'` selects such Instances, as the Usage Explorer does when you open their row.
 

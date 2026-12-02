@@ -1,8 +1,7 @@
 """
 yd usage's engine: the Platform's compute usage report for a time window,
-kept as the zip it arrives as in a private temporary directory, and its
-Instance rows
-totalled by the keys asked for.
+kept as the zip it arrives as in the user's cache directory, and its
+Instance rows totalled by the keys asked for.
 
 The report (PUT usage/compute/report) is the one usage endpoint an
 Application key may call: the others answer only a user's login. It is a
@@ -25,13 +24,17 @@ asked for it and was not refused it, its rows held to that namespace as
 they are read (Report.only_namespace): the Platform's namespace filter is
 the Compute Requirement's Namespace, so the rows are the ones a report of
 that namespace holds. The window, the time it was fetched and the
-report's size are said with every summary. Each fetch removes the reports unused (neither fetched nor read)
-for USAGE_REPORTS_UNUSED_SECONDS, a week, and then the least recently used
-beyond USAGE_REPORTS_KEPT, so the directory stays bounded on any platform
-(Windows clears its temporary directory only if told to); a report's
+report's size are said with every summary. Each fetch or use removes the
+reports unused (neither fetched nor read) for USAGE_REPORTS_UNUSED_SECONDS,
+then the least recently used beyond USAGE_REPORTS_KEPT, then the least
+recently used until they take no more than USAGE_REPORTS_MAX_BYTES, so the
+directory stays bounded however long it is kept (prune()); a report's
 directory is touched when it is read, its modification time being when it
-was last used. The directory is under the system's temporary directory,
-per user and mode 0700 on POSIX (completion_cache.cache_directory()).
+was last used. The directory is 'usage' under the user's cache directory
+(paths.user_cache_directory(): reports_directory()), mode 0700 on POSIX,
+out of reach of the system's cleaning of temporary files, which would
+remove a report after a few days unused; yd usage --clear-reports removes
+every report kept there (clear_reports()).
 
 An Instance's namespace, tag and Compute Requirement name come from its
 Compute Requirement's row; where the report lists none, as for an Instance
@@ -73,7 +76,7 @@ import requests
 
 from yellowdog_cli.utils import direct_http
 from yellowdog_cli.utils.atomic_write import write_text_atomically
-from yellowdog_cli.utils.completion_cache import cache_directory, cache_key
+from yellowdog_cli.utils.completion_cache import cache_key
 from yellowdog_cli.utils.context import RunContext
 from yellowdog_cli.utils.limits import (
     RAW_CONNECT_TIMEOUT,
@@ -82,8 +85,11 @@ from yellowdog_cli.utils.limits import (
     USAGE_REPORT_READ_TIMEOUT,
     USAGE_REPORT_REUSE_SECONDS,
     USAGE_REPORTS_KEPT,
+    USAGE_REPORTS_MAX_BYTES,
+    USAGE_REPORTS_UNUSED_DAYS,
     USAGE_REPORTS_UNUSED_SECONDS,
 )
+from yellowdog_cli.utils.paths import user_cache_directory
 from yellowdog_cli.utils.printing import print_info
 from yellowdog_cli.utils.settings import USAGE_PROGRESS_LINES, USAGE_PROGRESS_PREFIX
 from yellowdog_cli.utils.usage_text import report_time, size_text
@@ -94,6 +100,8 @@ if TYPE_CHECKING:
 _LOG = logging.getLogger(__name__)
 
 USAGE_CACHE_DIRECTORY_NAME = "yellowdog-cli-usage"
+# The reports' directory under the user's cache directory
+USAGE_REPORTS_DIRECTORY = "usage"
 REPORT_PATH = "usage/compute/report"
 
 REPORT_ZIP = "report.zip"
@@ -329,7 +337,7 @@ def usage_report(
     is kept in a fresh temporary one.
     """
     now = now or datetime.now(timezone.utc)
-    root = cache_directory(USAGE_CACHE_DIRECTORY_NAME)
+    root = reports_directory()
     scope = report_scope(ctx, namespace)
     key = report_key(scope, from_time, min(until_time, now))
     if root is not None:
@@ -491,8 +499,105 @@ def reports_kept(ctx: RunContext) -> list[KeptReport]:
     yd usage --reports: the reports kept for the configuration's account
     and Application; none without a usable cache directory.
     """
-    root = cache_directory(USAGE_CACHE_DIRECTORY_NAME)
+    root = reports_directory()
     return [] if root is None else kept_reports(root, report_account(ctx))
+
+
+def reports_path() -> Path:
+    """
+    Where the reports are kept, whether or not it exists: 'usage' under the
+    user's cache directory.
+    """
+    return Path(user_cache_directory()) / USAGE_REPORTS_DIRECTORY
+
+
+def reports_directory(create: bool = True) -> Path | None:
+    """
+    The directory the reports are kept in (reports_path()), created if need
+    be (mode 0700 on POSIX, as is its parent if this creates it); None if it
+    cannot be created, or is not there without 'create', or, on POSIX, is
+    not a directory of the user's own that only the user can reach.
+    """
+    path = reports_path()
+    try:
+        if create:
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            path.mkdir(mode=0o700, exist_ok=True)
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    except OSError:
+        _LOG.debug("Cannot use %s for the usage reports", path, exc_info=True)
+        return None
+    if not stat.S_ISDIR(info.st_mode):  # a symlink is not, by lstat()
+        return None
+    if sys.platform != "win32" and (
+        info.st_uid != os.getuid() or info.st_mode & (stat.S_IRWXG | stat.S_IRWXO)
+    ):
+        return None
+    return path
+
+
+@dataclass
+class KeptSpace:
+    """
+    What the kept reports take: where, how many and how many bytes.
+    """
+
+    directory: Path
+    reports: int
+    bytes: int
+
+
+def kept_space(create: bool = True) -> KeptSpace | None:
+    """
+    Every report kept, of every account: how many and the bytes they take;
+    None without a usable directory (or, without 'create', none there).
+    """
+    root = reports_directory(create)
+    if root is None:
+        return None
+    reports = 0
+    size = 0
+    for path in _entries(root):
+        reports += path.is_dir() and _whole(path)
+        size += _size(path)
+    return KeptSpace(root, reports, size)
+
+
+def clear_reports() -> KeptSpace | None:
+    """
+    yd usage --clear-reports: remove every report kept, of every account,
+    and what a fetch left; what was there, or None without a usable
+    directory. A removal that fails is logged and left for the next.
+    """
+    space = kept_space()
+    if space is None:
+        return None
+    for path in _entries(space.directory):
+        _remove(path, "clearing every kept report")
+    return space
+
+
+def _entries(root: Path) -> list[Path]:
+    try:
+        return list(root.iterdir())
+    except OSError:
+        _LOG.debug("Cannot list the kept usage reports in %s", root, exc_info=True)
+        return []
+
+
+def _size(path: Path) -> int:
+    """
+    The bytes a kept report's directory (or a stray file) takes: its files'
+    sizes, those that cannot be read counted as none.
+    """
+    try:
+        if not path.is_dir() or path.is_symlink():
+            return path.lstat().st_size
+        return sum(entry.lstat().st_size for entry in path.iterdir() if entry.is_file())
+    except OSError:
+        return 0
 
 
 def _kept_scope(directory: Path) -> str | None:
@@ -511,14 +616,14 @@ def _kept_scope(directory: Path) -> str | None:
 def prune(root: Path, keep: Path, now: float | None = None) -> None:
     """
     Remove the kept reports unused for USAGE_REPORTS_UNUSED_SECONDS, then
-    the least recently used beyond USAGE_REPORTS_KEPT, never 'keep' (the
-    report just fetched or used); a partial directory another fetch left is
-    removed once it is that old. A directory no longer holding a whole
-    report (when it was fetched, and the zip) is removed at once and takes
-    no place among those kept: the system's cleaning of its temporary
-    directory removes files unused for some days (three on macOS), never
-    the directories, whose time it makes recent. Each removal that fails is
-    logged and left for the next.
+    the least recently used beyond USAGE_REPORTS_KEPT, then the least
+    recently used until those left, 'keep' included, take no more than
+    USAGE_REPORTS_MAX_BYTES; never 'keep' (the report just fetched or
+    used). A partial directory another fetch left is removed once it is
+    that old. A directory no longer holding a whole report (when it was
+    fetched, and the zip), as a user's or a cleaner's deletion of its files
+    leaves, is removed at once and takes no place among those kept. Each
+    removal that fails is logged and left for the next.
     """
     now = time.time() if now is None else now
     try:
@@ -534,16 +639,25 @@ def prune(root: Path, keep: Path, now: float | None = None) -> None:
             _LOG.debug("Cannot read the kept usage report %s", path, exc_info=True)
             continue
         if now - info.st_mtime > USAGE_REPORTS_UNUSED_SECONDS:
-            _remove(path, "unused for a week")
+            _remove(path, f"unused for {USAGE_REPORTS_UNUSED_DAYS} days")
         elif ".part-" in path.name:
             continue
         elif stat.S_ISDIR(info.st_mode) and not _whole(path):
             _remove(path, "its report's files are gone")
         else:
             used.append((info.st_mtime, path))
+    used.sort()  # the least recently used first
     surplus = len(used) + 1 - USAGE_REPORTS_KEPT  # 'keep' counts too
-    for _, path in sorted(used)[: max(surplus, 0)]:
+    for _, path in used[: max(surplus, 0)]:
         _remove(path, f"beyond the {USAGE_REPORTS_KEPT} most recently used")
+    left = used[max(surplus, 0) :]
+    sizes = [_size(path) for _, path in left]
+    total = _size(keep) + sum(sizes)
+    for (_, path), size in zip(left, sizes):
+        if total <= USAGE_REPORTS_MAX_BYTES:
+            break
+        _remove(path, f"the kept reports are over {size_text(USAGE_REPORTS_MAX_BYTES)}")
+        total -= size
 
 
 def _whole(directory: Path) -> bool:
@@ -1490,21 +1604,33 @@ def _seconds(text: str | None) -> float:
         return 0.0
 
 
-# The environment variables naming the temporary directory, as a shell
-# writes each: POSIX's, then Windows'
-_TEMP_VARIABLES = (("TMPDIR", "$TMPDIR"), ("TEMP", "%TEMP%"), ("TMP", "%TMP%"))
+# The environment variables naming the directories a kept report may be
+# under, as a shell writes each: the cache directory's base where it is set,
+# Windows' local application data, the temporary directory (POSIX's, then
+# Windows'), and last the home directory, which holds the cache directory on
+# macOS and Linux
+_SHOWN_VARIABLES = (
+    ("XDG_CACHE_HOME", "$XDG_CACHE_HOME"),
+    ("LOCALAPPDATA", "%LOCALAPPDATA%"),
+    ("TMPDIR", "$TMPDIR"),
+    ("TEMP", "%TEMP%"),
+    ("TMP", "%TMP%"),
+    ("HOME", "~"),
+)
 
 
 def shown_path(path: Path) -> str:
     """
-    A kept report's path as the summary shows it: the temporary directory
-    written as the environment variable naming it ('$TMPDIR/...',
-    '%TEMP%\\...'), which a shell expands, where one does; else in full.
+    A kept report's path as the summary shows it: the directory it is under
+    written as the environment variable naming it ('$XDG_CACHE_HOME/...',
+    '%LOCALAPPDATA%\\...', '$TMPDIR/...'), or the home directory as '~'
+    (not on Windows, whose shell reads no '~'), which a shell expands, where
+    one does; else in full.
     """
     text = str(path)
-    for variable, written in _TEMP_VARIABLES:
+    for variable, written in _SHOWN_VARIABLES:
         value = os.environ.get(variable)
-        if not value:
+        if not value or (written == "~" and sys.platform == "win32"):
             continue
         base = os.path.normpath(value)
         # Case aside, as Windows compares paths (normcase does nothing on POSIX)

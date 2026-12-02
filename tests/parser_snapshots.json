@@ -41959,6 +41959,19 @@
       "choices": null,
       "const": true,
       "default": false,
+      "dest": "usage_clear_reports",
+      "kind": "_StoreTrueAction",
+      "nargs": 0,
+      "option_strings": [
+        "--clear-reports"
+      ],
+      "required": false,
+      "type": null
+    },
+    {
+      "choices": null,
+      "const": true,
+      "default": false,
       "dest": "usage_cost",
       "kind": "_StoreTrueAction",
       "nargs": 0,
