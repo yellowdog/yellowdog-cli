@@ -786,6 +786,36 @@ def test_cmd_r_fetches_a_report_awaited(explorer, children):
     assert usage_args(children)[:2] == ["--from", "30 days ago"]
 
 
+def test_fetch_report_is_the_default_button_that_return_presses(explorer, children):
+    assert explorer._fetch.isDefault()
+    explorer._from.setFocus()
+    explorer._from.selectAll()
+    QTest.keyClicks(explorer._from, "2 days ago")
+    # The one Return ends the typing, which awaits Fetch Report, and presses it
+    QTest.keyClick(explorer._from, Qt.Key.Key_Return)
+    settle(explorer)
+    assert not explorer._fetch_overlay.isVisible()
+    assert usage_args(children)[:2] == ["--from", "2 days ago"]
+
+
+def test_return_in_the_table_fetches_a_report_awaited(explorer, children):
+    explorer._preset.setCurrentText("Last 30 days")
+    QApplication.processEvents()
+    assert explorer._fetch_overlay.isVisible()
+    QTest.keyClick(explorer._table, Qt.Key.Key_Return)
+    settle(explorer)
+    assert not explorer._fetch_overlay.isVisible()
+    assert usage_args(children)[:2] == ["--from", "30 days ago"]
+    assert wheres(usage_args(children)) == []
+
+
+def test_return_fetches_nothing_while_no_report_awaits(explorer, children):
+    started = len(children.started)
+    QTest.keyClick(explorer._from, Qt.Key.Key_Return)
+    settle(explorer)
+    assert len(children.started) == started
+
+
 def test_an_empty_report_shows_an_empty_table(explorer, children):
     children.answer = lambda c, a: (json.dumps(document(["namespace"], [])), "", 0, 0)
     explorer._refresh.click()
@@ -1644,10 +1674,12 @@ def test_view_actions_wait_for_a_new_scopes_first_run(explorer, children):
     explorer._preset.setCurrentText("Last 30 days")
     QApplication.processEvents()
 
-    def refused() -> None:
+    def refused(drill_key: bool = True) -> None:
         started = len(children.started)
         explorer._table.setFocus()
-        QTest.keyClick(explorer._table, Qt.Key.Key_Return)
+        if drill_key:
+            QTest.keyClick(explorer._table, Qt.Key.Key_Return)
+        double_click_row(explorer, 0)
         explorer._back.click()
         before = ticked(explorer)
         tick(explorer, "region")
@@ -1655,8 +1687,9 @@ def test_view_actions_wait_for_a_new_scopes_first_run(explorer, children):
         assert len(children.started) == started
         assert ticked(explorer) == before
 
-    # Awaiting Fetch Report, then while its first run is under way
-    refused()
+    # Awaiting Fetch Report (where Return fetches), then while its first run
+    # is under way
+    refused(drill_key=False)
     explorer._fetch.click()
     QApplication.processEvents()
     refused()

@@ -4,6 +4,8 @@ The user-visible changes in each release of the YellowDog CLI, the newest first.
 
 ## Unreleased
 
+- Commander's Usage Explorer: **Fetch Report** stands out as the window's default button, in the accent colour, and Return presses it.
+
 ## 15.28.0 — 2026-12-02
 
 ### Upgrading

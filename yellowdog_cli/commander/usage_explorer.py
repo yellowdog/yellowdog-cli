@@ -507,6 +507,8 @@ RUNNING_TEXT = "Running yd usage… {elapsed}"
 WAITING_TEXT = "Waiting for the Platform to build the report… {elapsed}"
 DOWNLOADING_TEXT = "Downloading the report… {size} · {elapsed}"
 FETCH_BUTTON = "Fetch Report"
+# Its width at least this, wider than its text needs
+FETCH_BUTTON_MIN_WIDTH = 160
 KEPT_SEPARATOR = " \u00b7 "
 KEPT_TOOLTIP = (
     "The reports kept from earlier runs (yd usage --reports): choose one to"
@@ -1264,6 +1266,11 @@ class UsageExplorer(QDialog):
         )
         self._fetch_overlay.label.setText(FETCH_TEXT)
         self._fetch = self._fetch_overlay.button
+        # The window's one call to action while it is up: the default button,
+        # which the style draws in the accent colour (and Return presses, a
+        # hidden one never)
+        self._fetch.setDefault(True)
+        self._fetch.setMinimumWidth(FETCH_BUTTON_MIN_WIDTH)
         self._fetch.clicked.connect(lambda: self._resolve(refresh=False))
 
     def _build_footer(self) -> None:
@@ -1685,7 +1692,11 @@ class UsageExplorer(QDialog):
             and (a1.type() == QEvent.Type.KeyPress)
         ):
             if a1.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-                self._drill(self._table.currentIndex().row())
+                # Under Fetch Report, the default button, as from any control
+                if self._fetch_overlay.isVisible():
+                    self._fetch.click()
+                else:
+                    self._drill(self._table.currentIndex().row())
                 return True
             if a1.matches(QKeySequence.StandardKey.Copy):
                 self._copy_cells()
