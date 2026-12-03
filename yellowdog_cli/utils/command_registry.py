@@ -32,6 +32,7 @@ from importlib.util import find_spec
 from types import MappingProxyType
 from typing import Any
 
+from yellowdog_cli.utils.check_imports import EXTRA_PROBES
 from yellowdog_cli.utils.entity_names import (
     CI_INSTANCE_TYPES,
     CI_PRICES,
@@ -927,6 +928,9 @@ MCP_EXCLUDED_OPTIONS: frozenset[str] = frozenset(
         # yd-usage's and yd-cloud-info's other form of stdout, exclusive with
         # the server's '--json'
         "--csv",
+        # yd-usage's PDF, a file written on the server's machine
+        "--pdf",
+        "--pdf-landscape",
         # Machine maintenance, not platform work
         "--upgrade-rclone",
         "--which-rclone",
@@ -4000,7 +4004,29 @@ _USAGE_REPORT_OPTIONS: tuple[tuple[str, str, object], ...] = (
     ("reverse", "--reverse", False),
     ("usage_top", "--top", None),
     ("csv_output", "--csv", False),
+    ("usage_pdf", "--pdf", None),
+    ("usage_pdf_landscape", "--pdf-landscape", False),
 )
+
+
+def check_usage_pdf(args: Namespace, parser: ArgumentParser) -> None:
+    """
+    On yd-usage, refuse '--pdf-landscape' without '--pdf', and '--pdf'
+    without the 'commander' extra, whose Qt draws the report: looked for,
+    never imported, so the refusal comes before anything is fetched.
+    """
+    if getattr(args, "usage_pdf_landscape", False) and not getattr(
+        args, "usage_pdf", None
+    ):
+        parser.error("--pdf-landscape needs --pdf")
+    if (
+        getattr(args, "usage_pdf", None)
+        and find_spec(EXTRA_PROBES["commander"]) is None
+    ):
+        parser.error(
+            "--pdf draws the report with Qt, which the 'commander' extra"
+            ' installs: pip install -U "yellowdog-cli[commander]"'
+        )
 
 
 def check_usage_reports_alone(args: Namespace, parser: ArgumentParser) -> None:
@@ -4199,6 +4225,26 @@ COMMANDS["yd-usage"] = Command(
             required=False,
             help="print the table's rows as CSV, hours as decimal hours",
         ),
+        option(
+            "--pdf",
+            dest="usage_pdf",
+            metavar="<file>",
+            required=False,
+            completes=Completes.FILE,
+            help=(
+                "write the report as a PDF file, as the Usage Explorer's Save"
+                " PDF Report writes it (the headline figures, the scope and the"
+                " table), rather than print the table; with --csv or --json,"
+                " beside them (needs the commander extra)"
+            ),
+        ),
+        option(
+            "--pdf-landscape",
+            dest="usage_pdf_landscape",
+            action="store_true",
+            required=False,
+            help="lay the PDF's pages out landscape rather than portrait",
+        ),
         JSON.variant(help="print one JSON document holding the window and the totals"),
     ),
     validators=(
@@ -4207,6 +4253,7 @@ COMMANDS["yd-usage"] = Command(
         check_usage_cost_counts_running,
         check_usage_columns,
         check_usage_reports_alone,
+        check_usage_pdf,
     ),
     tool=ToolKind.READ_ONLY,
     tool_description=(

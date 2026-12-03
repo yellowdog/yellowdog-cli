@@ -42,7 +42,6 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from yellowdog_cli.commander.elision import elide_middle
 from yellowdog_cli.commander.host import MACOS
 from yellowdog_cli.commander.output_model import (
     COMMANDER_RUN,
@@ -70,6 +69,7 @@ from yellowdog_cli.commander.selection import (
     SelectableRow,
     checked_handles,
 )
+from yellowdog_cli.utils.elision import elide_middle
 from yellowdog_cli.utils.output_style import (
     ERROR_MARKER,
     HIGHLIGHTED_STATES,

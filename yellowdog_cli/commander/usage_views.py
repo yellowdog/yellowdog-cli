@@ -19,11 +19,12 @@ from yellowdog_cli.utils.command_registry import (
 from yellowdog_cli.utils.shell_command import shell_command
 from yellowdog_cli.utils.usage_text import (
     SHOWN_STATUS_ORDER,
+    WINDOW_TIME_FORMAT,
     cost_text_of,
     duration_text,
     heading,
-    report_time,
     share_text_of,
+    window_time,
 )
 
 __all__ = [
@@ -47,6 +48,7 @@ __all__ = [
     "drill_rows",
     "eligible_keys",
     "figure_keys",
+    "find_text",
     "heading",
     "moved_key",
     "narrowed",
@@ -61,6 +63,8 @@ __all__ = [
     "statuses_text",
     "toggled_by",
     "view_args",
+    "within_text",
+    "within_texts",
 ]
 
 # The default path down the breadcrumb, each level the next key to total by
@@ -107,11 +111,6 @@ _RELATIVE_PRESETS = {
 
 # The statuses' columns in the order shown, yd usage's own
 _STATUS_ORDER = SHOWN_STATUS_ORDER
-
-
-# How a fixed time is written in --from and --until: UTC, to the minute, as
-# the report line and Kept Reports show it, which yd usage reads back
-WINDOW_TIME_FORMAT = "%Y-%m-%d %H:%M UTC"
 
 
 def _month_start(year: int, month: int) -> str:
@@ -165,22 +164,6 @@ def day_of(text: str, until: bool) -> date | None:
     if until and (int(hour), int(minute)) == (0, 0):
         day -= timedelta(days=1)
     return day
-
-
-def window_time(iso: str) -> str:
-    """
-    A report's time ('2026-11-19T10:57:30.559218Z') as --from and --until
-    are written ('2026-11-19 10:57 UTC'), or as it is if it cannot be read.
-    The seconds dropped are well within the window a kept report is reused
-    for.
-    """
-    try:
-        moment = report_time(str(iso))
-    except ValueError:
-        return str(iso)
-    if moment.tzinfo is None:
-        return str(iso)
-    return moment.astimezone(timezone.utc).strftime(WINDOW_TIME_FORMAT)
 
 
 def preset_window(preset: str, now: datetime) -> tuple[str, str]:
@@ -305,6 +288,45 @@ def sort_order(level: Level | None) -> list[tuple[str, bool]]:
     keys = (level.sort if level else ()) or ("total",)
     reverse = bool(level and level.reverse)
     return [(key, (key in USAGE_SORT_VALUE_KEYS) != reverse) for key in keys]
+
+
+def within_texts(levels: tuple[Level, ...]) -> list[str]:
+    """
+    The PDF report's Within line of a breadcrumb: each level below the top
+    as within_text() names it.
+    """
+    return [within_text(level) for level in levels[1:]]
+
+
+def find_text(levels: tuple[Level, ...]) -> str | None:
+    """
+    The PDF report's Where line of a breadcrumb: what Find looks for in the
+    last level's first key ('Compute Requirement contains 'night''); None
+    without a Find.
+    """
+    if not levels or not levels[-1].match:
+        return None
+    return f"{heading(levels[-1].by[0])} contains '{levels[-1].match}'"
+
+
+def within_text(level: Level) -> str:
+    """
+    A level as the Within line names it: each key it is filtered on, by its
+    heading, with its values ('Namespace team-render · Pricing spot'), a
+    creator named for its key though its filter is its ID; the description
+    alone where its keys and values do not pair.
+    """
+    keys: list[str] = []
+    for key, _ in level.filters:
+        named = "creator" if key == "creator-id" else key
+        if named not in keys:
+            keys.append(named)
+    values = level.description.split(KEY_VALUE_SEPARATOR)
+    if len(values) != len(keys):
+        return level.description
+    return KEY_VALUE_SEPARATOR.join(
+        f"{heading(key)} {value}" for key, value in zip(keys, values, strict=True)
+    )
 
 
 def statuses_text(statuses: tuple[str, ...]) -> str:

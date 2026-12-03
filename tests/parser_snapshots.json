@@ -42061,6 +42061,32 @@
     },
     {
       "choices": null,
+      "const": null,
+      "default": null,
+      "dest": "usage_pdf",
+      "kind": "_StoreAction",
+      "nargs": null,
+      "option_strings": [
+        "--pdf"
+      ],
+      "required": false,
+      "type": null
+    },
+    {
+      "choices": null,
+      "const": true,
+      "default": false,
+      "dest": "usage_pdf_landscape",
+      "kind": "_StoreTrueAction",
+      "nargs": 0,
+      "option_strings": [
+        "--pdf-landscape"
+      ],
+      "required": false,
+      "type": null
+    },
+    {
+      "choices": null,
       "const": true,
       "default": false,
       "dest": "json",

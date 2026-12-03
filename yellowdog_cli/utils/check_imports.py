@@ -14,6 +14,21 @@ EXTRA_PROBES: dict[str, str] = {
 }
 
 
+# What a missing Qt system library needs: no pip install fixes it
+QT_SYSTEM_LIBRARIES = (
+    "This is a system library rather than a Python package. Qt needs it"
+    " even without a display, because it belongs to Qt itself and not to"
+    " the graphics stack. On Debian/Ubuntu:\n"
+    "    sudo apt-get install -y libgl1 libegl1 libglib2.0-0t64"
+    " libxkbcommon0 libdbus-1-3 libfontconfig1\n"
+    "On releases before Ubuntu 24.04 the glib package is 'libglib2.0-0',"
+    " and before 20.04 libGL comes from 'libgl1-mesa-glx'. If a further"
+    " library is named next time, install that too: the package is"
+    " usually the library's name with the version moved to the end, so"
+    " 'libxkbcommon.so.0' comes from 'libxkbcommon0'."
+)
+
+
 def check_jsonnet_import():
     # Jsonnet is not installed by default, due to a binary build requirement
     # on some platforms.
@@ -83,16 +98,28 @@ def check_commander_imports():
         # exception carries the first library Qt looked for and did not find.
         raise ImportError(
             f"The Commander GUI is installed, but Qt cannot start here: {exc}\n"
-            "This is a system library rather than a Python package. Qt needs it"
-            " even without a display, because it belongs to Qt itself and not to"
-            " the graphics stack. On Debian/Ubuntu:\n"
-            "    sudo apt-get install -y libgl1 libegl1 libglib2.0-0t64"
-            " libxkbcommon0 libdbus-1-3 libfontconfig1\n"
-            "On releases before Ubuntu 24.04 the glib package is 'libglib2.0-0',"
-            " and before 20.04 libGL comes from 'libgl1-mesa-glx'. If a further"
-            " library is named next time, install that too: the package is"
-            " usually the library's name with the version moved to the end, so"
-            " 'libxkbcommon.so.0' comes from 'libxkbcommon0'."
+            + QT_SYSTEM_LIBRARIES
+        )
+
+
+def check_usage_pdf_imports():
+    # yd usage --pdf draws the report with Qt's painting and SVG modules,
+    # which the 'commander' extra installs; no widgets, so no display. The
+    # option's check (command_registry.check_usage_pdf()) has found PyQt6
+    # already; this is where Qt itself fails to load.
+    try:
+        import PyQt6.QtGui
+        import PyQt6.QtSvg  # noqa: F401
+    except ModuleNotFoundError:
+        raise ImportError(
+            "yd usage --pdf draws the report with Qt, which is not installed by"
+            " default. It can be installed by adding the option to pip:"
+            ' pip install -U "yellowdog-cli[commander]"'
+        )
+    except ImportError as exc:
+        raise ImportError(
+            f"Qt is installed, but cannot start here to draw the PDF: {exc}\n"
+            + QT_SYSTEM_LIBRARIES
         )
 
 

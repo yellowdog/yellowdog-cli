@@ -8,7 +8,8 @@ character, a tenth wider bold.
 
 import pytest
 
-from yellowdog_cli.commander.usage_report_layout import (
+from yellowdog_cli.commander.usage_views import Level, find_text, within_texts
+from yellowdog_cli.utils.usage_report_layout import (
     COST_CAVEAT,
     MIN_KEY_CHARS,
     NO_INSTANCES,
@@ -34,7 +35,6 @@ from yellowdog_cli.commander.usage_report_layout import (
     wrapped_figure,
     wrapped_scope,
 )
-from yellowdog_cli.commander.usage_views import Level
 
 A4 = PageGeometry(width=595.0, height=842.0, margin=42.0)
 A4_LANDSCAPE = PageGeometry(width=842.0, height=595.0, margin=42.0)
@@ -284,7 +284,6 @@ def made(
     by_heading = dict(zip(headings, total)) if total is not None else None
     return report_content(
         document,
-        levels,
         headings,
         1,
         rows,
@@ -293,6 +292,8 @@ def made(
         cost,
         list(notes),
         sort,
+        within=within_texts(levels),
+        where=find_text(levels),
     )
 
 
@@ -427,7 +428,6 @@ def test_tiles_follow_the_scope_not_the_visible_columns():
     visible = [0, 1, 3, 4, 5]
     report = report_content(
         dict(OCTOBER, namespace="team-render"),
-        DRILLED,
         [CR_HEADINGS[c] for c in visible],
         1,
         [[row[c] for c in visible] for row in CR_ROWS],
@@ -435,6 +435,7 @@ def test_tiles_follow_the_scope_not_the_visible_columns():
         dict(zip(CR_HEADINGS, CR_TOTAL)),
         True,
         [],
+        within=within_texts(DRILLED),
     )
     assert report.tiles[1] == Tile("Running time", "254:06", "hours:minutes")
     assert tile(report, "Total time").value == "270:48"

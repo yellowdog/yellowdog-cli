@@ -84,7 +84,6 @@ from PyQt6.QtWidgets import (
 from yellowdog_cli._version import __version__
 from yellowdog_cli.commander import file_dialogs
 from yellowdog_cli.commander.branding import BRANDING_IMAGE_SIZE, branding_pixmap
-from yellowdog_cli.commander.elision import elide_middle
 from yellowdog_cli.commander.host import MACOS, cli_program
 from yellowdog_cli.commander.output_model import EXECUTING
 from yellowdog_cli.commander.output_pane import (
@@ -98,13 +97,6 @@ from yellowdog_cli.commander.output_pane import (
 )
 from yellowdog_cli.commander.processes import child_process
 from yellowdog_cli.commander.usage_breadcrumb import CRUMB_SEPARATOR, Breadcrumb
-from yellowdog_cli.commander.usage_pdf import write_pdf
-from yellowdog_cli.commander.usage_report_layout import (
-    NO_INSTANCES,
-    NO_MATCHING_INSTANCES,
-    report_content,
-    sort_text,
-)
 from yellowdog_cli.commander.usage_table import (
     HIDEABLE_COLUMNS,
     STATUS_COLUMNS,
@@ -128,6 +120,7 @@ from yellowdog_cli.commander.usage_views import (
     drill,
     drill_rows,
     eligible_keys,
+    find_text,
     heading,
     moved_key,
     narrowed_rows,
@@ -138,9 +131,18 @@ from yellowdog_cli.commander.usage_views import (
     toggled_by,
     view_args,
     window_time,
+    within_texts,
 )
+from yellowdog_cli.utils.elision import elide_middle
 from yellowdog_cli.utils.output_style import ERROR_MARKER, WARNING_MARKER
 from yellowdog_cli.utils.settings import USAGE_PROGRESS_LINES, USAGE_PROGRESS_PREFIX
+from yellowdog_cli.utils.usage_pdf import write_pdf
+from yellowdog_cli.utils.usage_report_layout import (
+    NO_INSTANCES,
+    NO_MATCHING_INSTANCES,
+    report_content,
+    sort_text,
+)
 from yellowdog_cli.utils.usage_text import (
     default_columns,
     duration_text,
@@ -2656,7 +2658,6 @@ class UsageExplorer(QDialog):
         sort = sort_text(sort_keys) if sort_keys else None
         content = report_content(
             document,
-            shown.levels,
             headings,
             key_columns,
             body,
@@ -2665,6 +2666,8 @@ class UsageExplorer(QDialog):
             shown.scope.costed,
             list(self._shown_notes),
             sort,
+            within=within_texts(shown.levels),
+            where=find_text(shown.levels),
         )
         name = datetime.now().strftime(EXPORT_PDF_NAME_FORMAT)
         path = self._file_dialogs.save_file(

@@ -1,11 +1,16 @@
 """
-The Usage Explorer's PDF report drawn (commander/usage_pdf.py): a PDF file
-written with Qt, one page per page planned, A4 or US Letter by the system's
-measurement system, landscape when asked, and an unwritable path an OSError.
-The layout itself is test_commander_usage_report_layout.py's.
+The usage PDF report drawn (utils/usage_pdf.py): a PDF file written with Qt,
+one page per page planned, A4 or US Letter by the system's measurement
+system, landscape when asked, and an unwritable path an OSError; drawn with
+no display and no Qt application running, as yd usage --pdf draws it, and
+refused where Qt has no font. The layout itself is
+test_usage_report_layout.py's.
 """
 
+import os
 import re
+import subprocess
+import sys
 
 import qt_guard
 
@@ -15,9 +20,9 @@ import pytest
 from PyQt6.QtCore import QLocale
 from PyQt6.QtGui import QPageSize
 
-from yellowdog_cli.commander import usage_pdf
-from yellowdog_cli.commander.usage_pdf import page_size, write_pdf
-from yellowdog_cli.commander.usage_report_layout import (
+from yellowdog_cli.utils import usage_pdf
+from yellowdog_cli.utils.usage_pdf import page_size, write_pdf
+from yellowdog_cli.utils.usage_report_layout import (
     COST_CAVEAT,
     TILE_VALUE_FLOOR,
     TILE_VALUE_SIZE,
@@ -264,3 +269,64 @@ def test_a_figure_on_many_lines_keeps_clear_of_its_tiles_note(
     # Room for every line in the platform's own font, and the note beneath
     assert rect.height() >= lines * spacing
     assert note[1].top() >= rect.bottom()
+
+
+# A fresh interpreter, with no Qt application and no display: yd usage --pdf
+_HEADLESS = """
+import sys
+from PyQt6.QtGui import QGuiApplication
+from yellowdog_cli.utils.usage_pdf import write_pdf_headless
+from test_usage_pdf import report
+
+assert QGuiApplication.instance() is None
+print(write_pdf_headless(sys.argv[1], report(), landscape=False))
+expected = "windows" if sys.platform == "win32" else "offscreen"
+assert QGuiApplication.platformName() == expected, QGuiApplication.platformName()
+"""
+
+
+def test_a_report_is_drawn_with_no_display_or_application(tmp_path):
+    target = tmp_path / "usage.pdf"
+    environment = {
+        name: value
+        for name, value in os.environ.items()
+        if name not in ("DISPLAY", "WAYLAND_DISPLAY", "QT_QPA_PLATFORM")
+    }
+    environment["PYTHONPATH"] = os.pathsep.join(
+        [os.path.dirname(__file__), environment.get("PYTHONPATH", "")]
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", _HEADLESS, str(target)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=environment,
+        timeout=120,
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "1"
+    assert pages_of(target) == 1
+
+
+def test_no_fonts_is_refused_rather_than_drawn_blank(qapp, tmp_path, monkeypatch):
+    class NoFonts:
+        @staticmethod
+        def families() -> list[str]:
+            return []
+
+    monkeypatch.setattr(usage_pdf, "QFontDatabase", NoFonts)
+    target = tmp_path / "usage.pdf"
+    with pytest.raises(RuntimeError, match="fonts-dejavu-core"):
+        usage_pdf.write_pdf_headless(str(target), report(), landscape=False)
+    assert not target.exists()
+
+
+def test_yd_usage_names_a_file_it_cannot_write(qapp, tmp_path):
+    from yellowdog_cli import usage
+
+    target = tmp_path / "no-such-directory" / "usage.pdf"
+    with pytest.raises(OSError, match="Cannot write the PDF report") as raised:
+        usage._write_pdf_file(str(target), report(), landscape=False)
+    assert str(raised.value) == (
+        f"Cannot write the PDF report '{target}': No such file or directory"
+    )

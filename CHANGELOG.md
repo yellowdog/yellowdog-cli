@@ -4,6 +4,7 @@ The user-visible changes in each release of the YellowDog CLI, the newest first.
 
 ## Unreleased
 
+- `yd usage --pdf <file>` writes the usage report as a PDF, as the Usage Explorer's **Save PDF Report…** does, in place of the table (beside `--csv` or `--json`), for scripts and scheduled jobs; `--pdf-landscape` lays it out landscape. It needs the `commander` extra (a usage error, exit code 2, without it) and no display. Under `--json`, `pdfFile` names the file.
 - Commander's Usage Explorer: **Fetch Report** stands out as the window's default button, in the accent colour, and Return presses it.
 
 ## 15.28.0 — 2026-12-02

@@ -13,7 +13,6 @@ from PyQt6.QtCore import QAbstractTableModel, QModelIndex, QPersistentModelIndex
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import QWidget
 
-from yellowdog_cli.commander.usage_report_layout import COST_NOTE, direction_text
 from yellowdog_cli.commander.usage_views import (
     INSTANCE_LEVEL,
     figure_keys,
@@ -22,6 +21,7 @@ from yellowdog_cli.commander.usage_views import (
     share_basis,
 )
 from yellowdog_cli.utils import usage_text
+from yellowdog_cli.utils.usage_report_layout import COST_NOTE, direction_text
 
 # The value columns after the key columns, and the '--sort' key of each
 VALUE_COLUMNS: tuple[tuple[str, str], ...] = (

@@ -37,7 +37,6 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from yellowdog_cli.commander.elision import elide_path_to_fit
 from yellowdog_cli.commander.output_model import (
     JSONNET_KEYWORD,
     JSONNET_NORMAL,
@@ -52,6 +51,7 @@ from yellowdog_cli.commander.output_pane import (
     PREFIX_RGB_DARK,
     PREFIX_RGB_LIGHT,
 )
+from yellowdog_cli.utils.elision import elide_path_to_fit
 
 # How a file is coloured: as TOML (a configuration file, or a definition file
 # named '.toml'), as Jsonnet (a '.jsonnet' or '.libsonnet' file), or, by its

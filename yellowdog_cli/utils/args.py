@@ -539,6 +539,16 @@ class CLIParser:
 
     @property
     @allow_missing_attribute
+    def usage_pdf(self) -> str | None:
+        return self.args.usage_pdf
+
+    @property
+    @allow_missing_attribute
+    def usage_pdf_landscape(self) -> bool | None:
+        return self.args.usage_pdf_landscape
+
+    @property
+    @allow_missing_attribute
     def usage_cost(self) -> bool | None:
         return self.args.usage_cost
 

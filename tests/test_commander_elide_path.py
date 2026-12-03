@@ -7,7 +7,7 @@ it runs where PyQt6 is not installed.
 
 import os
 
-from yellowdog_cli.commander.elision import (
+from yellowdog_cli.utils.elision import (
     MAX_DISPLAYED_NAME_LENGTH,
     MAX_DISPLAYED_PATH_LENGTH,
     PATH_ELLIPSIS,

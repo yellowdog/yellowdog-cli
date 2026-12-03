@@ -671,6 +671,7 @@ Everything else is as in Commander: the explorer's own preferences are shared wi
 - **Without Estimated cost**, nothing about cost appears: its figure, its column and the footer's note on list prices are left out, and the title is "Compute Usage".
 - **Pages are A4**, or US Letter where your system measures in US units. Choose **Landscape**, under **Save PDF Report…** in the menu, for landscape pages, which fit a wide view at a larger size, or **Portrait** to go back; the choice is remembered.
 - **The report is of the view shown.** Controls changed since, awaiting **Fetch Report**, do not change it.
+- **The same report from the command line**: `yd usage --pdf usage.pdf` writes it for the command's own view, for a scheduled job or a script (see [yd usage](https://github.com/yellowdog/yellowdog-cli/blob/main/docs/commands.md#yd-usage)).
 
 
 ## The Command Output

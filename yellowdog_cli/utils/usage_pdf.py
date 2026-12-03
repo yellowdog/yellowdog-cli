@@ -1,10 +1,13 @@
 """
-The Usage Explorer's PDF report, drawn: the pages usage_report_layout plans,
-painted with QPainter on a QPdfWriter at 72 dots an inch, so that a unit is
-a point. The YellowDog dog from its SVG, as vector art; light colours
-always, since a report is printed on white.
+The usage PDF report (yd usage --pdf, and the Usage Explorer's Save PDF
+Report…), drawn: the pages usage_report_layout plans, painted with QPainter
+on a QPdfWriter at 72 dots an inch, so that a unit is a point. The YellowDog
+dog from its SVG, as vector art; light colours always, since a report is
+printed on white. Qt's painting and SVG modules alone, never its widgets:
+yd usage draws it with no display (write_pdf_headless()).
 """
 
+import sys
 from collections.abc import Callable
 from functools import cache
 
@@ -12,7 +15,9 @@ from PyQt6.QtCore import QLocale, QMarginsF, QRectF, Qt
 from PyQt6.QtGui import (
     QColor,
     QFont,
+    QFontDatabase,
     QFontMetricsF,
+    QGuiApplication,
     QPageLayout,
     QPageSize,
     QPaintDevice,
@@ -22,8 +27,8 @@ from PyQt6.QtGui import (
 )
 from PyQt6.QtSvg import QSvgRenderer
 
-from yellowdog_cli.commander.branding import BRANDING_IMAGE
-from yellowdog_cli.commander.usage_report_layout import (
+from yellowdog_cli.utils.paths import BRANDING_IMAGE
+from yellowdog_cli.utils.usage_report_layout import (
     ACCOUNT_SIZE,
     CELL_PADDING,
     FOOTER_HEIGHT,
@@ -155,6 +160,38 @@ def write_pdf(path: str, content: ReportContent, landscape: bool) -> int:
     finally:
         painter.end()
     return len(pages)
+
+
+# Qt's platform for a report drawn with no window: no display needed. Not on
+# Windows, where it finds no fonts (it reads Qt's own font directory, which
+# PyQt6 does not ship), and whose own platform needs no display
+HEADLESS_PLATFORM = "offscreen"
+# Said where Qt finds no font to draw the report's text with
+NO_FONTS = (
+    "Qt finds no fonts to draw the PDF report with. A minimal system needs"
+    " fontconfig and a font: on Debian/Ubuntu, 'sudo apt-get install -y"
+    " fontconfig fonts-dejavu-core'"
+)
+
+# The application a headless report is drawn under, kept while the process
+# runs: Qt needs one for fonts, and one only
+_APPLICATION: QGuiApplication | None = None
+
+
+def write_pdf_headless(path: str, content: ReportContent, landscape: bool) -> int:
+    """
+    write_pdf() from a command line: under the running Qt application, else
+    one of its own on the offscreen platform (Windows' own on Windows), so no
+    display is needed; a RuntimeError where Qt has no font to draw with,
+    rather than a report of blank text.
+    """
+    global _APPLICATION
+    if QGuiApplication.instance() is None:
+        platform = [] if sys.platform == "win32" else ["-platform", HEADLESS_PLATFORM]
+        _APPLICATION = QGuiApplication(["yd", *platform])
+    if not QFontDatabase.families():
+        raise RuntimeError(NO_FONTS)
+    return write_pdf(path, content, landscape)
 
 
 class _Drawing:

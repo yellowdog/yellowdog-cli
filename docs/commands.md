@@ -2362,6 +2362,8 @@ Key options:
 - `--reverse` — invert the whole order `--sort` gives
 - `--top <n>` — show the first `<n>` groups in the order `--sort` gives, the most total time first if not given, and the rest summed in one row, the line beneath the table saying how many are shown of them all (`5 of 872 rows`)
 - `--csv` — print the table's rows as CSV, with the hours as decimal hours and every status counted; not with `--json`
+- `--pdf <file>` — write the report as a PDF file, as Commander's Usage Explorer saves it, rather than print the table (see **PDF report** below); it needs the `commander` extra
+- `--pdf-landscape` — lay the PDF's pages out landscape rather than portrait; only with `--pdf`
 - `--json`/`-J` — print one JSON document holding the window, the account's name and the Platform's URL, when the report was fetched, whether it was reused from an earlier run (`reused`) and where it is kept, each group's Instance count, its time in every status, in hours and in exact seconds, and its `share` of the total, and `total`, every group summed:
 
 ```json
@@ -2412,6 +2414,9 @@ yd usage --by namespace,cr --csv > usage.csv
 
 # All usage in every namespace, one row, with its cost
 yd usage --by none --cost
+
+# Last month's cost by namespace, as a PDF report to share
+yd usage --from 2026-10-01 --until 2026-11-01 --cost --pdf usage-october.pdf
 ```
 
 A date with no time, such as `2026-10-01`, is midnight in your local time zone; the summary line shows the window in UTC. To give a date in another time zone, add it: `--from '2026-10-01 UTC'` is midnight UTC wherever the command runs, and an offset (`'2026-10-01 09:00 +02:00'`) or an abbreviation (`EST`) works too, though a name such as `Europe/Paris` does not.
@@ -2483,6 +2488,19 @@ yd usage --status running --by cr
 - **The table shows what the Usage Explorer shows** for the same command line: the same columns in the same order, a **Total** row at the foot, and the row count beneath. The explorer's command line carries `--columns` when it shows other columns than these. `--csv` has the same columns, and no Total row, so that a spreadsheet can sum it. Warnings, and the instance types `--cost` had no price for, go to standard error.
 
 **Sources.** The report names an Instance's Compute Source by its name alone, without its template or the template's namespace, which need not be the Compute Requirement's. Sources of the same name in different templates are therefore one row under `--by source` and are matched together by `--where source=`; add `namespace` or `requirement` to `--by` to tell them apart by where they were used.
+
+**PDF report.** `--pdf usage.pdf` writes the report as Commander's Usage Explorer saves it: the headline figures (Instances, running time, total time and, with `--cost`, the estimated cost), the window, totals, filters and sort, then the table the command would show, with its Total row and any warnings beneath. The table is not printed: the command says which file it wrote, after any warnings.
+
+```shell
+yd usage --by namespace,cr --cost --top 20 --pdf usage.pdf
+```
+
+- **It needs the `commander` extra** (`pip install -U "yellowdog-cli[commander]"`), whose Qt draws the report. Without it, `--pdf` is a usage error (exit code 2), before anything is fetched.
+- **No display is needed**: the report is drawn the same way over SSH, in a scheduled job or in CI.
+- **Pages are A4, or US Letter** where the system's region measures in US units, portrait unless `--pdf-landscape` is given; a long table runs onto further pages.
+- **The table's columns are those it shows**, so `--columns` chooses them, and `--top` sums the rest into one row as the table does.
+- **With `--csv` or `--json`**, that output is printed as usual, and the PDF is written beside it. The `--json` document's `pdfFile` names the file, as an absolute path.
+- **A file that cannot be written** is an error naming it and the reason (exit code 1), a missing or read-only directory found before anything is fetched. On a Linux system with no fonts at all, the command says which packages to install rather than write a report with no text.
 
 The report is a zip of three CSV files (a summary, the Compute Requirements, and one row per Instance), kept as it arrives in a directory of your own (readable only by you) under your cache directory:
 

@@ -12,11 +12,14 @@ said above the table. '--json' prints one document holding the same.
 """
 
 import csv
+import os
 import sys
 from collections.abc import Callable
 from datetime import datetime, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from yellowdog_cli.utils.check_imports import check_usage_pdf_imports
+from yellowdog_cli.utils.command_registry import USAGE_SORT_VALUE_KEYS
 from yellowdog_cli.utils.context import RunContext
 from yellowdog_cli.utils.exit_codes import NotFoundError
 from yellowdog_cli.utils.limits import USAGE_REPORTS_MAX_BYTES
@@ -67,6 +70,9 @@ from yellowdog_cli.utils.usage_text import (
     share_text_of,
 )
 from yellowdog_cli.utils.wrapper import main_wrapper
+
+if TYPE_CHECKING:
+    from yellowdog_cli.utils.usage_report_layout import ReportContent
 
 _SECONDS_PER_HOUR = 3600
 _DATEPARSER_SETTINGS = {
@@ -198,6 +204,11 @@ def show_usage(ctx: RunContext) -> None:
     """
     Fetch (or reuse) the report for the window and print its totals.
     """
+    if ctx.args.usage_pdf:
+        # Qt loads, and the file's directory takes it, before anything is
+        # fetched (the option's own check found the extra installed)
+        check_usage_pdf_imports()
+        _check_pdf_directory(ctx.args.usage_pdf)
     from_text = ctx.args.usage_from or "7 days ago"
     until_text = ctx.args.usage_until or "now"
     from_time = _parsed("--from", from_text)
@@ -259,16 +270,20 @@ def show_usage(ctx: RunContext) -> None:
         # Nothing ran in it: say whether that is because it does not exist
         raise NotFoundError(f"No namespace '{namespace}' exists")
     where = filter_of(ctx.args.usage_where)
+    # The warnings, which the PDF report's notes repeat
+    notes: list[str] = []
     # The creators' names, read only when asked for, and only once the
     # namespace is known to exist
     creators = None
     if "creator" in by or "creator" in where:
         creators = creator_names(ctx)
         if creators.unreadable:
-            print_warning(
+            unreadable = (
                 f"Could not read the account's {' or '.join(creators.unreadable)};"
                 " their creators are shown by ID"
             )
+            print_warning(unreadable)
+            notes.append(unreadable)
     costing = (
         _costing(ctx, report, where, creators, chosen) if ctx.args.usage_cost else None
     )
@@ -280,38 +295,55 @@ def show_usage(ctx: RunContext) -> None:
     shown, rest = top_groups(groups, ctx.args.usage_top)
     whole = _total_group(groups, {})
 
-    if ctx.args.json_output:
-        print_json(
+    document = {
+        "from": report.from_time,
+        "until": report.until_time,
+        "accountName": report.account_name,
+        "url": ctx.config.url,
+        "namespace": namespace,
+        "namespaces": report.namespaces,
+        "reportNamespaces": report_namespaces(report),
+        "by": by,
+        "where": where,
+        "statuses": list(statuses),
+        "fetched": report.fetched.isoformat().replace("+00:00", "Z"),
+        "reused": report.from_cache,
+        "reportFile": str(report.path),
+        "groups": [_group_json(group, costing, whole, statuses) for group in shown],
+        "total": _total_json(whole, len(groups), costing, statuses),
+        **(
             {
-                "from": report.from_time,
-                "until": report.until_time,
-                "accountName": report.account_name,
-                "url": ctx.config.url,
-                "namespace": namespace,
-                "namespaces": report.namespaces,
-                "reportNamespaces": report_namespaces(report),
-                "by": by,
-                "where": where,
-                "statuses": list(statuses),
-                "fetched": report.fetched.isoformat().replace("+00:00", "Z"),
-                "reused": report.from_cache,
-                "reportFile": str(report.path),
-                "groups": [
-                    _group_json(group, costing, whole, statuses) for group in shown
-                ],
-                "total": _total_json(whole, len(groups), costing, statuses),
-                **(
-                    {
-                        "more": _more_json(
-                            rest, len(groups) - len(shown), costing, whole, statuses
-                        )
-                    }
-                    if ctx.args.usage_top
-                    else {}
-                ),
-                **(_unpriced_json(costing) if costing is not None else {}),
+                "more": _more_json(
+                    rest, len(groups) - len(shown), costing, whole, statuses
+                )
             }
+            if ctx.args.usage_top
+            else {}
+        ),
+        **(_unpriced_json(costing) if costing is not None else {}),
+    }
+    pdf = ctx.args.usage_pdf
+    wrote = None
+    if pdf:
+        pdf = os.path.abspath(pdf)
+        pages = write_usage_pdf(
+            ctx,
+            pdf,
+            document,
+            by,
+            groups,
+            shown,
+            rest,
+            costing is not None,
+            chosen,
+            where,
+            notes + _unpriced_lines(costing),
         )
+        document["pdfFile"] = pdf
+        wrote = f"Wrote the PDF report ({counted(pages, 'page')}) to '{pdf}'"
+
+    if ctx.args.json_output:
+        print_json(document)
         return
 
     if ctx.args.csv_output:
@@ -334,6 +366,16 @@ def show_usage(ctx: RunContext) -> None:
             print_warning(_nothing_counted(where, chosen))
         return
 
+    if wrote:
+        # The table is the PDF's: said where it went, with the warnings it
+        # holds, rather than printed
+        if not groups:
+            print_warning(_nothing_counted(where, chosen))
+        for line in _unpriced_lines(costing):
+            print_warning(line)
+        print_info(wrote)
+        return
+
     # The heading of the table beneath
     scope = f" in namespace '{namespace}'" if namespace else ""
     print_info(
@@ -346,25 +388,8 @@ def show_usage(ctx: RunContext) -> None:
     if not groups:
         print_warning(_nothing_counted(where, chosen))
         return
-    # The figure columns: those '--columns' gives, else those the Usage
-    # Explorer shows by default (usage_text.default_columns())
-    cost = costing is not None
-    columns = _table_columns(ctx, by, cost, chosen)
-    # A status counted alone is the total, headed by its name
-    total_heading = statuses[0].capitalize() if len(statuses) == 1 else "Total"
-    # Totalled by no key, the one group is the Total row alone, its label in
-    # a column of its own, as the explorer shows it
-    headers = [heading(key) for key in by] or [""]
-    headers += [_column_heading(column, cost, total_heading) for column in columns]
-    # The rows, '--top''s remainder, and the Total row, as the explorer ends
-    whole_total = _total_group(groups, {})
-    total_keys = ["Total"] + [""] * (len(by) - 1)
-    rows = [
-        [*group.keys.values(), *(_column_cell(c, group, whole, cost) for c in columns)]
-        for group in (shown + ([rest] if rest is not None else []) if by else [])
-    ]
-    rows.append(
-        [*total_keys, *(_column_cell(c, whole_total, whole, cost) for c in columns)]
+    headers, rows = table_cells(
+        ctx, by, groups, shown, rest, costing is not None, chosen
     )
     print_table(headers, rows, total=True)
     for line in _unpriced_lines(costing):
@@ -373,6 +398,145 @@ def show_usage(ctx: RunContext) -> None:
     # alone
     if by:
         print_info(_rows_text(len(shown), len(groups)))
+
+
+def table_cells(
+    ctx: RunContext,
+    by: list[str],
+    groups: list[UsageGroup],
+    shown: list[UsageGroup],
+    rest: UsageGroup | None,
+    cost: bool,
+    chosen: tuple[str, ...] | None,
+    columns: list[str] | None = None,
+) -> tuple[list[str], list[list[str]]]:
+    """
+    The table's headings and rows, the Total row last, as the Usage Explorer
+    shows them: the '--by' keys (a blank heading for none, the Total row
+    alone), then the figure columns, 'columns' or those the table shows
+    (_table_columns()); '--top''s remainder before the Total row.
+    """
+    statuses = tuple(s for s in STATUS_COLUMNS if chosen is None or s in chosen)
+    if columns is None:
+        columns = _table_columns(ctx, by, cost, chosen)
+    whole = _total_group(groups, {})
+    # A status counted alone is the total, headed by its name
+    total_heading = statuses[0].capitalize() if len(statuses) == 1 else "Total"
+    # Totalled by no key, the one group is the Total row alone, its label in
+    # a column of its own, as the explorer shows it
+    headers = [heading(key) for key in by] or [""]
+    headers += [_column_heading(column, cost, total_heading) for column in columns]
+    total_keys = ["Total"] + [""] * (len(by) - 1)
+    rows = [
+        [*group.keys.values(), *(_column_cell(c, group, whole, cost) for c in columns)]
+        for group in (shown + ([rest] if rest is not None else []) if by else [])
+    ]
+    rows.append([*total_keys, *(_column_cell(c, whole, whole, cost) for c in columns)])
+    return headers, rows
+
+
+def write_usage_pdf(
+    ctx: RunContext,
+    path: str,
+    document: dict,
+    by: list[str],
+    groups: list[UsageGroup],
+    shown: list[UsageGroup],
+    rest: UsageGroup | None,
+    cost: bool,
+    chosen: tuple[str, ...] | None,
+    where: dict[str, list[str]],
+    notes: list[str],
+) -> int:
+    """
+    The report written to 'path' as the Usage Explorer's Save PDF Report
+    writes it, its page count returned: the table's columns and rows, the
+    tiles from the Total row of every column, the sort, the '--where'
+    filters and the warnings, drawn by _write_pdf_file().
+    """
+    from yellowdog_cli.utils.usage_report_layout import report_content, sort_text
+
+    headings, rows = table_cells(ctx, by, groups, shown, rest, cost, chosen)
+    # With no Instances counted, no Total row: the report says there are none
+    total = rows.pop() if groups else None
+    if not groups:
+        rows = []
+    # Every column's Total, which the tiles read, shown or not
+    every_column = [
+        "instances",
+        *_shown_statuses(document["statuses"]),
+        "total",
+        *(["cost"] if cost else []),
+        "share",
+    ]
+    every_heading, every_row = table_cells(
+        ctx, by, groups, shown, rest, cost, chosen, every_column
+    )
+    total_by_heading = dict(
+        zip(every_heading[len(by) or 1 :], every_row[-1][len(by) or 1 :], strict=True)
+    )
+    statuses = tuple(document["statuses"])
+    total_heading = statuses[0].capitalize() if len(statuses) == 1 else "Total"
+    sort = sort_text(
+        [
+            (
+                _column_heading(key, cost, total_heading)
+                if key in USAGE_SORT_VALUE_KEYS
+                else heading(key),
+                key in USAGE_SORT_VALUE_KEYS,
+                (key in USAGE_SORT_VALUE_KEYS) != bool(ctx.args.reverse),
+            )
+            for key in ctx.args.usage_sort or ("total",)
+        ]
+    )
+    content = report_content(
+        document,
+        headings,
+        len(by) or 1,
+        rows,
+        total,
+        total_by_heading if groups else None,
+        cost,
+        notes,
+        sort,
+        where=_filter_text(where) if where else None,
+    )
+    return _write_pdf_file(path, content, bool(ctx.args.usage_pdf_landscape))
+
+
+def _write_pdf_file(path: str, content: "ReportContent", landscape: bool) -> int:
+    """
+    The report drawn to 'path' with Qt, imported here alone, its page count
+    returned; a file that cannot be written said by name.
+    """
+    from yellowdog_cli.utils.usage_pdf import write_pdf_headless
+
+    # Opened here first, so a failure is the system's reason, which Qt's
+    # writer does not give
+    try:
+        with open(path, "wb"):
+            pass
+    except OSError as error:
+        raise OSError(
+            f"Cannot write the PDF report '{path}': {error.strerror or error}"
+        ) from error
+    return write_pdf_headless(path, content, landscape)
+
+
+def _check_pdf_directory(path: str) -> None:
+    """
+    Refuse a PDF file whose directory does not exist or cannot be written,
+    before the report is fetched; nothing is created.
+    """
+    directory = os.path.dirname(os.path.abspath(path))
+    if not os.path.isdir(directory):
+        raise FileNotFoundError(
+            f"Cannot write the PDF report '{path}': no directory '{directory}'"
+        )
+    if not os.access(directory, os.W_OK):
+        raise PermissionError(
+            f"Cannot write the PDF report '{path}': '{directory}' is not writable"
+        )
 
 
 def _table_columns(

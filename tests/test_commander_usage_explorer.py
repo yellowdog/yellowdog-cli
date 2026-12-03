@@ -1159,8 +1159,8 @@ def test_the_pdf_states_several_sort_keys(explorer, children, tmp_path, monkeypa
     made = []
     real = usage_explorer.report_content
 
-    def spy(*args):
-        made.append(real(*args))
+    def spy(*args, **kwargs):
+        made.append(real(*args, **kwargs))
         return made[-1]
 
     monkeypatch.setattr(usage_explorer, "report_content", spy)
@@ -1960,9 +1960,9 @@ def test_the_pdf_is_of_the_view_shown_not_the_controls(
     made: list[dict] = []
     real = usage_explorer.report_content
 
-    def spy(document, *args):
+    def spy(document, *args, **kwargs):
         made.append(document)
-        return real(document, *args)
+        return real(document, *args, **kwargs)
 
     monkeypatch.setattr(usage_explorer, "report_content", spy)
     shown = explorer._shown_document
@@ -1980,8 +1980,8 @@ def test_the_pdf_states_the_sort_shown(explorer, children, tmp_path, monkeypatch
     made = []
     real = usage_explorer.report_content
 
-    def spy(*args):
-        made.append(real(*args))
+    def spy(*args, **kwargs):
+        made.append(real(*args, **kwargs))
         return made[-1]
 
     monkeypatch.setattr(usage_explorer, "report_content", spy)
@@ -2052,8 +2052,8 @@ def test_an_empty_view_says_so_once_in_its_report(
     made = []
     real = usage_explorer.report_content
 
-    def spy(*args):
-        made.append(real(*args))
+    def spy(*args, **kwargs):
+        made.append(real(*args, **kwargs))
         return made[-1]
 
     monkeypatch.setattr(usage_explorer, "report_content", spy)

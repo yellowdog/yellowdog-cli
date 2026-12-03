@@ -30,7 +30,6 @@ from PyQt6.QtWidgets import (
 from yellowdog_cli._version import __version__
 from yellowdog_cli.commander.arguments import QuotingError, split_arguments
 from yellowdog_cli.commander.config_discovery import ConfigDiscovery
-from yellowdog_cli.commander.elision import elide_middle
 from yellowdog_cli.commander.file_dialogs import FileDialogs
 from yellowdog_cli.commander.file_viewer import FileViewer, language_of
 from yellowdog_cli.commander.output_pane import OutputPane
@@ -45,6 +44,7 @@ from yellowdog_cli.utils.command_registry import (
     VARIABLE,
     CommandKind,
 )
+from yellowdog_cli.utils.elision import elide_middle
 from yellowdog_cli.utils.noun_registry import REPLACED_BY_VERBS, command_named
 from yellowdog_cli.utils.top_level import yd_form
 

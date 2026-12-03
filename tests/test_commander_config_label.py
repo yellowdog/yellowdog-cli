@@ -15,7 +15,7 @@ from PyQt6.QtGui import QFontMetrics
 from PyQt6.QtWidgets import QApplication, QFrame
 
 from yellowdog_cli.commander.commander import NO_SELECTED_CONFIG, YellowDogApp
-from yellowdog_cli.commander.elision import PATH_ELLIPSIS
+from yellowdog_cli.utils.elision import PATH_ELLIPSIS
 
 
 @pytest.fixture
