@@ -7,7 +7,7 @@ CLI's, read from its `--json` document.
 
 import fnmatch
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 
 from yellowdog_cli.utils.command_registry import (
@@ -21,6 +21,7 @@ from yellowdog_cli.utils.usage_text import (
     SHOWN_STATUS_ORDER,
     WINDOW_TIME_FORMAT,
     cost_text_of,
+    default_columns,
     duration_text,
     heading,
     share_text_of,
@@ -40,6 +41,8 @@ __all__ = [
     "VIEW_TOP_ROWS",
     "Level",
     "Scope",
+    "StartView",
+    "UnshownFilter",
     "command_line",
     "day_end_text",
     "day_of",
@@ -63,6 +66,7 @@ __all__ = [
     "statuses_text",
     "toggled_by",
     "view_args",
+    "view_from_args",
     "within_text",
     "within_texts",
 ]
@@ -383,6 +387,124 @@ def view_args(scope: Scope, levels: list[Level], refresh: bool = False) -> list[
     if refresh:
         args.append("--refresh")
     return args
+
+
+@dataclass(frozen=True)
+class StartView:
+    """
+    The view `yd usage --explorer` opens: its scope, its levels (the last the
+    one shown), the figure columns '--columns' leaves out, and whether the
+    first fetch is a refresh.
+    """
+
+    scope: Scope
+    levels: tuple[Level, ...]
+    hidden: frozenset[str] = frozenset()
+    refresh: bool = False
+
+
+class UnshownFilter(ValueError):
+    """
+    A '--where' the explorer has no place for: it shows a drilled-into value
+    (key==value) and Find (the first --by key's *text*), and nothing else.
+    """
+
+
+def _unshown(key: str, pattern: str) -> UnshownFilter:
+    return UnshownFilter(
+        "--explorer takes '--where' as key==value, or as <first --by key>=*text*:"
+        f" '{key}={pattern}' is neither"
+    )
+
+
+def _find_text(key: str, pattern: str, by: tuple[str, ...]) -> str:
+    """
+    The text Find looks for, from the pattern view_args() writes for it
+    ('*text*', glob_literal() escaping '['), on the first '--by' key only.
+    """
+    inner = pattern[1:-1]
+    if (
+        not by
+        or key != by[0]
+        or len(pattern) < 3
+        or not (pattern.startswith("*") and pattern.endswith("*"))
+        or "[" in inner.replace("[[]", "")
+    ):
+        raise _unshown(key, pattern)
+    return inner.replace("[[]", "[")
+
+
+def view_from_args(
+    from_text: str,
+    until_text: str,
+    namespace: str | None,
+    by: tuple[str, ...],
+    where: list[tuple[str, str]] | None,
+    sort: tuple[str, ...] | None,
+    reverse: bool,
+    cost: bool,
+    statuses: tuple[str, ...] | None,
+    columns: tuple[str, ...] | None,
+    refresh: bool,
+) -> StartView:
+    """
+    The view a `yd usage` command line describes, as view_args() would write
+    it: a crumb for each key a 'key==value' filter fixes, in the order given
+    (several values of a key in one), as drilling would have made them; the
+    last level totalled by '--by', sorted and found as given (Find on a key
+    not also given exactly, which yd usage would match either way); and the
+    figure columns '--columns' gives, else those yd usage shows by default.
+    A sort by the total alone, not reversed, is the explorer's default, kept
+    as none. Raises UnshownFilter for any other '--where'.
+    """
+    values: dict[str, list[str]] = {}
+    match = ""
+    find: tuple[str, str] | None = None
+    for key, pattern in where or []:
+        if pattern.startswith("="):
+            values.setdefault(key, []).append(pattern[1:])
+        elif match:
+            raise _unshown(key, pattern)
+        else:
+            match = _find_text(key, pattern, by)
+            find = (key, pattern)
+    if find is not None and find[0] in values:
+        # yd usage matches either; the explorer's Find narrows the values
+        raise _unshown(*find)
+    keys = list(values)
+    # A parent crumb totalled by the filtered key, a creator by its name, as
+    # drilling into one is (its rows filtered by creator-id)
+    parents = ["creator" if key == "creator-id" else key for key in keys]
+    totals = [*((key,) for key in parents[1:]), by] if keys else []
+    levels = [Level((parents[0],) if keys else by)]
+    for key, level_by in zip(keys, totals, strict=True):
+        label = values_label(values[key])
+        full = ", ".join(values[key])
+        levels.append(
+            Level(
+                level_by,
+                tuple((key, value) for value in values[key]),
+                label,
+                full_label=full if full != label else "",
+            )
+        )
+    shown_sort = tuple(sort or ())
+    if shown_sort == ("total",) and not reverse:
+        shown_sort = ()
+    levels[-1] = replace(
+        levels[-1], sort=shown_sort, reverse=reverse and bool(shown_sort), match=match
+    )
+    # Without '--columns', those yd usage's table shows, as the explorer's
+    # command line leaves '--columns' out for them
+    shown = columns or default_columns(
+        False, tuple(statuses or ()) or None, INSTANCE_LEVEL in by
+    )
+    hidden = frozenset(key for key in figure_keys(cost=False) if key not in shown)
+    # '-n ""' is every namespace, as yd usage reads it
+    scope = Scope(
+        from_text, until_text, namespace or None, cost, statuses=tuple(statuses or ())
+    )
+    return StartView(scope, tuple(levels), hidden, refresh)
 
 
 def _filter_values(levels: list[Level] | tuple[Level, ...]) -> dict[str, list[str]]:

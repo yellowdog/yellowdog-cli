@@ -931,6 +931,8 @@ MCP_EXCLUDED_OPTIONS: frozenset[str] = frozenset(
         # yd-usage's PDF, a file written on the server's machine
         "--pdf",
         "--pdf-landscape",
+        # yd-usage's Usage Explorer, a window on the server's machine
+        "--explorer",
         # Machine maintenance, not platform work
         "--upgrade-rclone",
         "--which-rclone",
@@ -4006,6 +4008,7 @@ _USAGE_REPORT_OPTIONS: tuple[tuple[str, str, object], ...] = (
     ("csv_output", "--csv", False),
     ("usage_pdf", "--pdf", None),
     ("usage_pdf_landscape", "--pdf-landscape", False),
+    ("usage_explorer", "--explorer", False),
 )
 
 
@@ -4027,6 +4030,58 @@ def check_usage_pdf(args: Namespace, parser: ArgumentParser) -> None:
             "--pdf draws the report with Qt, which the 'commander' extra"
             ' installs: pip install -U "yellowdog-cli[commander]"'
         )
+
+
+# What '--explorer' refuses, by destination: the output forms, which the
+# explorer replaces, and the credentials and '--no-config', which its runs
+# would lose, since they read the configuration file, which outranks the
+# environment
+_EXPLORER_REFUSED: tuple[tuple[str, str], ...] = (
+    ("csv_output", "--csv"),
+    ("json", "--json"),
+    ("usage_pdf", "--pdf"),
+    ("key", "--key"),
+    ("secret", "--secret"),
+    ("url", "--url"),
+    ("no_config", "--no-config"),
+)
+
+
+def check_usage_explorer(args: Namespace, parser: ArgumentParser) -> None:
+    """
+    On yd-usage, refuse '--explorer' without the 'commander' extra (looked
+    for, never imported), with an option it has no place for, or with a
+    '--where' the explorer cannot show (usage_views.view_from_args()).
+    """
+    if not getattr(args, "usage_explorer", False):
+        return
+    if find_spec(EXTRA_PROBES["commander"]) is None:
+        parser.error(
+            "--explorer opens the Usage Explorer, which the 'commander' extra"
+            ' installs: pip install -U "yellowdog-cli[commander]"'
+        )
+    for dest, flag in _EXPLORER_REFUSED:
+        if getattr(args, dest, None):
+            parser.error(f"--explorer takes no {flag}")
+    # Here rather than at the top: usage_views imports this module
+    from yellowdog_cli.commander.usage_views import UnshownFilter, view_from_args
+
+    try:
+        view_from_args(
+            args.usage_from,
+            args.usage_until,
+            args.namespace,
+            args.usage_by,
+            args.usage_where,
+            args.usage_sort,
+            bool(args.reverse),
+            bool(args.usage_cost),
+            args.usage_status,
+            args.usage_columns,
+            bool(args.usage_refresh),
+        )
+    except UnshownFilter as exc:
+        parser.error(str(exc))
 
 
 def check_usage_reports_alone(args: Namespace, parser: ArgumentParser) -> None:
@@ -4245,6 +4300,16 @@ COMMANDS["yd-usage"] = Command(
             required=False,
             help="lay the PDF's pages out landscape rather than portrait",
         ),
+        option(
+            "--explorer",
+            dest="usage_explorer",
+            action="store_true",
+            required=False,
+            help=(
+                "open the Usage Explorer on this view, fetched at once, rather"
+                " than print it (needs the commander extra)"
+            ),
+        ),
         JSON.variant(help="print one JSON document holding the window and the totals"),
     ),
     validators=(
@@ -4254,6 +4319,7 @@ COMMANDS["yd-usage"] = Command(
         check_usage_columns,
         check_usage_reports_alone,
         check_usage_pdf,
+        check_usage_explorer,
     ),
     tool=ToolKind.READ_ONLY,
     tool_description=(

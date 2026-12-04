@@ -88,8 +88,60 @@ def main(ctx: RunContext):
         show_reports(ctx)
     elif ctx.args.usage_clear_reports:
         clear_kept_reports(ctx)
+    elif ctx.args.usage_explorer:
+        open_explorer(ctx)
     else:
         show_usage(ctx)
+
+
+def open_explorer(ctx: RunContext) -> None:
+    """
+    yd usage --explorer: the Usage Explorer on its own, opened on the view
+    the command line describes and fetched at once, its runs given the
+    configuration file read here (a file dialog asking where none was) and
+    the '--property' values; nothing fetched here. Returns when the window
+    closes.
+    """
+    # Here rather than at the top: Qt and the commander package are the
+    # 'commander' extra's, imported by this option alone
+    from yellowdog_cli.utils import load_config
+    from yellowdog_cli.utils.check_imports import check_commander_imports
+
+    check_commander_imports()
+
+    from yellowdog_cli.commander.arguments import quote_argument
+    from yellowdog_cli.commander.startup import StartupSettings
+    from yellowdog_cli.commander.usage_explorer_app import run_usage_explorer
+    from yellowdog_cli.commander.usage_views import view_from_args
+
+    args = ctx.args
+    # The window and keys as show_usage() reads them
+    start = view_from_args(
+        args.usage_from or "7 days ago",
+        args.usage_until or "now",
+        args.namespace,
+        ("namespace",) if args.usage_by is None else args.usage_by,
+        args.usage_where,
+        args.usage_sort,
+        bool(args.reverse),
+        bool(args.usage_cost),
+        args.usage_status,
+        args.usage_columns,
+        bool(args.usage_refresh),
+    )
+    config_file = getattr(load_config, "CONFIG_FILE", None)
+    settings = StartupSettings(
+        config_file=(
+            os.path.abspath(config_file)
+            if config_file and os.path.isfile(config_file)
+            else None
+        ),
+        properties=tuple(
+            quote_argument(entry) for entry in args.property_overrides or ()
+        ),
+        usage_explorer=True,
+    )
+    run_usage_explorer(settings, start)
 
 
 def reuse_command(kept: KeptReport) -> str:

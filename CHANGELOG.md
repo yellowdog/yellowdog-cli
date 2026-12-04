@@ -5,6 +5,7 @@ The user-visible changes in each release of the YellowDog CLI, the newest first.
 ## Unreleased
 
 - `yd usage --pdf <file>` writes the usage report as a PDF, as the Usage Explorer's **Save PDF Report…** does, in place of the table (beside `--csv` or `--json`), for scripts and scheduled jobs; `--pdf-landscape` lays it out landscape. It needs the `commander` extra (a usage error, exit code 2, without it) and no display. Under `--json`, `pdfFile` names the file.
+- `yd usage --explorer` opens Commander's Usage Explorer on the view the rest of the command line describes, fetched at once: the window, namespace, `--by`, sort, cost, statuses and columns, each `--where key==value` a level of the breadcrumb and `--where <first --by key>=*text*` its Find. It needs the `commander` extra; any other `--where`, and `--csv`, `--json`, `--pdf`, `--no-config` and the credential options, are usage errors (exit code 2) with it.
 - Commander's Usage Explorer: **Fetch Report** stands out as the window's default button, in the accent colour, and Return presses it.
 
 ## 15.28.0 — 2026-12-02

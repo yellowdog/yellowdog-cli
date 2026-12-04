@@ -78,6 +78,7 @@ from yellowdog_cli.commander.usage_explorer import (
 )
 from yellowdog_cli.commander.usage_table import (
     DURATION_HEADING,
+    HIDEABLE_COLUMNS,
     STATUS_COLUMNS,
     figure_heading,
 )
@@ -85,7 +86,11 @@ from yellowdog_cli.commander.usage_views import (
     KEY_VALUE_SEPARATOR,
     USAGE_GROUP_KEYS,
     Level,
+    Scope,
+    StartView,
     heading,
+    statuses_text,
+    view_args,
 )
 
 TIMEOUT = 10.0
@@ -3624,3 +3629,152 @@ def test_a_reports_namespaces_the_listing_lacks_are_added_ad_hoc(
 def test_namespace_of_drops_the_ad_hoc_suffix():
     assert namespace_of("team-sim (ad-hoc)") == "team-sim"
     assert namespace_of(" team-sim ") == "team-sim"
+
+
+@pytest.fixture
+def unfetched(qapp, children, tmp_path):
+    """
+    An explorer as `yd usage --explorer` opens it: nothing fetched yet.
+    """
+    children.answer = usage_answer
+    window = UsageExplorer(
+        "Usage Explorer — config.toml",
+        lambda: str(tmp_path),
+        lambda: list(BASE_ARGS),
+        QFont(),
+        False,
+    )
+    window.resize(1000, 640)
+    window.show()
+    settle(window)
+    yield window
+    if not sip.isdeleted(window):
+        window.shut_down()
+    QApplication.processEvents()
+
+
+DRILLED_START = StartView(
+    Scope("2 days ago", "now", None, True),
+    (
+        Level(("namespace",)),
+        Level(
+            ("cr",), (("namespace", "team-render"),), "team-render", sort=("running",)
+        ),
+    ),
+    frozenset({"share"}),
+    refresh=True,
+)
+
+
+def test_start_requests_the_view_given(unfetched, children):
+    unfetched.start(DRILLED_START)
+    settle(unfetched)
+    assert usage_args(children) == view_args(
+        DRILLED_START.scope, list(DRILLED_START.levels), refresh=True
+    )
+    assert not unfetched._fetch_overlay.isVisible()
+    assert (unfetched._from.text(), unfetched._until.text()) == ("2 days ago", "now")
+    assert unfetched._preset.currentText() == "Custom"
+    assert unfetched._namespace.currentText() == "All namespaces"
+    assert unfetched._cost.isChecked()
+    assert unfetched.breadcrumb_text() == f"All{CRUMB_SEPARATOR}team-render"
+    assert cells(unfetched, 0)[0] == "render-nightly"
+    # Back goes up the crumbs the start made
+    assert unfetched._back.isEnabled()
+
+
+def test_start_names_a_preset_window_by_its_preset(unfetched, children):
+    unfetched.start(
+        StartView(Scope("30 days ago", "now", None, False), (Level(("namespace",)),))
+    )
+    settle(unfetched)
+    assert unfetched._preset.currentText() == "Last 30 days"
+    assert not unfetched._cost.isChecked()
+
+
+def test_start_hides_columns_without_remembering(
+    unfetched, children, commander_dialog_settings
+):
+    remembered = commander_dialog_settings.value(SETTING_EXPLORER_HIDDEN_COLUMNS)
+    unfetched.start(DRILLED_START)
+    settle(unfetched)
+    assert unfetched._table.isColumnHidden(unfetched._model.figure_column("share"))
+    assert not unfetched._table.isColumnHidden(column_of(unfetched, "Running"))
+    assert (
+        commander_dialog_settings.value(SETTING_EXPLORER_HIDDEN_COLUMNS) == remembered
+    )
+
+
+def test_start_ticks_the_statuses(unfetched, children):
+    statuses = ("running", "stopped")
+    unfetched.start(
+        StartView(
+            Scope("7 days ago", "now", None, False, statuses=statuses),
+            (Level(("namespace",)),),
+        )
+    )
+    settle(unfetched)
+    assert value_of(usage_args(children), "--status") == "running,stopped"
+    assert unfetched._statuses.text() == statuses_text(statuses)
+    ticked = [
+        action.data()
+        for action in unfetched._statuses.menu().actions()
+        if action.isChecked()
+    ]
+    assert ticked == list(statuses)
+
+
+def test_a_column_shown_after_a_start_remembers_only_that_column(
+    unfetched, children, commander_dialog_settings
+):
+    unfetched.start(DRILLED_START)
+    settle(unfetched)
+    unfetched._show_column("running", False)
+    # The start's hidden Share stays out of what is remembered
+    remembered = set(STATUS_COLUMNS) | {"running"}
+    assert commander_dialog_settings.value(SETTING_EXPLORER_HIDDEN_COLUMNS) == (
+        ",".join(key for key in HIDEABLE_COLUMNS if key in remembered)
+    )
+    assert unfetched._table.isColumnHidden(unfetched._model.figure_column("share"))
+
+
+def test_select_puts_the_remembered_columns_back_after_a_start(unfetched, children):
+    unfetched.start(DRILLED_START)
+    settle(unfetched)
+    unfetched.reset("Usage Explorer — other.toml")
+    assert unfetched._hidden == set(STATUS_COLUMNS)
+
+
+def test_a_start_leaves_the_remembered_cost(
+    unfetched, children, commander_dialog_settings
+):
+    unfetched.start(
+        StartView(Scope("7 days ago", "now", None, False), (Level(("namespace",)),))
+    )
+    settle(unfetched)
+    assert not unfetched._cost.isChecked()
+    assert commander_dialog_settings.value(SETTING_EXPLORER_COST, True, type=bool)
+    # A cost the user ticks is remembered, as ever
+    unfetched._cost.click()
+    settle(unfetched)
+    assert commander_dialog_settings.value(SETTING_EXPLORER_COST, type=bool)
+
+
+def test_a_failed_start_is_fetched_again_as_given(unfetched, children):
+    failed = []
+
+    def answer(command, args):
+        if is_view(command, args) and not failed:
+            failed.append(args)
+            return "", "ERROR: timed out", 1, 0
+        return usage_answer(command, args)
+
+    children.answer = answer
+    unfetched.start(DRILLED_START)
+    settle(unfetched)
+    assert failed and unfetched._fetch_overlay.isVisible()
+    fetch(unfetched)
+    assert usage_args(children) == view_args(
+        DRILLED_START.scope, list(DRILLED_START.levels)
+    )
+    assert unfetched.breadcrumb_text() == f"All{CRUMB_SEPARATOR}team-render"

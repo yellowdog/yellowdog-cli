@@ -25,6 +25,7 @@ from yellowdog_cli.commander.commander import (
 from yellowdog_cli.commander.output_pane import default_output_font
 from yellowdog_cli.commander.startup import StartupSettings
 from yellowdog_cli.commander.usage_explorer import UsageExplorer, explorer_title
+from yellowdog_cli.commander.usage_views import StartView
 from yellowdog_cli.utils.output_style import ERROR_MARKER
 from yellowdog_cli.utils.paths import default_config_file
 
@@ -57,8 +58,15 @@ class StandaloneExplorer:
     Properties field is) and its appearance, as Commander would give them.
     """
 
-    def __init__(self, settings: StartupSettings, config_file: str) -> None:
+    def __init__(
+        self,
+        settings: StartupSettings,
+        config_file: str,
+        start: StartView | None = None,
+    ) -> None:
         self._config_file = config_file
+        # The view `yd usage --explorer` opens on, fetched as the window shows
+        self._start = start
         # The launcher quotes each property for Commander's field; split back
         # into the arguments they are, as the field is when a command is built
         self._properties = split_arguments(" ".join(settings.properties))
@@ -76,8 +84,16 @@ class StandaloneExplorer:
         self.explorer.show_configuration(config_file)
         self.explorer.offer_dark_mode(dark)
         self.explorer.dark_mode_chosen.connect(self._set_dark_mode)
-        if settings.namespace:
+        if settings.namespace and start is None:
             self.explorer.set_namespace(settings.namespace)
+
+    def show(self) -> None:
+        """
+        Show the window, fetching the start view at once where one was given.
+        """
+        self.explorer.show()
+        if self._start is not None:
+            self.explorer.start(self._start)
 
     @property
     def config_file(self) -> str:
@@ -131,11 +147,14 @@ class StandaloneExplorer:
         self.explorer.reset(explorer_title(self._config_file))
 
 
-def run_usage_explorer(settings: StartupSettings) -> None:
+def run_usage_explorer(
+    settings: StartupSettings, start: StartView | None = None
+) -> None:
     """
-    `yd commander --usage-explorer`: the explorer alone, until it is closed.
-    With no configuration given or found, a file dialog asks for one, and
-    choosing none ends the launch.
+    `yd commander --usage-explorer` and `yd usage --explorer`: the explorer
+    alone, until it is closed, on the view 'start' where one is given. With
+    no configuration given or found, a file dialog asks for one, and choosing
+    none ends the launch.
     """
     try:
         app = make_application()
@@ -150,12 +169,12 @@ def run_usage_explorer(settings: StartupSettings) -> None:
         )
         if config_file is None:
             sys.exit(0)
-        standalone = StandaloneExplorer(settings, config_file)
+        standalone = StandaloneExplorer(settings, config_file, start)
         explorer = standalone.explorer
         explorer.setWindowIcon(app.windowIcon())
         # Quitting by Cmd-Q or the Dock stops any run, as closing the window does
         app.aboutToQuit.connect(explorer.shut_down)
-        explorer.show()
+        standalone.show()
         sys.exit(app.exec())
     except Exception as exc:
         print(f"{ERROR_MARKER}{exc}", file=sys.stderr)

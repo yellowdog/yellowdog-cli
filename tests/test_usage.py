@@ -196,7 +196,9 @@ def _ctx(**args) -> RunContext:
         "csv_output": False,
         "usage_pdf": None,
         "usage_pdf_landscape": False,
+        "usage_explorer": False,
         "namespace": None,
+        "property_overrides": None,
         **args,
     }
     return RunContext(
@@ -3834,3 +3836,127 @@ def test_reports_takes_no_pdf(capsys):
     assert "--reports lists the kept reports: it takes no --pdf" in (
         capsys.readouterr().err
     )
+
+
+class TestExplorerOptions:
+    def test_explorer_parses(self):
+        parsed = _parsed_usage("--explorer", "--by", "cr", "--where", "namespace==a")
+        assert parsed.usage_explorer is True
+
+    @pytest.mark.parametrize(
+        "argv, refused",
+        [
+            (("--csv",), "--csv"),
+            (("--json",), "--json"),
+            (("--pdf", "usage.pdf"), "--pdf"),
+            (("-k", "key"), "--key"),
+            (("-s", "secret"), "--secret"),
+            (("-u", "https://example.com/api"), "--url"),
+            (("--no-config",), "--no-config"),
+        ],
+    )
+    def test_explorer_refuses_options_it_has_no_place_for(self, capsys, argv, refused):
+        with pytest.raises(SystemExit) as exit:
+            _parsed_usage("--explorer", *argv)
+        assert exit.value.code == 2
+        assert f"--explorer takes no {refused}" in capsys.readouterr().err
+
+    def test_explorer_refuses_a_where_it_cannot_show(self, capsys):
+        with pytest.raises(SystemExit) as exit:
+            _parsed_usage("--explorer", "--where", "provider=aws*")
+        assert exit.value.code == 2
+        assert "key==value" in capsys.readouterr().err
+
+    def test_explorer_takes_top(self):
+        assert _parsed_usage("--explorer", "--top", "500").usage_explorer
+
+    def test_explorer_without_the_commander_extra_is_refused(self, capsys, monkeypatch):
+        from yellowdog_cli.utils import command_registry
+
+        real = command_registry.find_spec
+        monkeypatch.setattr(
+            command_registry,
+            "find_spec",
+            lambda name, *args: None if name == "PyQt6" else real(name, *args),
+        )
+        with pytest.raises(SystemExit) as exit:
+            _parsed_usage("--explorer")
+        assert exit.value.code == 2
+        assert 'pip install -U "yellowdog-cli[commander]"' in capsys.readouterr().err
+
+    @pytest.mark.parametrize("listing", ["--reports", "--clear-reports"])
+    def test_the_report_listings_refuse_explorer(self, capsys, listing):
+        with pytest.raises(SystemExit) as exit:
+            _parsed_usage(listing, "--explorer")
+        assert exit.value.code == 2
+        assert "it takes no --explorer" in capsys.readouterr().err
+
+
+class TestOpenExplorer:
+    @pytest.fixture
+    def opened(self, monkeypatch, tmp_path):
+        from yellowdog_cli.commander import usage_explorer_app
+        from yellowdog_cli.utils import check_imports, load_config
+
+        config = tmp_path / "config.toml"
+        config.write_text("[common]\n", encoding="utf-8")
+        monkeypatch.setattr(load_config, "CONFIG_FILE", str(config), raising=False)
+        monkeypatch.setattr(check_imports, "check_commander_imports", lambda: None)
+        calls: list = []
+        monkeypatch.setattr(
+            usage_explorer_app,
+            "run_usage_explorer",
+            lambda settings, start=None: calls.append((settings, start)),
+        )
+        return calls, config
+
+    def test_explorer_opens_with_the_view_and_fetches_nothing(self, platform, opened):
+        calls, _ = opened
+        usage.open_explorer(
+            _ctx(
+                usage_explorer=True,
+                usage_by=("cr",),
+                usage_where=[("namespace", "=team-render")],
+                usage_cost=True,
+            )
+        )
+        [(_, start)] = calls
+        assert start.levels[-1].by == ("cr",)
+        assert start.levels[-1].filters == (("namespace", "team-render"),)
+        assert start.scope.cost
+        assert (start.scope.from_text, start.scope.until_text) == (
+            "2026-11-01",
+            "2026-11-08",
+        )
+        assert platform.calls == []
+
+    def test_explorer_passes_the_config_file_and_properties(self, opened):
+        calls, config = opened
+        usage.open_explorer(
+            _ctx(
+                usage_explorer=True,
+                property_overrides=["workRequirement.tags=[a, b]"],
+            )
+        )
+        [(settings, _)] = calls
+        assert settings.config_file == str(config)
+        assert settings.properties == ("'workRequirement.tags=[a, b]'",)
+
+    def test_explorer_with_no_config_file_lets_the_dialog_ask(
+        self, opened, monkeypatch, tmp_path
+    ):
+        from yellowdog_cli.utils import load_config
+
+        calls, _ = opened
+        monkeypatch.setattr(
+            load_config, "CONFIG_FILE", str(tmp_path / "none.toml"), raising=False
+        )
+        usage.open_explorer(_ctx(usage_explorer=True))
+        [(settings, _)] = calls
+        assert settings.config_file is None
+
+    def test_an_empty_namespace_is_every_namespace(self, opened):
+        calls, _ = opened
+        usage.open_explorer(_ctx(usage_explorer=True, namespace=""))
+        [(_, start)] = calls
+        assert start.scope.namespace is None

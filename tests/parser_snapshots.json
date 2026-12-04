@@ -42089,6 +42089,19 @@
       "choices": null,
       "const": true,
       "default": false,
+      "dest": "usage_explorer",
+      "kind": "_StoreTrueAction",
+      "nargs": 0,
+      "option_strings": [
+        "--explorer"
+      ],
+      "required": false,
+      "type": null
+    },
+    {
+      "choices": null,
+      "const": true,
+      "default": false,
       "dest": "json",
       "kind": "_StoreTrueAction",
       "nargs": 0,

@@ -2364,6 +2364,7 @@ Key options:
 - `--csv` — print the table's rows as CSV, with the hours as decimal hours and every status counted; not with `--json`
 - `--pdf <file>` — write the report as a PDF file, as Commander's Usage Explorer saves it, rather than print the table (see **PDF report** below); it needs the `commander` extra
 - `--pdf-landscape` — lay the PDF's pages out landscape rather than portrait; only with `--pdf`
+- `--explorer` — open Commander's Usage Explorer on the view the command line describes, fetched at once, rather than print the table (see **Opening the Usage Explorer** below); it needs the `commander` extra
 - `--json`/`-J` — print one JSON document holding the window, the account's name and the Platform's URL, when the report was fetched, whether it was reused from an earlier run (`reused`) and where it is kept, each group's Instance count, its time in every status, in hours and in exact seconds, and its `share` of the total, and `total`, every group summed:
 
 ```json
@@ -2417,6 +2418,9 @@ yd usage --by none --cost
 
 # Last month's cost by namespace, as a PDF report to share
 yd usage --from 2026-10-01 --until 2026-11-01 --cost --pdf usage-october.pdf
+
+# The same view in the Usage Explorer, to drill into
+yd usage --from 2026-10-01 --until 2026-11-01 --cost --explorer
 ```
 
 A date with no time, such as `2026-10-01`, is midnight in your local time zone; the summary line shows the window in UTC. To give a date in another time zone, add it: `--from '2026-10-01 UTC'` is midnight UTC wherever the command runs, and an offset (`'2026-10-01 09:00 +02:00'`) or an abbreviation (`EST`) works too, though a name such as `Europe/Paris` does not.
@@ -2501,6 +2505,18 @@ yd usage --by namespace,cr --cost --top 20 --pdf usage.pdf
 - **The table's columns are those it shows**, so `--columns` chooses them, and `--top` sums the rest into one row as the table does.
 - **With `--csv` or `--json`**, that output is printed as usual, and the PDF is written beside it. The `--json` document's `pdfFile` names the file, as an absolute path.
 - **A file that cannot be written** is an error naming it and the reason (exit code 1), a missing or read-only directory found before anything is fetched. On a Linux system with no fonts at all, the command says which packages to install rather than write a report with no text.
+
+**Opening the Usage Explorer.** `--explorer` opens Commander's Usage Explorer on its own, showing the view the rest of the command line describes, so a table seen in the terminal can be drilled into from where it is. The command returns when the window is closed.
+
+```shell
+yd usage --by cr --where namespace==team-render --cost --explorer
+```
+
+- **It needs the `commander` extra**, and is a usage error (exit code 2) without it.
+- **The view carries over:** the window, namespace, `--by`, `--sort` and `--reverse`, `--cost`, `--status`, `--columns` and `--refresh`. Each `--where key==value` becomes a level of the breadcrumb, as drilling into that value makes one, and `--where <first --by key>=*text*` is the explorer's Find, unless that key is also given with `==`.
+- **Any other `--where`** is a usage error, as are `--csv`, `--json`, `--pdf`, `--no-config`, `--key`, `--secret` and `--url`. The explorer runs `yd usage` with the configuration file, which a credential given on the command line would not reach. `--top` is accepted and left to the explorer.
+- **The command line the explorer shows** for a view can be run again with `--explorer` added, to open that view again.
+- **The configuration** is the file the command reads, and `--property` is given to every run; with no file, the explorer asks for one.
 
 The report is a zip of three CSV files (a summary, the Compute Requirements, and one row per Instance), kept as it arrives in a directory of your own (readable only by you) under your cache directory:
 

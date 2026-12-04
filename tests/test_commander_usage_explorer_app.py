@@ -29,6 +29,7 @@ from yellowdog_cli.commander.usage_explorer_app import (
     chosen_config_file,
     explorer_title,
 )
+from yellowdog_cli.commander.usage_views import Level, Scope, StartView, view_args
 
 
 def test_the_title_names_the_version_and_the_configuration():
@@ -216,4 +217,24 @@ def test_inside_commander_the_configuration_row_is_hidden(qapp, children, tmp_pa
         assert not explorer._dark_mode.isVisible()
     finally:
         explorer.shut_down()
+        QApplication.processEvents()
+
+
+def test_a_start_view_is_fetched_as_the_window_shows(qapp, children, project):
+    children.answer = usage_answer
+    start = StartView(
+        Scope("2 days ago", "now", None, False),
+        (Level(("namespace",)), Level(("cr",), (("namespace", "team-render"),))),
+    )
+    made = StandaloneExplorer(
+        parse_args(["--usage-explorer", "-c", str(project)]), str(project), start
+    )
+    made.show()
+    settle(made.explorer)
+    try:
+        [args] = [a for c, a in children.started if is_view(c, a)]
+        assert args[5:] == view_args(start.scope, list(start.levels))
+        assert not made.explorer._fetch_overlay.isVisible()
+    finally:
+        made.explorer.shut_down()
         QApplication.processEvents()

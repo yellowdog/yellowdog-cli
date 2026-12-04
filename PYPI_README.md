@@ -67,7 +67,7 @@ Four optional extras are available:
 | Extra         | Provides                                                              |
 |---------------|-----------------------------------------------------------------------|
 | `jsonnet`     | Jsonnet in place of JSON, for any specification file                  |
-| `commander`   | The `yd commander` desktop GUI, described below, and `yd usage --pdf` |
+| `commander`   | The `yd commander` desktop GUI, described below, `yd usage --pdf` and `yd usage --explorer` |
 | `cloudwizard` | The cloud provider SDKs required by the `yd cloudwizard` command      |
 | `mcp`         | The `yd mcp` MCP server, described below                              |
 

@@ -131,7 +131,7 @@ yd commander
 
 In a virtual environment, install `"yellowdog-cli[commander]"` with `uv pip install -U` or `pip install -U` instead (see [Installation](docs/installation.md)).
 
-It works by running `yd` commands on your behalf and displaying their output. See [`yellowdog_cli/commander/README.md`](yellowdog_cli/commander/README.md) for details. The same extra lets `yd usage --pdf` write a usage report as a PDF (see [yd usage](docs/commands.md#yd-usage)).
+It works by running `yd` commands on your behalf and displaying their output. See [`yellowdog_cli/commander/README.md`](yellowdog_cli/commander/README.md) for details. The same extra lets `yd usage --pdf` write a usage report as a PDF, and `yd usage --explorer` open a report in Commander's Usage Explorer (see [yd usage](docs/commands.md#yd-usage)).
 
 # YellowDog MCP Server
 

@@ -549,6 +549,11 @@ class CLIParser:
 
     @property
     @allow_missing_attribute
+    def usage_explorer(self) -> bool | None:
+        return self.args.usage_explorer
+
+    @property
+    @allow_missing_attribute
     def usage_cost(self) -> bool | None:
         return self.args.usage_cost
 
