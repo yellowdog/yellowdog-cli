@@ -304,14 +304,14 @@ def requirement_usage(
             "--namespace",
             namespace,
             "--by",
-            "requirement",
+            "cr",
             "--from",
             "1 day ago",
             "--refresh",
             "--json",
             "--quiet",
         ).document
-        groups = [g for g in document["groups"] if g["requirement"] == requirement]
+        groups = [g for g in document["groups"] if g["cr"] == requirement]
         if not groups:
             return False, f"no usage for {requirement}"
         found.update(groups[0])

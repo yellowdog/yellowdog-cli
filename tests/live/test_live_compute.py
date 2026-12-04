@@ -203,7 +203,7 @@ def _usage(groups):
 
 
 def test_requirement_usage_waits_for_the_hours_of_each_status():
-    group = {"requirement": "cr-1", "instances": 1}
+    group = {"cr": "cr-1", "instances": 1}
     yd = FakeYd(
         _usage(
             iter(
@@ -211,7 +211,7 @@ def test_requirement_usage_waits_for_the_hours_of_each_status():
                     [],
                     [{**group, "hours": {"running": 0.1, "stopped": 0.0}}],
                     [
-                        {"requirement": "other", "hours": {"running": 9}},
+                        {"cr": "other", "hours": {"running": 9}},
                         {**group, "hours": {"running": 0.2, "stopped": 0.01}},
                     ],
                 ]
@@ -227,8 +227,22 @@ def test_requirement_usage_waits_for_the_hours_of_each_status():
     assert all("--refresh" in call and NS in call for call in yd.calls)
 
 
+def test_requirement_usage_asks_what_yd_usage_takes():
+    # The probe's command line parses as yd usage's, so a renamed key or
+    # option fails here, not only in a live run
+    from yellowdog_cli.utils.args import CLIParser
+
+    yd = FakeYd(_usage(iter([[{"cr": "cr-1", "hours": {"running": 1.0}}]])))
+    compute.requirement_usage(
+        yd, NS, "cr-1", frozenset({"running"}), 10, **_timing(Clock())
+    )
+    (call,) = yd.calls
+    assert call[0] == "usage"
+    CLIParser(command="yd-usage", argv=list(call[1:]))
+
+
 def test_requirement_usage_names_what_it_last_saw_when_time_is_up():
-    stuck = [{"requirement": "cr-1", "hours": {"running": 0.1, "stopped": 0.0}}]
+    stuck = [{"cr": "cr-1", "hours": {"running": 0.1, "stopped": 0.0}}]
     yd = FakeYd(_usage(iter([stuck] * 100)))
     with pytest.raises(ComputeTimeout, match="no stopped hours"):
         compute.requirement_usage(
