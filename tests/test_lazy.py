@@ -86,10 +86,15 @@ _IMPORT_EVERYTHING = textwrap.dedent(
             importlib.import_module(module.name)
         except ModuleNotFoundError as e:
             # The Cloud Wizard's modules import its extra's cloud SDKs at the
-            # top, and an environment without the extra may have them in part
-            if not module.name.startswith("yellowdog_cli.utils.cloudwizard.") or (
-                e.name or ""
-            ).startswith("yellowdog_cli"):
+            # top, and an environment without the extra may have them in part;
+            # the usage PDF's drawing imports Qt, the commander extra's
+            if (e.name or "").startswith("yellowdog_cli") or not (
+                module.name.startswith("yellowdog_cli.utils.cloudwizard.")
+                or (
+                    module.name == "yellowdog_cli.utils.usage_pdf"
+                    and (e.name or "").startswith("PyQt6")
+                )
+            ):
                 raise
     from yellowdog_cli.utils import args, load_config, wrapper
     from yellowdog_cli.utils.lazy import built

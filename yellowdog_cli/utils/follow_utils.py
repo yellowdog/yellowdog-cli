@@ -32,6 +32,7 @@ from yellowdog_client.model import (
 )
 
 from yellowdog_cli.utils import direct_http
+from yellowdog_cli.utils.command_runner import describe_error
 from yellowdog_cli.utils.context import RunContext
 from yellowdog_cli.utils.event_printing import (
     event_count,
@@ -524,6 +525,37 @@ def follow_ids(
     return valid_original
 
 
+def follow_after_failure(
+    ctx: RunContext,
+    ydids: list[str],
+    failure: Exception,
+    described: str,
+    auto_cr: bool = False,
+) -> bool:
+    """
+    With '--follow', follow what a batched provision created before a later
+    batch failed ('described': 'Worker Pool', 'Compute Requirement'), as a
+    whole provision's would be, having printed the failure first, since it is
+    reported then and not again. True if they were followed (or the following
+    was interrupted): the caller then raises the failure as reported
+    (ReportedFailure), for its own exit code. A session failure (credentials
+    refused, connection lost), which following would meet again, is not
+    followed, nor anything under '--dry-run'.
+    """
+    if not (ctx.args.follow and ydids) or ctx.args.dry_run:
+        return False
+    if classify(failure) in SESSION_FAILURES:
+        return False
+    print_error(describe_error(failure))
+    print_info(f"Following the {plural(described, len(ydids))} provisioned")
+    try:
+        follow_ids(ctx, ydids, auto_cr=auto_cr)
+    except KeyboardInterrupt:
+        # Stopping the following leaves the exit code the failure's
+        print_info("Stopped following")
+    return True
+
+
 def _wait_for_streams(threads: list[Thread], timeout: float | None) -> None:
     """
     Wait for the streams' threads to end, or, with 'timeout', for that many
@@ -542,12 +574,37 @@ def _wait_for_streams(threads: list[Thread], timeout: float | None) -> None:
         sleep(0.1)
 
 
+def compute_requirements_of_worker_pools(
+    ctx: RunContext, worker_pool_ids: list[str]
+) -> list[str]:
+    """
+    The Compute Requirements of the Worker Pools, in the order given, each
+    once, to follow in the pools' place ('yd follow --compute-requirements').
+    A pool that cannot be fetched, or a Configured one, which has none, is a
+    failure to follow, reported, recorded and left out.
+    """
+    compute_requirement_ids: list[str] = []
+    for worker_pool_id in dict.fromkeys(worker_pool_ids):
+        cr_ydid = _compute_requirement_of_worker_pool(
+            ctx, worker_pool_id, required=True
+        )
+        if cr_ydid is None or cr_ydid in compute_requirement_ids:
+            continue
+        print_info(
+            f"Following Compute Requirement '{cr_ydid}' of Worker Pool"
+            f" '{worker_pool_id}'"
+        )
+        compute_requirement_ids.append(cr_ydid)
+    return compute_requirement_ids
+
+
 def _compute_requirement_of_worker_pool(
-    ctx: RunContext, worker_pool_id: str
+    ctx: RunContext, worker_pool_id: str, required: bool = False
 ) -> str | None:
     """
     The Compute Requirement of a Provisioned Worker Pool, to follow with it;
-    None for a Configured one, which has none. A pool that cannot be fetched
+    None for a Configured one, which has none, which with 'required' is a
+    failure to follow, reported and recorded. A pool that cannot be fetched
     is a failure to follow, recorded as one.
     """
     try:
@@ -563,6 +620,12 @@ def _compute_requirement_of_worker_pool(
         return None
     if isinstance(worker_pool, ProvisionedWorkerPool):
         return worker_pool.computeRequirementId
+    if required:
+        print_error(
+            f"Worker Pool '{worker_pool_id}' is a Configured Worker Pool, which"
+            " has no Compute Requirement to follow"
+        )
+        _record_follow_failure(ExitCode.FAILURE, worker_pool_id)
     return None
 
 

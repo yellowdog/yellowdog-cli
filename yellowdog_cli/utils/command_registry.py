@@ -32,6 +32,7 @@ from importlib.util import find_spec
 from types import MappingProxyType
 from typing import Any
 
+from yellowdog_cli.utils.check_imports import EXTRA_PROBES
 from yellowdog_cli.utils.entity_names import (
     CI_INSTANCE_TYPES,
     CI_PRICES,
@@ -927,6 +928,11 @@ MCP_EXCLUDED_OPTIONS: frozenset[str] = frozenset(
         # yd-usage's and yd-cloud-info's other form of stdout, exclusive with
         # the server's '--json'
         "--csv",
+        # yd-usage's PDF, a file written on the server's machine
+        "--pdf",
+        "--pdf-landscape",
+        # yd-usage's Usage Explorer, a window on the server's machine
+        "--explorer",
         # Machine maintenance, not platform work
         "--upgrade-rclone",
         "--which-rclone",
@@ -1416,6 +1422,16 @@ AUTO_FOLLOW_COMPUTE_REQUIREMENTS = option(
     help=(
         "automatically follow the associated Compute Requirements when"
         " following Worker Pools"
+    ),
+)
+FOLLOW_COMPUTE_REQUIREMENTS = option(
+    "--compute-requirements",
+    dest="follow_compute_requirements",
+    action="store_true",
+    required=False,
+    help=(
+        "follow the Compute Requirement of each Worker Pool given, in place"
+        " of the Worker Pool"
     ),
 )
 SHOW_SECRETS = option(
@@ -2865,6 +2881,32 @@ def check_follow_ids(args: Namespace, parser: ArgumentParser) -> None:
             )
 
 
+def check_follow_compute_requirements(args: Namespace, parser: ArgumentParser) -> None:
+    """
+    yd-follow's '--compute-requirements' follows each Worker Pool's Compute
+    Requirement in its place, so it takes Worker Pools alone (by ID, or by
+    name under 'yd workerpool follow'), and is not '-a', which follows both.
+    """
+    if not getattr(args, "follow_compute_requirements", False):
+        return
+    if getattr(args, "auto_follow_compute_requirements", False):
+        parser.error(
+            "--compute-requirements cannot be combined with"
+            " --auto-follow-compute-requirements"
+        )
+    from yellowdog_cli.utils.ydid_utils import YDIDType, get_ydid_type
+
+    named = named_target_type(args)
+    for ydid in args.yellowdog_ids:
+        ydid_type = get_ydid_type(ydid)
+        if ydid_type is None and named == YDIDType.WORKER_POOL:
+            continue  # A Worker Pool's name, looked up as it runs
+        if ydid_type != YDIDType.WORKER_POOL:
+            parser.error(
+                f"--compute-requirements takes Worker Pool IDs: '{ydid}' is not one"
+            )
+
+
 COMMANDS["yd-follow"] = Command(
     name="yd-follow",
     purpose="following event streams",
@@ -2876,6 +2918,7 @@ COMMANDS["yd-follow"] = Command(
         YELLOWDOG_IDS.variant(nargs="+"),
         PROGRESS,
         AUTO_FOLLOW_COMPUTE_REQUIREMENTS,
+        FOLLOW_COMPUTE_REQUIREMENTS,
         ACTIONS_JSON.variant(
             help=(
                 "print each event as a JSON document as it arrives"
@@ -2883,7 +2926,11 @@ COMMANDS["yd-follow"] = Command(
             )
         ),
     ),
-    validators=(check_follow_json_excludes_progress, check_follow_ids),
+    validators=(
+        check_follow_json_excludes_progress,
+        check_follow_ids,
+        check_follow_compute_requirements,
+    ),
     tool=ToolKind.ACTING,
     tool_description=(
         "Collect the events of Work Requirements, Worker Pools or Compute"
@@ -4000,7 +4047,82 @@ _USAGE_REPORT_OPTIONS: tuple[tuple[str, str, object], ...] = (
     ("reverse", "--reverse", False),
     ("usage_top", "--top", None),
     ("csv_output", "--csv", False),
+    ("usage_pdf", "--pdf", None),
+    ("usage_pdf_landscape", "--pdf-landscape", False),
+    ("usage_explorer", "--explorer", False),
 )
+
+
+def check_usage_pdf(args: Namespace, parser: ArgumentParser) -> None:
+    """
+    On yd-usage, refuse '--pdf-landscape' without '--pdf', and '--pdf'
+    without the 'commander' extra, whose Qt draws the report: looked for,
+    never imported, so the refusal comes before anything is fetched.
+    """
+    if getattr(args, "usage_pdf_landscape", False) and not getattr(
+        args, "usage_pdf", None
+    ):
+        parser.error("--pdf-landscape needs --pdf")
+    if (
+        getattr(args, "usage_pdf", None)
+        and find_spec(EXTRA_PROBES["commander"]) is None
+    ):
+        parser.error(
+            "--pdf draws the report with Qt, which the 'commander' extra"
+            ' installs: pip install -U "yellowdog-cli[commander]"'
+        )
+
+
+# What '--explorer' refuses, by destination: the output forms, which the
+# explorer replaces, and the credentials and '--no-config', which its runs
+# would lose, since they read the configuration file, which outranks the
+# environment
+_EXPLORER_REFUSED: tuple[tuple[str, str], ...] = (
+    ("csv_output", "--csv"),
+    ("json", "--json"),
+    ("usage_pdf", "--pdf"),
+    ("key", "--key"),
+    ("secret", "--secret"),
+    ("url", "--url"),
+    ("no_config", "--no-config"),
+)
+
+
+def check_usage_explorer(args: Namespace, parser: ArgumentParser) -> None:
+    """
+    On yd-usage, refuse '--explorer' without the 'commander' extra (looked
+    for, never imported), with an option it has no place for, or with a
+    '--where' the explorer cannot show (usage_views.view_from_args()).
+    """
+    if not getattr(args, "usage_explorer", False):
+        return
+    if find_spec(EXTRA_PROBES["commander"]) is None:
+        parser.error(
+            "--explorer opens the Usage Explorer, which the 'commander' extra"
+            ' installs: pip install -U "yellowdog-cli[commander]"'
+        )
+    for dest, flag in _EXPLORER_REFUSED:
+        if getattr(args, dest, None):
+            parser.error(f"--explorer takes no {flag}")
+    # Here rather than at the top: usage_views imports this module
+    from yellowdog_cli.commander.usage_views import UnshownFilter, view_from_args
+
+    try:
+        view_from_args(
+            args.usage_from,
+            args.usage_until,
+            args.namespace,
+            args.usage_by,
+            args.usage_where,
+            args.usage_sort,
+            bool(args.reverse),
+            bool(args.usage_cost),
+            args.usage_status,
+            args.usage_columns,
+            bool(args.usage_refresh),
+        )
+    except UnshownFilter as exc:
+        parser.error(str(exc))
 
 
 def check_usage_reports_alone(args: Namespace, parser: ArgumentParser) -> None:
@@ -4199,6 +4321,36 @@ COMMANDS["yd-usage"] = Command(
             required=False,
             help="print the table's rows as CSV, hours as decimal hours",
         ),
+        option(
+            "--pdf",
+            dest="usage_pdf",
+            metavar="<file>",
+            required=False,
+            completes=Completes.FILE,
+            help=(
+                "write the report as a PDF file, as the Usage Explorer's Save"
+                " PDF Report writes it (the headline figures, the scope and the"
+                " table), rather than print the table; with --csv or --json,"
+                " beside them (needs the commander extra)"
+            ),
+        ),
+        option(
+            "--pdf-landscape",
+            dest="usage_pdf_landscape",
+            action="store_true",
+            required=False,
+            help="lay the PDF's pages out landscape rather than portrait",
+        ),
+        option(
+            "--explorer",
+            dest="usage_explorer",
+            action="store_true",
+            required=False,
+            help=(
+                "open the Usage Explorer on this view, fetched at once, rather"
+                " than print it (needs the commander extra)"
+            ),
+        ),
         JSON.variant(help="print one JSON document holding the window and the totals"),
     ),
     validators=(
@@ -4207,6 +4359,8 @@ COMMANDS["yd-usage"] = Command(
         check_usage_cost_counts_running,
         check_usage_columns,
         check_usage_reports_alone,
+        check_usage_pdf,
+        check_usage_explorer,
     ),
     tool=ToolKind.READ_ONLY,
     tool_description=(

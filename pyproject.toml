@@ -175,6 +175,7 @@
     # skips them rather than failing to collect. That is necessarily a statement
     # ahead of the imports, which is what E402 reports.
     "tests/test_commander_*.py" = ["E402"]
+    "tests/test_usage_pdf.py" = ["E402"]
     "tests/test_gui_harness.py" = ["E402"]
     "tests/gui_harness.py" = ["E402"]
     "tests/commander_dialogs.py" = ["E402"]

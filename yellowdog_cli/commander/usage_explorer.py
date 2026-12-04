@@ -84,7 +84,6 @@ from PyQt6.QtWidgets import (
 from yellowdog_cli._version import __version__
 from yellowdog_cli.commander import file_dialogs
 from yellowdog_cli.commander.branding import BRANDING_IMAGE_SIZE, branding_pixmap
-from yellowdog_cli.commander.elision import elide_middle
 from yellowdog_cli.commander.host import MACOS, cli_program
 from yellowdog_cli.commander.output_model import EXECUTING
 from yellowdog_cli.commander.output_pane import (
@@ -98,13 +97,6 @@ from yellowdog_cli.commander.output_pane import (
 )
 from yellowdog_cli.commander.processes import child_process
 from yellowdog_cli.commander.usage_breadcrumb import CRUMB_SEPARATOR, Breadcrumb
-from yellowdog_cli.commander.usage_pdf import write_pdf
-from yellowdog_cli.commander.usage_report_layout import (
-    NO_INSTANCES,
-    NO_MATCHING_INSTANCES,
-    report_content,
-    sort_text,
-)
 from yellowdog_cli.commander.usage_table import (
     HIDEABLE_COLUMNS,
     STATUS_COLUMNS,
@@ -121,6 +113,7 @@ from yellowdog_cli.commander.usage_views import (
     VIEW_TOP_ROWS,
     Level,
     Scope,
+    StartView,
     command_line,
     day_end_text,
     day_of,
@@ -128,6 +121,7 @@ from yellowdog_cli.commander.usage_views import (
     drill,
     drill_rows,
     eligible_keys,
+    find_text,
     heading,
     moved_key,
     narrowed_rows,
@@ -138,9 +132,18 @@ from yellowdog_cli.commander.usage_views import (
     toggled_by,
     view_args,
     window_time,
+    within_texts,
 )
+from yellowdog_cli.utils.elision import elide_middle
 from yellowdog_cli.utils.output_style import ERROR_MARKER, WARNING_MARKER
 from yellowdog_cli.utils.settings import USAGE_PROGRESS_LINES, USAGE_PROGRESS_PREFIX
+from yellowdog_cli.utils.usage_pdf import write_pdf
+from yellowdog_cli.utils.usage_report_layout import (
+    NO_INSTANCES,
+    NO_MATCHING_INSTANCES,
+    report_content,
+    sort_text,
+)
 from yellowdog_cli.utils.usage_text import (
     default_columns,
     duration_text,
@@ -507,6 +510,8 @@ RUNNING_TEXT = "Running yd usage… {elapsed}"
 WAITING_TEXT = "Waiting for the Platform to build the report… {elapsed}"
 DOWNLOADING_TEXT = "Downloading the report… {size} · {elapsed}"
 FETCH_BUTTON = "Fetch Report"
+# Its width at least this, wider than its text needs
+FETCH_BUTTON_MIN_WIDTH = 160
 KEPT_SEPARATOR = " \u00b7 "
 KEPT_TOOLTIP = (
     "The reports kept from earlier runs (yd usage --reports): choose one to"
@@ -929,6 +934,17 @@ class _TableFrame(QFrame):
             painter.drawLine(x, table.y() - 1, right, table.y() - 1)
 
 
+def _remembered_hidden() -> set[str]:
+    """
+    The figure columns hidden as last left (usageExplorer/hiddenColumns),
+    else the status columns hidden by default.
+    """
+    hidden = file_dialogs.dialog_settings().value(SETTING_EXPLORER_HIDDEN_COLUMNS)
+    if hidden is None:
+        return set(STATUS_COLUMNS)
+    return {key for key in str(hidden).split(",") if key in HIDEABLE_COLUMNS}
+
+
 class UsageExplorer(QDialog):
     """
     The Usage Explorer window: the window, namespace and cost controls, a
@@ -1012,12 +1028,15 @@ class UsageExplorer(QDialog):
         preset = str(settings.value(SETTING_EXPLORER_PRESET, DEFAULT_PRESET))
         if preset not in PRESETS:
             preset = DEFAULT_PRESET
-        hidden = settings.value(SETTING_EXPLORER_HIDDEN_COLUMNS)
-        self._hidden: set[str] = (
-            set(STATUS_COLUMNS)
-            if hidden is None
-            else {key for key in str(hidden).split(",") if key in HIDEABLE_COLUMNS}
-        )
+        self._hidden: set[str] = _remembered_hidden()
+        # The view `yd usage --explorer` opened on and its controls' inputs,
+        # until a view is shown: Fetch Report after a failed first run asks
+        # for it again
+        self._start: StartView | None = None
+        self._start_typed: tuple[str, str, str | None] | None = None
+        # Whether a view shown remembers its cost: not one a start gave,
+        # until the box is clicked
+        self._remember_cost = True
 
         self._build_controls(
             preset, bool(settings.value(SETTING_EXPLORER_COST, True, type=bool))
@@ -1264,6 +1283,11 @@ class UsageExplorer(QDialog):
         )
         self._fetch_overlay.label.setText(FETCH_TEXT)
         self._fetch = self._fetch_overlay.button
+        # The window's one call to action while it is up: the default button,
+        # which the style draws in the accent colour (and Return presses, a
+        # hidden one never)
+        self._fetch.setDefault(True)
+        self._fetch.setMinimumWidth(FETCH_BUTTON_MIN_WIDTH)
         self._fetch.clicked.connect(lambda: self._resolve(refresh=False))
 
     def _build_footer(self) -> None:
@@ -1539,6 +1563,8 @@ class UsageExplorer(QDialog):
         self._listed_namespaces = []
         self._report_namespaces = set()
         self._shown = None
+        self._start = None
+        self._hidden = _remembered_hidden()
         self._shown_inputs = None
         self._shown_window = None
         self._shown_document = None
@@ -1583,6 +1609,43 @@ class UsageExplorer(QDialog):
         """
         self._namespace.setCurrentText(namespace)
         self._await_fetch()
+
+    def start(self, view: StartView) -> None:
+        """
+        Open on a view, as `yd usage --explorer` gives it: the controls set
+        to its scope (the window by its preset where one gives it, else
+        Custom), its figure columns hidden for this window alone, and the
+        view fetched at once, its levels the breadcrumb.
+        """
+        scope = view.scope
+        now = datetime.now(timezone.utc)
+        window = (scope.from_text, scope.until_text)
+        preset = next(
+            (p for p in PRESETS if preset_window(p, now) == window), CUSTOM_PRESET
+        )
+        widgets = (self._preset, self._from, self._until, self._namespace, self._cost)
+        for widget in widgets:
+            widget.blockSignals(True)
+        self._preset.setCurrentText(preset)
+        self._from.setText(scope.from_text)
+        self._until.setText(scope.until_text)
+        self._namespace.setCurrentText(scope.namespace or ALL_NAMESPACES)
+        self._cost.setChecked(scope.cost)
+        for widget in widgets:
+            widget.blockSignals(False)
+        self._counted = scope.statuses
+        self._staged_statuses = scope.statuses or USAGE_STATUSES
+        for action in cast(QMenu, self._statuses.menu()).actions():
+            action.setChecked(action.data() in self._staged_statuses)
+        self._statuses.setText(statuses_text(scope.statuses))
+        self._hidden = set(view.hidden)
+        self._remember_cost = False
+        self._pending = False
+        self._fetch_overlay.hide()
+        self._typed = self._start_typed = self._typed_inputs()
+        self._start = view
+        self._requested_inputs = self._control_inputs()
+        self._request(_View(scope, view.levels), refresh=view.refresh)
 
     def _zoom(self, step: int) -> None:
         """
@@ -1685,7 +1748,11 @@ class UsageExplorer(QDialog):
             and (a1.type() == QEvent.Type.KeyPress)
         ):
             if a1.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-                self._drill(self._table.currentIndex().row())
+                # Under Fetch Report, the default button, as from any control
+                if self._fetch_overlay.isVisible():
+                    self._fetch.click()
+                else:
+                    self._drill(self._table.currentIndex().row())
                 return True
             if a1.matches(QKeySequence.StandardKey.Copy):
                 self._copy_cells()
@@ -1878,7 +1945,15 @@ class UsageExplorer(QDialog):
             self._cost.isChecked(),
             statuses=self._counted,
         )
-        self._request(_View(scope, (TOP_LEVEL,)), refresh=refresh)
+        # A start not yet shown, its window and namespace as they were: its
+        # own levels again
+        start = self._start
+        levels = (
+            start.levels
+            if start is not None and window is None and self._typed == self._start_typed
+            else (TOP_LEVEL,)
+        )
+        self._request(_View(scope, levels), refresh=refresh)
 
     def _namespace_chosen(self) -> None:
         """
@@ -2043,6 +2118,7 @@ class UsageExplorer(QDialog):
         self._preset.blockSignals(False)
 
     def _cost_toggled(self, checked: bool) -> None:
+        self._remember_cost = True
         file_dialogs.dialog_settings().setValue(SETTING_EXPLORER_COST, checked)
         shown = self._shown
         if self._pending:
@@ -2442,13 +2518,18 @@ class UsageExplorer(QDialog):
         if not shown and self._visible_figures() == [key]:
             # The last figure column stays: --columns cannot be empty
             return
+        # The column remembered as the user left it; the rest as remembered,
+        # not as a start hid them
+        remembered = _remembered_hidden()
         if shown:
             self._hidden.discard(key)
+            remembered.discard(key)
         else:
             self._hidden.add(key)
+            remembered.add(key)
         file_dialogs.dialog_settings().setValue(
             SETTING_EXPLORER_HIDDEN_COLUMNS,
-            ",".join(k for k in HIDEABLE_COLUMNS if k in self._hidden),
+            ",".join(k for k in HIDEABLE_COLUMNS if k in remembered),
         )
         self._apply_hidden_columns()
         self._fit_columns()
@@ -2645,7 +2726,6 @@ class UsageExplorer(QDialog):
         sort = sort_text(sort_keys) if sort_keys else None
         content = report_content(
             document,
-            shown.levels,
             headings,
             key_columns,
             body,
@@ -2654,6 +2734,8 @@ class UsageExplorer(QDialog):
             shown.scope.costed,
             list(self._shown_notes),
             sort,
+            within=within_texts(shown.levels),
+            where=find_text(shown.levels),
         )
         name = datetime.now().strftime(EXPORT_PDF_NAME_FORMAT)
         path = self._file_dialogs.save_file(
@@ -2823,6 +2905,7 @@ class UsageExplorer(QDialog):
         if self._resolving:
             self._shown_inputs = self._requested_inputs
             self._resolving = False
+            self._start = None
         self._shown = self._requested = _View(scope, view.levels)
         self._shown_window = (
             str(document.get("from", "")),
@@ -2942,7 +3025,8 @@ class UsageExplorer(QDialog):
             self._cost.blockSignals(True)
             self._cost.setChecked(cost)
             self._cost.blockSignals(False)
-            file_dialogs.dialog_settings().setValue(SETTING_EXPLORER_COST, cost)
+            if self._remember_cost:
+                file_dialogs.dialog_settings().setValue(SETTING_EXPLORER_COST, cost)
         self._show_sort_indicator()
 
     def _show_total_by(self, levels: tuple[Level, ...] | None = None) -> None:

@@ -6,7 +6,7 @@ import, Commander -- can use them.
 
 import os
 import sys
-from os.path import abspath, expanduser, isfile, join, relpath
+from os.path import abspath, dirname, expanduser, isfile, join, relpath
 
 from yellowdog_cli.utils.settings import (
     CONFIG_FILE_NAME,
@@ -15,6 +15,13 @@ from yellowdog_cli.utils.settings import (
     USER_CONFIG_DIRECTORY,
     XDG_CACHE_HOME,
     XDG_CONFIG_HOME,
+)
+
+# The YellowDog dog in YellowDog yellow (#FAB842), which reads on the light and
+# the dark window alike, so one image serves both: Commander's windows show
+# it, and the usage PDF report heads its pages with it
+BRANDING_IMAGE = join(
+    dirname(dirname(abspath(__file__))), "commander", "images", "IconYellowDog.svg"
 )
 
 

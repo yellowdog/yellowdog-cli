@@ -17,6 +17,8 @@ from yellowdog_cli.commander.usage_views import (
     VIEW_TOP_ROWS,
     Level,
     Scope,
+    StartView,
+    UnshownFilter,
     command_line,
     day_end_text,
     day_of,
@@ -36,6 +38,7 @@ from yellowdog_cli.commander.usage_views import (
     sort_order,
     toggled_by,
     view_args,
+    view_from_args,
     window_time,
 )
 from yellowdog_cli.utils.command_registry import USAGE_GROUP_KEYS
@@ -710,3 +713,148 @@ def test_a_grouping_key_moves_within_the_keys():
         "cr",
     )
     assert moved_key(("namespace", "region"), "region", 1) is None
+
+
+def _from_args(*argv: str) -> StartView:
+    """
+    The view `yd usage <argv> --explorer` opens, parsed as yd usage parses it.
+    """
+    from yellowdog_cli.utils.args import CLIParser
+
+    args = CLIParser("yd-usage", list(argv)).args
+    return view_from_args(
+        args.usage_from,
+        args.usage_until,
+        args.namespace,
+        args.usage_by,
+        args.usage_where,
+        args.usage_sort,
+        bool(args.reverse),
+        bool(args.usage_cost),
+        args.usage_status,
+        args.usage_columns,
+        bool(args.usage_refresh),
+    )
+
+
+def _drilled_twice() -> list[Level]:
+    first = drill([Level(("namespace",))], {"namespace": "team-a"})
+    assert first is not None
+    second = drill(first, {"cr": "render"})
+    assert second is not None
+    return second
+
+
+@pytest.mark.parametrize(
+    "scope, levels",
+    [
+        (Scope("a", "b", None, False), [Level(("namespace",))]),
+        (Scope("a", "b", "team-a", False), _drilled_twice()),
+        (
+            Scope("a", "b", None, False),
+            narrowed_rows(
+                [Level(("provider", "region"))],
+                "provider",
+                [{"provider": "aws"}, {"provider": "gcp"}],
+            ),
+        ),
+        (
+            Scope("a", "b", None, False),
+            [Level(("cr",), match="a*b[1]", sort=("total",), reverse=True)],
+        ),
+        (
+            Scope("a", "b", None, True, statuses=("running", "stopped")),
+            [Level(("region",), sort=("cost", "region"))],
+        ),
+        (Scope("a", "b", None, False), [Level(())]),
+    ],
+)
+def test_from_args_round_trips_the_views_the_explorer_writes(scope, levels):
+    args = view_args(scope, levels, refresh=True)
+    view = _from_args(*args)
+    assert view.refresh
+    assert view_args(view.scope, list(view.levels), view.refresh) == args
+
+
+def test_drilled_filters_become_a_crumb_per_key():
+    view = _from_args(
+        "--by", "instance-type", "--where", "namespace==team-a", "--where", "cr==render"
+    )
+    assert [level.label for level in view.levels] == ["All", "team-a", "render"]
+    assert [level.by for level in view.levels] == [
+        ("namespace",),
+        ("cr",),
+        ("instance-type",),
+    ]
+    assert view.levels[1].filters == (("namespace", "team-a"),)
+    assert view.levels[2].filters == (("cr", "render"),)
+
+
+def test_two_values_of_a_key_are_one_level():
+    view = _from_args(
+        "--by", "region", "--where", "provider==aws", "--where", "provider==gcp"
+    )
+    assert [level.label for level in view.levels] == ["All", "aws, gcp"]
+    assert view.levels[-1].filters == (("provider", "aws"), ("provider", "gcp"))
+
+
+def test_no_filter_is_one_level():
+    view = _from_args("--by", "cr")
+    assert view.levels == (Level(("cr",)),)
+    assert not view.refresh
+
+
+def test_columns_hide_the_rest():
+    assert _from_args("--columns", "total").hidden == frozenset(
+        set(figure_keys(cost=False)) - {"total"}
+    )
+
+
+@pytest.mark.parametrize(
+    "argv, shown",
+    [
+        ((), {"instances", "running", "stopped", "total", "share"}),
+        (
+            ("--status", "running,pending"),
+            {"instances", "running", "pending", "total", "share"},
+        ),
+        (("--by", "instance-id"), {"running", "stopped", "total", "share"}),
+    ],
+)
+def test_without_columns_the_default_columns_are_shown(argv, shown):
+    # As yd usage's table shows them, and as the explorer's command line
+    # leaves --columns out for them
+    hidden = _from_args(*argv).hidden
+    assert set(figure_keys(cost=False)) - hidden == shown
+
+
+def test_find_on_a_key_also_given_exactly_is_refused():
+    # yd usage matches either; the explorer narrows the values to the text
+    with pytest.raises(UnshownFilter, match="key==value"):
+        _from_args("--by", "cr", "--where", "cr==render", "--where", "cr=*night*")
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ("--where", "provider=aws*"),
+        ("--by", "namespace", "--where", "cr=*x*"),
+        ("--by", "none", "--where", "namespace=*x*"),
+        ("--by", "cr", "--where", "cr=**"),
+        ("--by", "cr", "--where", "cr=*a*", "--where", "cr=*b*"),
+    ],
+)
+def test_other_where_forms_are_refused(argv):
+    with pytest.raises(UnshownFilter, match="key==value"):
+        _from_args(*argv)
+
+
+def test_creator_id_filter_is_kept_by_id():
+    view = _from_args("--by", "cr", "--where", "creator-id==app-1")
+    assert view.levels[-1].label == "app-1"
+    assert view.levels[-1].filters == (("creator-id", "app-1"),)
+
+
+def test_a_creator_filter_s_parent_totals_by_creator_as_drilling_does():
+    view = _from_args("--by", "cr", "--where", "creator-id==app-1")
+    assert view.levels[0].by == ("creator",)

@@ -194,7 +194,11 @@ def _ctx(**args) -> RunContext:
         "usage_sort": ("total",),
         "reverse": False,
         "csv_output": False,
+        "usage_pdf": None,
+        "usage_pdf_landscape": False,
+        "usage_explorer": False,
         "namespace": None,
+        "property_overrides": None,
         **args,
     }
     return RunContext(
@@ -3651,3 +3655,308 @@ class TestPricesUnreadableEverywhere:
         failed = HTTPError(response=SimpleNamespace(status_code=500))
         out, err, _ = _show_priced(capsys, failed, usage_cost=True)
         assert "Could not read the list prices in AWS eu-west-2;" in out + err
+
+
+class TestPdf:
+    """
+    yd usage --pdf: the report drawn as the Usage Explorer's Save PDF Report
+    draws it, from the rows the table shows; Qt stood in for here
+    (test_usage_pdf.py draws one).
+    """
+
+    @pytest.fixture
+    def drawn(self, monkeypatch) -> list[tuple]:
+        calls: list[tuple] = []
+
+        def write(path, content, landscape):
+            calls.append((path, content, landscape))
+            return 2
+
+        monkeypatch.setattr(usage, "_write_pdf_file", write)
+        monkeypatch.setattr(usage, "check_usage_pdf_imports", lambda: None)
+        return calls
+
+    def test_the_pdf_holds_the_tables_rows_and_total(
+        self, platform, capsys, drawn, tmp_path
+    ):
+        target = str(tmp_path / "usage.pdf")
+        # The table as printed without --pdf, which the PDF holds
+        out, _ = _show(capsys)
+        _show(capsys, usage_pdf=target)
+        [(path, content, landscape)] = drawn
+        assert (path, landscape) == (target, False)
+        assert content.headings[0] == "Namespace"
+        assert [row[0] for row in content.rows] == ["team-render", "team-train"]
+        assert content.total == _total_row(out)
+        [instances] = [t for t in content.tiles if t.label == "Instances"]
+        assert instances.value == _total_row(out)[1]
+        assert "Totalled by Namespace · sorted by Total (h:mm), most first" in (
+            content.scope_lines
+        )
+
+    def test_the_file_written_is_said_in_place_of_the_table(
+        self, platform, capsys, drawn, tmp_path
+    ):
+        out, _ = _show(capsys, usage_pdf=str(tmp_path / "usage.pdf"))
+        assert "Wrote the PDF report (2 pages) to" in out
+        assert "│" not in out
+        assert "Instance usage" not in out
+        assert " rows" not in out
+
+    def test_csv_is_printed_beside_the_pdf(self, platform, capsys, drawn, tmp_path):
+        out, _ = _show(capsys, usage_pdf=str(tmp_path / "usage.pdf"), csv_output=True)
+        assert out.splitlines()[0].startswith("namespace,instances,")
+        assert len(drawn) == 1
+
+    def test_json_names_the_file_absolutely(
+        self, platform, capsys, drawn, tmp_path, monkeypatch
+    ):
+        monkeypatch.chdir(tmp_path)
+        out, _ = _show(capsys, usage_pdf="usage.pdf", json_output=True, json=True)
+        written = loads(out)["pdfFile"]
+        assert os.path.isabs(written)
+        assert os.path.realpath(written) == os.path.realpath(tmp_path / "usage.pdf")
+        assert drawn[0][0] == written
+
+    def test_without_pdf_the_json_names_no_file(self, platform, capsys, drawn):
+        out, _ = _show(capsys, json_output=True, json=True)
+        assert "pdfFile" not in loads(out)
+        assert drawn == []
+
+    def test_the_filters_and_the_sort_are_stated(
+        self, platform, capsys, drawn, tmp_path
+    ):
+        _show(
+            capsys,
+            usage_pdf=str(tmp_path / "usage.pdf"),
+            usage_where=[("namespace", "team-*")],
+            usage_sort=("namespace",),
+            reverse=True,
+        )
+        lines = drawn[0][1].scope_lines
+        assert "Where: namespace=team-*" in lines
+        assert "Totalled by Namespace · sorted by Namespace, Z to A" in lines
+
+    def test_landscape_is_passed_on(self, platform, capsys, drawn, tmp_path):
+        _show(capsys, usage_pdf=str(tmp_path / "usage.pdf"), usage_pdf_landscape=True)
+        assert drawn[0][2] is True
+
+    def test_no_instances_counted_is_a_report_saying_so(
+        self, platform, capsys, drawn, tmp_path
+    ):
+        out, _ = _show(
+            capsys,
+            usage_pdf=str(tmp_path / "usage.pdf"),
+            usage_where=[("namespace", "nothing-here")],
+        )
+        # The console warns of it, and says where the report went
+        assert "match" in out and "Wrote the PDF report" in out
+        content = drawn[0][1]
+        assert (content.rows, content.total) == ([], None)
+        assert content.empty_text == "No Instances in this window match the filters"
+
+    def test_totalled_by_nothing_is_the_total_row_alone(
+        self, platform, capsys, drawn, tmp_path
+    ):
+        _show(capsys, usage_pdf=str(tmp_path / "usage.pdf"), usage_by=())
+        content = drawn[0][1]
+        assert content.rows == []
+        assert content.total is not None and content.total[0] == "Total"
+        assert "Totalled by nothing: every Instance in one row" in content.scope_lines
+
+    def test_qt_is_checked_before_anything_is_fetched(self, platform, monkeypatch):
+        def missing():
+            raise ImportError("no Qt")
+
+        monkeypatch.setattr(usage, "check_usage_pdf_imports", missing)
+        with pytest.raises(ImportError):
+            usage.show_usage(_ctx(usage_pdf="usage.pdf"))
+        assert platform.calls == []
+
+
+class TestPdfDirectory:
+    """
+    A PDF file that cannot be written is refused before the report is
+    fetched, and nothing is created.
+    """
+
+    def test_a_missing_directory_is_refused_before_the_fetch(
+        self, platform, monkeypatch, tmp_path
+    ):
+        monkeypatch.setattr(usage, "check_usage_pdf_imports", lambda: None)
+        target = tmp_path / "no-such-directory" / "usage.pdf"
+        with pytest.raises(FileNotFoundError, match="no directory"):
+            usage.show_usage(_ctx(usage_pdf=str(target)))
+        assert platform.calls == []
+        assert not target.parent.exists()
+
+    @pytest.mark.skipif(
+        sys.platform == "win32" or os.geteuid() == 0,
+        reason="a read-only directory is writable on Windows, and to root",
+    )
+    def test_an_unwritable_directory_is_refused_before_the_fetch(
+        self, platform, monkeypatch, tmp_path
+    ):
+        monkeypatch.setattr(usage, "check_usage_pdf_imports", lambda: None)
+        locked = tmp_path / "locked"
+        locked.mkdir()
+        locked.chmod(0o500)
+        try:
+            with pytest.raises(PermissionError, match="is not writable"):
+                usage.show_usage(_ctx(usage_pdf=str(locked / "usage.pdf")))
+        finally:
+            locked.chmod(0o700)
+        assert platform.calls == []
+
+
+def test_pdf_landscape_needs_pdf(capsys):
+    with pytest.raises(SystemExit):
+        _parsed_usage("--pdf-landscape")
+    assert "--pdf-landscape needs --pdf" in capsys.readouterr().err
+
+
+def test_pdf_without_the_commander_extra_is_refused_as_parsed(capsys, monkeypatch):
+    from yellowdog_cli.utils import command_registry
+
+    real = command_registry.find_spec
+    monkeypatch.setattr(
+        command_registry,
+        "find_spec",
+        lambda name, *args: None if name == "PyQt6" else real(name, *args),
+    )
+    with pytest.raises(SystemExit) as exit:
+        _parsed_usage("--pdf", "usage.pdf")
+    assert exit.value.code == 2
+    assert 'pip install -U "yellowdog-cli[commander]"' in capsys.readouterr().err
+
+
+def test_reports_takes_no_pdf(capsys):
+    with pytest.raises(SystemExit):
+        _parsed_usage("--reports", "--pdf", "usage.pdf")
+    assert "--reports lists the kept reports: it takes no --pdf" in (
+        capsys.readouterr().err
+    )
+
+
+class TestExplorerOptions:
+    def test_explorer_parses(self):
+        parsed = _parsed_usage("--explorer", "--by", "cr", "--where", "namespace==a")
+        assert parsed.usage_explorer is True
+
+    @pytest.mark.parametrize(
+        "argv, refused",
+        [
+            (("--csv",), "--csv"),
+            (("--json",), "--json"),
+            (("--pdf", "usage.pdf"), "--pdf"),
+            (("-k", "key"), "--key"),
+            (("-s", "secret"), "--secret"),
+            (("-u", "https://example.com/api"), "--url"),
+            (("--no-config",), "--no-config"),
+        ],
+    )
+    def test_explorer_refuses_options_it_has_no_place_for(self, capsys, argv, refused):
+        with pytest.raises(SystemExit) as exit:
+            _parsed_usage("--explorer", *argv)
+        assert exit.value.code == 2
+        assert f"--explorer takes no {refused}" in capsys.readouterr().err
+
+    def test_explorer_refuses_a_where_it_cannot_show(self, capsys):
+        with pytest.raises(SystemExit) as exit:
+            _parsed_usage("--explorer", "--where", "provider=aws*")
+        assert exit.value.code == 2
+        assert "key==value" in capsys.readouterr().err
+
+    def test_explorer_takes_top(self):
+        assert _parsed_usage("--explorer", "--top", "500").usage_explorer
+
+    def test_explorer_without_the_commander_extra_is_refused(self, capsys, monkeypatch):
+        from yellowdog_cli.utils import command_registry
+
+        real = command_registry.find_spec
+        monkeypatch.setattr(
+            command_registry,
+            "find_spec",
+            lambda name, *args: None if name == "PyQt6" else real(name, *args),
+        )
+        with pytest.raises(SystemExit) as exit:
+            _parsed_usage("--explorer")
+        assert exit.value.code == 2
+        assert 'pip install -U "yellowdog-cli[commander]"' in capsys.readouterr().err
+
+    @pytest.mark.parametrize("listing", ["--reports", "--clear-reports"])
+    def test_the_report_listings_refuse_explorer(self, capsys, listing):
+        with pytest.raises(SystemExit) as exit:
+            _parsed_usage(listing, "--explorer")
+        assert exit.value.code == 2
+        assert "it takes no --explorer" in capsys.readouterr().err
+
+
+class TestOpenExplorer:
+    @pytest.fixture
+    def opened(self, monkeypatch, tmp_path):
+        from yellowdog_cli.commander import usage_explorer_app
+        from yellowdog_cli.utils import check_imports, load_config
+
+        config = tmp_path / "config.toml"
+        config.write_text("[common]\n", encoding="utf-8")
+        monkeypatch.setattr(load_config, "CONFIG_FILE", str(config), raising=False)
+        monkeypatch.setattr(check_imports, "check_commander_imports", lambda: None)
+        calls: list = []
+        monkeypatch.setattr(
+            usage_explorer_app,
+            "run_usage_explorer",
+            lambda settings, start=None: calls.append((settings, start)),
+        )
+        return calls, config
+
+    def test_explorer_opens_with_the_view_and_fetches_nothing(self, platform, opened):
+        calls, _ = opened
+        usage.open_explorer(
+            _ctx(
+                usage_explorer=True,
+                usage_by=("cr",),
+                usage_where=[("namespace", "=team-render")],
+                usage_cost=True,
+            )
+        )
+        [(_, start)] = calls
+        assert start.levels[-1].by == ("cr",)
+        assert start.levels[-1].filters == (("namespace", "team-render"),)
+        assert start.scope.cost
+        assert (start.scope.from_text, start.scope.until_text) == (
+            "2026-11-01",
+            "2026-11-08",
+        )
+        assert platform.calls == []
+
+    def test_explorer_passes_the_config_file_and_properties(self, opened):
+        calls, config = opened
+        usage.open_explorer(
+            _ctx(
+                usage_explorer=True,
+                property_overrides=["workRequirement.tags=[a, b]"],
+            )
+        )
+        [(settings, _)] = calls
+        assert settings.config_file == str(config)
+        assert settings.properties == ("'workRequirement.tags=[a, b]'",)
+
+    def test_explorer_with_no_config_file_lets_the_dialog_ask(
+        self, opened, monkeypatch, tmp_path
+    ):
+        from yellowdog_cli.utils import load_config
+
+        calls, _ = opened
+        monkeypatch.setattr(
+            load_config, "CONFIG_FILE", str(tmp_path / "none.toml"), raising=False
+        )
+        usage.open_explorer(_ctx(usage_explorer=True))
+        [(settings, _)] = calls
+        assert settings.config_file is None
+
+    def test_an_empty_namespace_is_every_namespace(self, opened):
+        calls, _ = opened
+        usage.open_explorer(_ctx(usage_explorer=True, namespace=""))
+        [(_, start)] = calls
+        assert start.scope.namespace is None

@@ -3,14 +3,11 @@ The YellowDog dog, which the main window and the Usage Explorer each show at
 their top right.
 """
 
-from os.path import abspath, dirname, join
-
 from PyQt6.QtCore import QSize
 from PyQt6.QtGui import QIcon, QPixmap
 
-# The YellowDog dog in YellowDog yellow (#FAB842), which reads on the light and
-# the dark window alike, so one image serves both
-BRANDING_IMAGE = join(dirname(abspath(__file__)), "images", "IconYellowDog.svg")
+from yellowdog_cli.utils.paths import BRANDING_IMAGE
+
 BRANDING_IMAGE_SIZE = 54
 
 

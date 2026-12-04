@@ -370,6 +370,20 @@ class TestFollowedWorkRequirements:
         run.note_output(f"... '{FOLLOWED['id']}' ...")
         assert run.work_requirements_printed == {FOLLOWED["id"]}
 
+    def test_each_worker_pool_printed_is_reported_once(self):
+        pool = "ydid:wrkrpool:000000:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        node = "ydid:wrkrnode:000000:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/1"
+        reported: list[str] = []
+        run = OutputRun(1, "yd workerpool provision", on_worker_pool=reported.append)
+        run.note_output(f"Provisioned Worker Pool 'ns/pool' ({pool})")
+        run.note_output(f"{pool} RUNNING, node {node}")
+        assert reported == [pool]
+
+    def test_a_worker_pool_printed_is_reported_only_if_asked(self):
+        pool = "ydid:wrkrpool:000000:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        run = OutputRun(1, "yd workerpool provision")
+        run.note_output(pool)  # nothing to call
+
     @pytest.mark.parametrize(
         "command, arguments, follows",
         [

@@ -371,7 +371,7 @@ To provision a Worker Pool, choose its definition with **Select Worker Pool JSON
 - **Provision Worker Pool** — runs `yd workerpool provision`. If a Worker Pool definition has been chosen with **Select Worker Pool JSON**, it is used; otherwise the definition from the configuration file is used.
 - **Resize…** — runs `yd workerpool resize` on a Worker Pool you choose, setting its number of nodes (see [Resizing a Worker Pool](#resizing-a-worker-pool)).
 - **Dry Run** — when ticked, validates and prints the specification without provisioning.
-- **Follow Progress** — when ticked, follows the Worker Pool's progress after provisioning.
+- **Follow Progress** — when ticked, follows the Worker Pool's progress after provisioning. The provisioning command follows the Worker Pool, and its Compute Requirement is followed by a `yd follow --compute-requirements` of its own, so you can [filter the output](#filtering-by-process) to either. A pool provisioned in batches is several Worker Pools, each with its Compute Requirement followed this way.
 - **Select Worker Pool JSON** — pick a Worker Pool definition file (`.json` or `.jsonnet`) to provision. As with the Work Requirement button, the label becomes `Worker Pool: <filename>` while a file is selected.
 - **Extra Options** — free-text command-line options appended to the `yd workerpool provision` command, split as described in [Quoting](#quoting).
 - **Shutdown Worker Pools** — shuts down all matching Worker Pools.
@@ -577,6 +577,8 @@ yd commander --usage-explorer ~/projects/render/config.toml
 
 The configuration is the file named (as an argument or with `-c`), else the one the CLI reads by default (`config.toml` in the current directory, else your own), else one you choose in a dialog as the window opens. A **Configuration** row at the top of the window names it, and its **Select…** chooses another, which starts the explorer again at the top, awaiting **Fetch Report**. `--property` is given to every run, as Commander's Properties field is, and `-n` sets the Namespace to start on; the other launch options belong to the main window, and are refused with `--usage-explorer`.
 
+`yd usage … --explorer` opens it the same way, on the view that `yd usage` command line describes, fetched at once: a table seen in the terminal, or the command line shown beneath the explorer's table, opens in the explorer where it is. See [yd usage](https://github.com/yellowdog/yellowdog-cli/blob/main/docs/commands.md#yd-usage) for what carries over.
+
 ![The Usage Explorer run on its own on macOS, with the Configuration row, Select… and Dark Mode above the window and namespace controls](screenshots/screenshot_usage_explorer_standalone_macos.png)
 
 **Dark Mode**, in the Configuration row, switches the window between light and dark. It shares Commander's setting: the explorer opens as Dark Mode was last chosen in either, else as your system's appearance.
@@ -601,7 +603,7 @@ Everything else is as in Commander: the explorer's own preferences are shared wi
 
 **Ad-hoc namespaces.** The **Namespace** list holds the namespaces the Platform lists, which are those created as Namespace resources, and adds any other namespace a report shown has usage in, marked `(ad-hoc)`: one that exists only because Compute Requirements use it. Choosing one reports on it as on any other.
 
-**Fetch Report.** Changing **Window**, **From**, **Until** or **Namespace** dims the table under **Fetch Report** rather than fetching at once, so several can be changed and fetched together; putting them back to the report shown clears it. **A namespace chosen with the window unchanged loads at once** when a report kept with exactly the shown report's window holds it: the namespace's own, or every namespace's that covered it. It is shown in that window, so the report is used again, not fetched. Drilling, sorting, **Total by**, **Estimated cost** and **Back** regroup the report already fetched and run straight away. A new configuration also waits for **Fetch Report**.
+**Fetch Report.** Changing **Window**, **From**, **Until** or **Namespace** dims the table under **Fetch Report** rather than fetching at once, so several can be changed and fetched together; putting them back to the report shown clears it. **Fetch Report** is the window's default button, in the accent colour, so Return fetches too, wherever the focus is: in the table, or in a field just typed in. **A namespace chosen with the window unchanged loads at once** when a report kept with exactly the shown report's window holds it: the namespace's own, or every namespace's that covered it. It is shown in that window, so the report is used again, not fetched. Drilling, sorting, **Total by**, **Estimated cost** and **Back** regroup the report already fetched and run straight away. A new configuration also waits for **Fetch Report**.
 
 **Waiting for a new window.** While a new window or namespace awaits **Fetch Report** or is loading, double-clicking, sorting, **Back**, the crumbs and **Total by** wait, since there is no report to regroup yet. After a short delay the table dims, saying how long the run has taken, with **Stop**. While a report is fetched it says how far the fetch has got: waiting for the Platform to build the report, then how much has been downloaded.
 
@@ -671,6 +673,7 @@ Everything else is as in Commander: the explorer's own preferences are shared wi
 - **Without Estimated cost**, nothing about cost appears: its figure, its column and the footer's note on list prices are left out, and the title is "Compute Usage".
 - **Pages are A4**, or US Letter where your system measures in US units. Choose **Landscape**, under **Save PDF Report…** in the menu, for landscape pages, which fit a wide view at a larger size, or **Portrait** to go back; the choice is remembered.
 - **The report is of the view shown.** Controls changed since, awaiting **Fetch Report**, do not change it.
+- **The same report from the command line**: `yd usage --pdf usage.pdf` writes it for the command's own view, for a scheduled job or a script (see [yd usage](https://github.com/yellowdog/yellowdog-cli/blob/main/docs/commands.md#yd-usage)).
 
 
 ## The Command Output

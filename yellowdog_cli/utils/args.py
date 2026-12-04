@@ -539,6 +539,21 @@ class CLIParser:
 
     @property
     @allow_missing_attribute
+    def usage_pdf(self) -> str | None:
+        return self.args.usage_pdf
+
+    @property
+    @allow_missing_attribute
+    def usage_pdf_landscape(self) -> bool | None:
+        return self.args.usage_pdf_landscape
+
+    @property
+    @allow_missing_attribute
+    def usage_explorer(self) -> bool | None:
+        return self.args.usage_explorer
+
+    @property
+    @allow_missing_attribute
     def usage_cost(self) -> bool | None:
         return self.args.usage_cost
 
@@ -907,6 +922,15 @@ class CLIParser:
     @allow_missing_attribute
     def auto_cr(self) -> bool:
         return self.args.auto_follow_compute_requirements
+
+    @property
+    @allow_missing_attribute
+    def compute_requirements_of_pools(self) -> bool:
+        """
+        yd-follow's '--compute-requirements': each Worker Pool followed by its
+        Compute Requirement in its place.
+        """
+        return self.args.follow_compute_requirements
 
     # -----------------------------------------------------------------------
     # yd-resize / yd-compute-reprovision

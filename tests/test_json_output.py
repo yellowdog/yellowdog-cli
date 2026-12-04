@@ -2768,6 +2768,36 @@ class TestFollow:
             yd_follow.main()
         assert exit_info.value.code == 0
 
+    @pytest.mark.parametrize("given", [False, True])
+    def test_compute_requirements_follows_each_pools_in_its_place(
+        self, monkeypatch, given
+    ):
+        from yellowdog_cli.utils.args import CLIParser
+
+        pool = "ydid:wrkrpool:000000:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        compute = "ydid:compreq:000000:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        argv = ["--nf", *(["--compute-requirements"] if given else []), pool]
+        args = CLIParser(command="yd-follow", argv=argv)
+        monkeypatch.setattr(wrapper_module, "ARGS_PARSER", args)
+        output_settings.configure_output(args)
+        monkeypatch.setattr(wrapper_module, "CLIENT", MagicMock())
+        monkeypatch.setattr(
+            yd_follow,
+            "compute_requirements_of_worker_pools",
+            lambda _ctx, ids: [compute for _ in ids],
+        )
+        followed: list[list[str]] = []
+        monkeypatch.setattr(
+            yd_follow,
+            "follow_ids",
+            lambda _ctx, ids, auto_cr=False: followed.append(ids) or ids,
+        )
+        monkeypatch.setattr(yd_follow, "follow_exit_code", lambda: 0)
+        with pytest.raises(SystemExit) as exit_info:
+            yd_follow.main()
+        assert exit_info.value.code == 0
+        assert followed == [[compute] if given else [pool]]
+
     def test_only_yd_follow_streams_events_as_json(self):
         from yellowdog_cli.utils.args import CLIParser
 

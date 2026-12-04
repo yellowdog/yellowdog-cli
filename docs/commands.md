@@ -724,7 +724,7 @@ When `--quiet` (`-q`) is used, only the YDID of the provisioned Worker Pool is p
 
 How many Worker Pools are provisioned, and what is reported:
 
-- **A Worker Pool defined in the configuration** whose `maxNodes` exceeds `computeRequirementBatchSize` is provisioned as several Worker Pools. If one of them fails, those already provisioned are listed, since they are still running, and `--report` reports on the first of them alone, saying so.
+- **A Worker Pool defined in the configuration** whose `maxNodes` exceeds `computeRequirementBatchSize` is provisioned as several Worker Pools. If one of them fails, those already provisioned are listed, since they are still running, and `--report` reports on the first of them alone, saying so. With `--follow`, those already provisioned are followed after the failure is reported (with their Compute Requirements under `-a`), and the command then exits with the failure's code, Ctrl-C included; a failure of credentials or connection, which following would meet again, is not followed.
 - **A Worker Pool specification** is always provisioned as a single Worker Pool, with a warning if its `maxNodes` exceeds the batch size. Its `maintainInstanceCount` is set to `false`, as a Worker Pool requires.
 - **User Data merged in from the configuration** is reported by its source and size, never printed.
 
@@ -838,7 +838,7 @@ yd computerequirement instantiate [options] [<compute-requirement-specification-
 
 This command uses the data from the `workerPool` configuration section (or, synonymously, the `computeRequirement` section), but only uses the `name`, `templateId`, `targetInstanceCount`, `instanceTags`, `userData` (or `userDataFile`/`userDataFiles`), `requirementTag`, `imagesId`, `maintainInstanceCount`, `autoShutdownTimeout`, `computeRequirementBatchSize`, `workerPoolData` and `computeRequirementData` properties.
 
-- **Batches.** A Compute Requirement defined in the configuration whose `targetInstanceCount` exceeds `computeRequirementBatchSize` is split across several Compute Requirements. If one of them fails, those already provisioned are listed, since they are still running, and `--report` reports on the first of them alone, saying so.
+- **Batches.** A Compute Requirement defined in the configuration whose `targetInstanceCount` exceeds `computeRequirementBatchSize` is split across several Compute Requirements. If one of them fails, those already provisioned are listed, since they are still running, and `--report` reports on the first of them alone, saying so. With `--follow`, those already provisioned are followed after the failure is reported, and the command then exits with the failure's code, Ctrl-C included; a failure of credentials or connection, which following would meet again, is not followed.
 - **`maintainInstanceCount`**, a Boolean property (default = `false`), is available for use with `yd computerequirement instantiate`.
 - **`autoShutdownTimeout`** is available too: the time in minutes after which the Compute Requirement will be terminated (`0` for never). It is inherited by a JSON specification as `autoShutdown`, with the timeout as an ISO 8601 duration such as `"PT2H"`.
 - **Changing the auto shutdown.** The auto shutdown can be changed later with [`yd computerequirement autoshutdown`](#yd-computerequirement-autoshutdown).
@@ -2235,12 +2235,20 @@ Note that the exit code reflects only whether the event streams could be followe
 Key options:
 - `--progress` — display a live progress bar for Work Requirement IDs (ignored for Worker Pool and Compute Requirement IDs)
 - `--auto-follow-compute-requirements`/`-a` — automatically follow the associated Compute Requirements when following Worker Pools
+- `--compute-requirements` — follow each Worker Pool's Compute Requirement in place of the pool, so that a pool's events and its Compute Requirement's can be followed by separate commands; it takes Worker Pool IDs alone (and names, under `yd workerpool follow`), and is refused with `-a` (exit 2). A Configured Worker Pool, which has no Compute Requirement, is reported as a failure to follow
 - `--json` — print each event as a JSON document as it arrives, refused with `--progress` (see [Machine-readable Output and Exit Codes](json-output.md))
 
 ```shell
 yd follow ydid:workreq:D9C548:37d3c0cd-2651-4779-be17-89a8601b03b8 \
           ydid:wrkrpool:D9C548:c22f0d9a-4a99-460d-ae42-15653ba264c3 \
           ydid:compreq:D9C548:98879b5a-9192-4a56-ad25-fc1330e49185
+```
+
+To follow a Worker Pool and its Compute Requirement in two terminals, each showing one stream:
+
+```shell
+yd workerpool follow my-pool
+yd workerpool follow --compute-requirements my-pool
 ```
 
 ## yd wait
@@ -2362,6 +2370,9 @@ Key options:
 - `--reverse` — invert the whole order `--sort` gives
 - `--top <n>` — show the first `<n>` groups in the order `--sort` gives, the most total time first if not given, and the rest summed in one row, the line beneath the table saying how many are shown of them all (`5 of 872 rows`)
 - `--csv` — print the table's rows as CSV, with the hours as decimal hours and every status counted; not with `--json`
+- `--pdf <file>` — write the report as a PDF file, as Commander's Usage Explorer saves it, rather than print the table (see **PDF report** below); it needs the `commander` extra
+- `--pdf-landscape` — lay the PDF's pages out landscape rather than portrait; only with `--pdf`
+- `--explorer` — open Commander's Usage Explorer on the view the command line describes, fetched at once, rather than print the table (see **Opening the Usage Explorer** below); it needs the `commander` extra
 - `--json`/`-J` — print one JSON document holding the window, the account's name and the Platform's URL, when the report was fetched, whether it was reused from an earlier run (`reused`) and where it is kept, each group's Instance count, its time in every status, in hours and in exact seconds, and its `share` of the total, and `total`, every group summed:
 
 ```json
@@ -2412,6 +2423,12 @@ yd usage --by namespace,cr --csv > usage.csv
 
 # All usage in every namespace, one row, with its cost
 yd usage --by none --cost
+
+# Last month's cost by namespace, as a PDF report to share
+yd usage --from 2026-10-01 --until 2026-11-01 --cost --pdf usage-october.pdf
+
+# The same view in the Usage Explorer, to drill into
+yd usage --from 2026-10-01 --until 2026-11-01 --cost --explorer
 ```
 
 A date with no time, such as `2026-10-01`, is midnight in your local time zone; the summary line shows the window in UTC. To give a date in another time zone, add it: `--from '2026-10-01 UTC'` is midnight UTC wherever the command runs, and an offset (`'2026-10-01 09:00 +02:00'`) or an abbreviation (`EST`) works too, though a name such as `Europe/Paris` does not.
@@ -2483,6 +2500,31 @@ yd usage --status running --by cr
 - **The table shows what the Usage Explorer shows** for the same command line: the same columns in the same order, a **Total** row at the foot, and the row count beneath. The explorer's command line carries `--columns` when it shows other columns than these. `--csv` has the same columns, and no Total row, so that a spreadsheet can sum it. Warnings, and the instance types `--cost` had no price for, go to standard error.
 
 **Sources.** The report names an Instance's Compute Source by its name alone, without its template or the template's namespace, which need not be the Compute Requirement's. Sources of the same name in different templates are therefore one row under `--by source` and are matched together by `--where source=`; add `namespace` or `requirement` to `--by` to tell them apart by where they were used.
+
+**PDF report.** `--pdf usage.pdf` writes the report as Commander's Usage Explorer saves it: the headline figures (Instances, running time, total time and, with `--cost`, the estimated cost), the window, totals, filters and sort, then the table the command would show, with its Total row and any warnings beneath. The table is not printed: the command says which file it wrote, after any warnings.
+
+```shell
+yd usage --by namespace,cr --cost --top 20 --pdf usage.pdf
+```
+
+- **It needs the `commander` extra** (`pip install -U "yellowdog-cli[commander]"`), whose Qt draws the report. Without it, `--pdf` is a usage error (exit code 2), before anything is fetched.
+- **No display is needed**: the report is drawn the same way over SSH, in a scheduled job or in CI.
+- **Pages are A4, or US Letter** where the system's region measures in US units, portrait unless `--pdf-landscape` is given; a long table runs onto further pages.
+- **The table's columns are those it shows**, so `--columns` chooses them, and `--top` sums the rest into one row as the table does.
+- **With `--csv` or `--json`**, that output is printed as usual, and the PDF is written beside it. The `--json` document's `pdfFile` names the file, as an absolute path.
+- **A file that cannot be written** is an error naming it and the reason (exit code 1), a missing or read-only directory found before anything is fetched. On a Linux system with no fonts at all, the command says which packages to install rather than write a report with no text.
+
+**Opening the Usage Explorer.** `--explorer` opens Commander's Usage Explorer on its own, showing the view the rest of the command line describes, so a table seen in the terminal can be drilled into from where it is. The command returns when the window is closed.
+
+```shell
+yd usage --by cr --where namespace==team-render --cost --explorer
+```
+
+- **It needs the `commander` extra**, and is a usage error (exit code 2) without it.
+- **The view carries over:** the window, namespace, `--by`, `--sort` and `--reverse`, `--cost`, `--status`, `--columns` and `--refresh`. Each `--where key==value` becomes a level of the breadcrumb, as drilling into that value makes one, and `--where <first --by key>=*text*` is the explorer's Find, unless that key is also given with `==`.
+- **Any other `--where`** is a usage error, as are `--csv`, `--json`, `--pdf`, `--no-config`, `--key`, `--secret` and `--url`. The explorer runs `yd usage` with the configuration file, which a credential given on the command line would not reach. `--top` is accepted and left to the explorer.
+- **The command line the explorer shows** for a view can be run again with `--explorer` added, to open that view again.
+- **The configuration** is the file the command reads, and `--property` is given to every run; with no file, the explorer asks for one.
 
 The report is a zip of three CSV files (a summary, the Compute Requirements, and one row per Instance), kept as it arrives in a directory of your own (readable only by you) under your cache directory:
 

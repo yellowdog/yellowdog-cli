@@ -1,10 +1,10 @@
 """
-The Usage Explorer's PDF report, laid out: what a report holds
-(ReportContent), the table's type fitted to the page's width (fit_table())
-and the rows, the Total row and the notes planned onto pages (plan_pages()).
-Qt-free: text is measured through a callable (Measure), so the layout is
-tested without a screen; usage_pdf.py measures with Qt and draws the plan.
-All lengths are points.
+The usage PDF report (yd usage --pdf, and the Usage Explorer's Save PDF
+Report…), laid out: what a report holds (ReportContent), the table's type
+fitted to the page's width (fit_table()) and the rows, the Total row and the
+notes planned onto pages (plan_pages()). Qt-free: text is measured through a
+callable (Measure), so the layout is tested without a screen; usage_pdf.py
+measures with Qt and draws the plan. All lengths are points.
 """
 
 import re
@@ -13,15 +13,9 @@ from dataclasses import dataclass
 from datetime import timezone
 from typing import NamedTuple
 
-from yellowdog_cli.commander.elision import elide_middle
-from yellowdog_cli.commander.usage_views import (
-    KEY_VALUE_SEPARATOR,
-    USAGE_STATUSES,
-    Level,
-    heading,
-    window_time,
-)
-from yellowdog_cli.utils.usage_text import report_time
+from yellowdog_cli.utils.command_registry import USAGE_STATUSES
+from yellowdog_cli.utils.elision import elide_middle
+from yellowdog_cli.utils.usage_text import report_time, window_time
 
 # Width in points of a text at a point size, bold or not
 Measure = Callable[[str, float, bool], float]
@@ -697,7 +691,6 @@ def direction_text(figure: bool, most_first: bool) -> str:
 
 def report_content(
     document: dict,
-    levels: tuple[Level, ...],
     headings: list[str],
     key_columns: int,
     rows: list[list[str]],
@@ -706,15 +699,19 @@ def report_content(
     cost: bool,
     notes: list[str],
     sort: str | None = None,
+    within: list[str] | None = None,
+    where: str | None = None,
 ) -> ReportContent:
     """
     The report of a view: 'document' its `yd usage --json` document,
-    'levels' its breadcrumb, 'headings', 'rows' and 'total' its visible
+    'headings', 'rows' and 'total' its visible
     columns as displayed (the first key_columns keys), 'total_by_heading'
     the Total row of every column (None with no groups), which the tiles
     read whether or not their columns are visible, 'cost' whether the view
     has cost, 'notes' the lines printed after the table, and 'sort' how the
-    rows are sorted (sort_text()). Every figure is the table's own text;
+    rows are sorted (sort_text()), 'within' what each level drilled into
+    names (the Within line, DRILL_SEPARATOR between them) and 'where' the
+    rows' filter (the Where line). Every figure is the table's own text;
     nothing about cost when 'cost' is false.
     """
     namespace = document.get("namespace")
@@ -736,15 +733,10 @@ def report_content(
             + (f" · sorted by {sort}" if sort else "")
         ),
     ]
-    if len(levels) > 1:
-        scope_lines.append(
-            f"{WITHIN_LEAD} "
-            + DRILL_SEPARATOR.join(within_text(level) for level in levels[1:])
-        )
-    if levels and levels[-1].match:
-        scope_lines.append(
-            f"{WHERE_LEAD} {heading(levels[-1].by[0])} contains '{levels[-1].match}'"
-        )
+    if within:
+        scope_lines.append(f"{WITHIN_LEAD} {DRILL_SEPARATOR.join(within)}")
+    if where:
+        scope_lines.append(f"{WHERE_LEAD} {where}")
     counted = counted_statuses(document)
     if counted:
         scope_lines.append(f"{COUNTING_LEAD} {_and_joined(counted)} time")
@@ -853,26 +845,6 @@ def _cost_tile(document: dict, by_name: dict[str, str]) -> Tile:
         return Tile("Estimated cost", NOT_ESTIMATED, why)
     value = f"${figure}" if currency == "USD" else f"{figure} {currency}"
     return Tile("Estimated cost", value, f"{currency}, today's list prices")
-
-
-def within_text(level: Level) -> str:
-    """
-    A level as the Within line names it: each key it is filtered on, by its
-    heading, with its values ('Namespace team-render · Pricing spot'), a
-    creator named for its key though its filter is its ID; the description
-    alone where its keys and values do not pair.
-    """
-    keys: list[str] = []
-    for key, _ in level.filters:
-        named = "creator" if key == "creator-id" else key
-        if named not in keys:
-            keys.append(named)
-    values = level.description.split(KEY_VALUE_SEPARATOR)
-    if len(values) != len(keys):
-        return level.description
-    return KEY_VALUE_SEPARATOR.join(
-        f"{heading(key)} {value}" for key, value in zip(keys, values, strict=True)
-    )
 
 
 def counted_statuses(document: dict) -> list[str]:

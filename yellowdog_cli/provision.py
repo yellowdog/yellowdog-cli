@@ -21,7 +21,8 @@ from yellowdog_client.model import (
 from yellowdog_cli.utils.config_types import ConfigWorkerPool
 from yellowdog_cli.utils.context import RunContext
 from yellowdog_cli.utils.entity_names import ET_WORKER_POOLS
-from yellowdog_cli.utils.follow_utils import follow_ids
+from yellowdog_cli.utils.exit_codes import ReportedFailure
+from yellowdog_cli.utils.follow_utils import follow_after_failure, follow_ids
 from yellowdog_cli.utils.lazy import lazy
 from yellowdog_cli.utils.load_config import (
     load_config_worker_pool,
@@ -479,8 +480,7 @@ def create_worker_pool_from_toml(ctx: RunContext, name: str) -> None:
             _provision_batch(
                 ctx, batch_name, batch, user_data, node_workers, worker_pool_ids
             )
-        except Exception:
-            # Re-raised as it is, so that the wrapper's exit code reflects it
+        except Exception as e:
             print_error(
                 f"Unable to provision Worker Pool '{ctx.config.namespace}/{batch_name}'"
             )
@@ -490,6 +490,11 @@ def create_worker_pool_from_toml(ctx: RunContext, name: str) -> None:
                     " provisioned before the failure, and are still running:"
                     f" {', '.join(worker_pool_ids)}"
                 )
+            if follow_after_failure(
+                ctx, worker_pool_ids, e, "Worker Pool", auto_cr=ctx.args.auto_cr
+            ):
+                raise ReportedFailure(e)
+            # Re-raised as it is, so that the wrapper's exit code reflects it
             raise
 
     _print_timeouts()

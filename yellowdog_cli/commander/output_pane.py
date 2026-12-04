@@ -42,7 +42,6 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from yellowdog_cli.commander.elision import elide_middle
 from yellowdog_cli.commander.host import MACOS
 from yellowdog_cli.commander.output_model import (
     COMMANDER_RUN,
@@ -70,6 +69,7 @@ from yellowdog_cli.commander.selection import (
     SelectableRow,
     checked_handles,
 )
+from yellowdog_cli.utils.elision import elide_middle
 from yellowdog_cli.utils.output_style import (
     ERROR_MARKER,
     HIGHLIGHTED_STATES,
@@ -612,11 +612,13 @@ class OutputPane:
         command_line: str,
         user_command_line: str,
         arguments: list[str] | None = None,
+        on_worker_pool: Callable[[str], None] | None = None,
     ) -> OutputRun:
         """
         Register a command about to be started as a run its output can be
         attributed to and filtered by, numbered from 1 in the order started.
-        'arguments' are those it is run with, which say what it follows.
+        'arguments' are those it is run with, which say what it follows;
+        'on_worker_pool' is called with each Worker Pool YDID it prints.
         """
         run = OutputRun(
             len(self._output_runs),
@@ -625,6 +627,7 @@ class OutputPane:
             user_command_line=user_command_line,
             started_at=datetime.now(),
             arguments=tuple(arguments or ()),
+            on_worker_pool=on_worker_pool,
         )
         self._output_runs[run.run_id] = run
         return run

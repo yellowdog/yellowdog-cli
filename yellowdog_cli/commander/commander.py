@@ -67,7 +67,6 @@ from yellowdog_cli.commander.branding import branding_pixmap
 from yellowdog_cli.commander.command_history import CommandHistory
 from yellowdog_cli.commander.compute_panel import ComputePanel
 from yellowdog_cli.commander.config_discovery import ConfigDiscovery
-from yellowdog_cli.commander.elision import elide_path, elide_path_to_fit
 from yellowdog_cli.commander.file_dialogs import FileDialogs
 from yellowdog_cli.commander.help_viewer import HelpDialog
 from yellowdog_cli.commander.host import (
@@ -101,6 +100,7 @@ from yellowdog_cli.commander.window_base import (
     WINDOW_TITLE,
 )
 from yellowdog_cli.commander.work_panel import WorkPanel
+from yellowdog_cli.utils.elision import elide_path, elide_path_to_fit
 from yellowdog_cli.utils.exit_codes import ExitCode
 from yellowdog_cli.utils.noun_registry import typed_command
 from yellowdog_cli.utils.output_style import ERROR_MARKER

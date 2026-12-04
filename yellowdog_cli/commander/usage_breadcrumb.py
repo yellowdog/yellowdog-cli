@@ -20,8 +20,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from yellowdog_cli.commander.elision import elide_middle
 from yellowdog_cli.commander.usage_views import shown_crumbs
+from yellowdog_cli.utils.elision import elide_middle
 
 # The longest a crumb is shown, longer ones shortened in the middle, and
 # the fewest characters of the level shown it keeps when room is short

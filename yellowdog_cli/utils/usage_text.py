@@ -6,7 +6,11 @@ the command's own modules.
 """
 
 import re
-from datetime import datetime
+from datetime import datetime, timezone
+
+# How a fixed time is written in --from and --until: UTC, to the minute, as
+# the report line and Kept Reports show it, which yd usage reads back
+WINDOW_TIME_FORMAT = "%Y-%m-%d %H:%M UTC"
 
 _SECONDS_PER_MINUTE = 60
 
@@ -147,3 +151,19 @@ def default_columns(
         + (["cost"] if cost else [])
         + ["share"]
     )
+
+
+def window_time(iso: str) -> str:
+    """
+    A report's time ('2026-11-19T10:57:30.559218Z') as --from and --until
+    are written ('2026-11-19 10:57 UTC'), or as it is if it cannot be read.
+    The seconds dropped are well within the window a kept report is reused
+    for.
+    """
+    try:
+        moment = report_time(str(iso))
+    except ValueError:
+        return str(iso)
+    if moment.tzinfo is None:
+        return str(iso)
+    return moment.astimezone(timezone.utc).strftime(WINDOW_TIME_FORMAT)

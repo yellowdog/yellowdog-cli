@@ -3,6 +3,7 @@ Running commands for YellowDogApp (see commander.py).
 """
 
 import re
+from collections.abc import Callable
 from functools import partial as functools_partial
 from json import loads
 from os.path import exists, join
@@ -252,12 +253,15 @@ class CommandRunning(WindowBase):
         yd_command: bool = True,
         accept_stdin: bool = False,
         log_args: list[str] | None = None,
+        on_worker_pool: Callable[[str], None] | None = None,
     ):
         """
         Run a command in a subprocess, with adaptations for 'yd-'
         commands. 'log_args' replaces 'args' in the echoed command line only —
         used to collapse a long list of YDIDs to a count — and is built the
         same way, so the config-source prefix still appears in the echo.
+        'on_worker_pool' is called with each Worker Pool YDID the command
+        prints, the first time it does (see OutputRun.note_output()).
 
         Nothing is started once the window is closing: shutdown() has stopped
         the children, and an action whose listing the close cut short would
@@ -279,6 +283,7 @@ class CommandRunning(WindowBase):
             command_line_text(command, display_args),
             command_line_text(command, raw_args if log_args is None else log_args),
             arguments=args,
+            on_worker_pool=on_worker_pool,
         )
         self._output.attach(process, run)
         self._processes.append(process)

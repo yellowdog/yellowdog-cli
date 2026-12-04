@@ -191,20 +191,41 @@ class ComputePanel(WindowDialogs):
             dialog.deleteLater()
 
     def _create_worker_pool_action(self):
+        """
+        Provision a Worker Pool. With Follow Progress, the provision follows
+        the pool ('-f'), as a submit follows its Work Requirement, and each
+        pool it prints (one per batch) has its Compute Requirement followed by
+        a 'yd follow --compute-requirements' of its own, so that the output
+        can be filtered to either stream.
+        """
         if not self._properties_are_usable():
             return
         if self._wp_file is None:
             args = []
         else:
             args = ["-p", self._wp_file]
-        if self.follow_worker_pool.isChecked():
-            args += ["-af"]
+        follow = self.follow_worker_pool.isChecked()
+        if follow:
+            args += ["-f"]
         elif self.dry_run_worker_pool.isChecked():
             args += ["-D"]
         extra_options = self._split_field(self.wp_provision_options, "Extra Options")
         if extra_options is None:
             return
-        self._run_command_in_subprocess("yd workerpool provision", args + extra_options)
+        self._run_command_in_subprocess(
+            "yd workerpool provision",
+            args + extra_options,
+            on_worker_pool=self._follow_compute_requirement_of if follow else None,
+        )
+
+    def _follow_compute_requirement_of(self, worker_pool_id: str) -> None:
+        """
+        Follow a provisioned Worker Pool's Compute Requirement, in a process
+        apart from the provision that follows the pool.
+        """
+        self._run_command_in_subprocess(
+            "yd follow", ["--compute-requirements", worker_pool_id]
+        )
 
     def _resize_worker_pool_action(self):
         """
