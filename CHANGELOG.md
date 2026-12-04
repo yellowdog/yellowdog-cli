@@ -4,10 +4,17 @@ The user-visible changes in each release of the YellowDog CLI, the newest first.
 
 ## Unreleased
 
+### Upgrading
+
+These changes alter what an existing script or configuration will see:
+
+- **`yd workerpool provision --follow` and `yd computerequirement instantiate --follow` follow what was provisioned when a later batch fails**, and exit with the failure's code only once that has ended, where they exited at once (a credentials or connection failure still exits at once). A script that relied on the early exit, to clean up or retry, can drop `--follow` and follow separately (`yd follow`), or stop the command when it reports the failure.
+
+### Other changes
+
 - `yd usage --pdf <file>` writes the usage report as a PDF, as the Usage Explorer's **Save PDF Report…** does, in place of the table (beside `--csv` or `--json`), for scripts and scheduled jobs; `--pdf-landscape` lays it out landscape. It needs the `commander` extra (a usage error, exit code 2, without it) and no display. Under `--json`, `pdfFile` names the file.
 - `yd usage --explorer` opens Commander's Usage Explorer on the view the rest of the command line describes, fetched at once: the window, namespace, `--by`, sort, cost, statuses and columns, each `--where key==value` a level of the breadcrumb and `--where <first --by key>=*text*` its Find. It needs the `commander` extra; any other `--where`, and `--csv`, `--json`, `--pdf`, `--no-config` and the credential options, are usage errors (exit code 2) with it.
 - `yd follow --compute-requirements` (and `yd workerpool follow --compute-requirements`) follows each Worker Pool's Compute Requirement in place of the pool, so a pool and its Compute Requirement can be followed by separate commands. It takes Worker Pools alone and is refused with `-a` (exit code 2); a Configured Worker Pool, having no Compute Requirement, is a failure to follow (exit code 1).
-- `yd workerpool provision --follow` and `yd computerequirement instantiate --follow`: when a batch fails after others were provisioned, the Worker Pools or Compute Requirements provisioned are followed, and the command then exits with the failure's code (not for a credentials or connection failure). Commander's Provision with Follow Progress follows them too.
 - Commander: **Provision Worker Pool** with **Follow Progress** follows each new Worker Pool's Compute Requirement in a `yd follow --compute-requirements` process of its own, the provision following the pool, so the output can be filtered to either stream.
 - Commander's Usage Explorer: **Fetch Report** stands out as the window's default button, in the accent colour, and Return presses it.
 
