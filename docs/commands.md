@@ -2235,12 +2235,20 @@ Note that the exit code reflects only whether the event streams could be followe
 Key options:
 - `--progress` — display a live progress bar for Work Requirement IDs (ignored for Worker Pool and Compute Requirement IDs)
 - `--auto-follow-compute-requirements`/`-a` — automatically follow the associated Compute Requirements when following Worker Pools
+- `--compute-requirements` — follow each Worker Pool's Compute Requirement in place of the pool, so that a pool's events and its Compute Requirement's can be followed by separate commands; it takes Worker Pool IDs alone (and names, under `yd workerpool follow`), and is refused with `-a` (exit 2). A Configured Worker Pool, which has no Compute Requirement, is reported as a failure to follow
 - `--json` — print each event as a JSON document as it arrives, refused with `--progress` (see [Machine-readable Output and Exit Codes](json-output.md))
 
 ```shell
 yd follow ydid:workreq:D9C548:37d3c0cd-2651-4779-be17-89a8601b03b8 \
           ydid:wrkrpool:D9C548:c22f0d9a-4a99-460d-ae42-15653ba264c3 \
           ydid:compreq:D9C548:98879b5a-9192-4a56-ad25-fc1330e49185
+```
+
+To follow a Worker Pool and its Compute Requirement in two terminals, each showing one stream:
+
+```shell
+yd workerpool follow my-pool
+yd workerpool follow --compute-requirements my-pool
 ```
 
 ## yd wait

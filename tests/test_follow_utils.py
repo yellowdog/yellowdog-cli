@@ -831,6 +831,107 @@ class TestCommandLine:
         )
 
 
+POOL_A = "ydid:wrkrpool:000000:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+POOL_B = "ydid:wrkrpool:000000:bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+CR_A = "ydid:compreq:000000:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+CR_B = "ydid:compreq:000000:bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+
+
+class TestComputeRequirementsOption:
+    """
+    'yd follow --compute-requirements': each Worker Pool given is followed by
+    its Compute Requirement instead, so the pools' and their Compute
+    Requirements' events can be followed by separate processes.
+    """
+
+    @pytest.mark.parametrize(
+        "argv, message",
+        [
+            (
+                ["--compute-requirements", WR],
+                "--compute-requirements takes Worker Pool IDs: '" + WR + "' is not one",
+            ),
+            (
+                ["--compute-requirements", CR_A],
+                "--compute-requirements takes Worker Pool IDs",
+            ),
+            (
+                ["--compute-requirements", "-a", POOL_A],
+                "--compute-requirements cannot be combined with"
+                " --auto-follow-compute-requirements",
+            ),
+        ],
+    )
+    def test_refused_as_parsed(self, argv, message, capsys):
+        from yellowdog_cli.utils.args import CLIParser
+
+        with pytest.raises(SystemExit) as raised:
+            CLIParser(command="yd-follow", argv=argv)
+        assert raised.value.code == 2
+        assert message in capsys.readouterr().err
+
+    def test_worker_pool_ids_are_accepted(self):
+        from yellowdog_cli.utils.args import CLIParser
+
+        parser = CLIParser(
+            command="yd-follow", argv=["--compute-requirements", POOL_A, POOL_B]
+        )
+        assert parser.compute_requirements_of_pools is True
+
+    def test_off_by_default(self):
+        from yellowdog_cli.utils.args import CLIParser
+
+        parser = CLIParser(command="yd-follow", argv=[POOL_A])
+        assert parser.compute_requirements_of_pools is False
+
+    def test_each_pool_becomes_its_compute_requirement_in_order(self, monkeypatch):
+        crs = {POOL_A: CR_A, POOL_B: CR_B}
+        infos: list[str] = []
+        monkeypatch.setattr(
+            fu, "print_info", lambda message, **_k: infos.append(message)
+        )
+        monkeypatch.setattr(
+            fu,
+            "_compute_requirement_of_worker_pool",
+            lambda _ctx, ydid, required=False: crs[ydid],
+        )
+        assert fu.compute_requirements_of_worker_pools(
+            _ctx(), [POOL_B, POOL_A, POOL_B]
+        ) == [CR_B, CR_A]
+        assert any(POOL_B in info and CR_B in info for info in infos)
+        assert fu.follow_exit_code() == ExitCode.SUCCESS
+
+    def test_a_configured_pool_is_a_failure_and_left_out(self, monkeypatch):
+        from yellowdog_client.model import ConfiguredWorkerPool, ProvisionedWorkerPool
+
+        provisioned = object.__new__(ProvisionedWorkerPool)
+        provisioned.computeRequirementId = CR_A
+        configured = object.__new__(ConfiguredWorkerPool)
+        client = MagicMock()
+        client.worker_pool_client.get_worker_pool_by_id.side_effect = lambda ydid: (
+            provisioned if ydid == POOL_A else configured
+        )
+        monkeypatch.setattr(wrapper_module, "CLIENT", client)
+        errors: list[str] = []
+        monkeypatch.setattr(
+            fu, "print_error", lambda message, **_k: errors.append(message)
+        )
+        monkeypatch.setattr(fu, "print_info", lambda *a, **k: None)
+        assert fu.compute_requirements_of_worker_pools(_ctx(), [POOL_A, POOL_B]) == [
+            CR_A
+        ]
+        assert any(POOL_B in e and "Configured Worker Pool" in e for e in errors)
+        assert fu.follow_exit_code() == ExitCode.FAILURE
+
+    def test_a_pool_not_found_is_recorded_and_left_out(self, monkeypatch):
+        client = MagicMock()
+        client.worker_pool_client.get_worker_pool_by_id.side_effect = _http_404()
+        monkeypatch.setattr(wrapper_module, "CLIENT", client)
+        monkeypatch.setattr(fu, "print_error", lambda *a, **k: None)
+        assert fu.compute_requirements_of_worker_pools(_ctx(), [POOL_A]) == []
+        assert fu.follow_exit_code() == ExitCode.NOT_FOUND
+
+
 class TestStreamFailures:
     """
     follow_events()'s other ways out of a stream: a quiet one's read timeout

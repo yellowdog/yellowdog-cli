@@ -3272,6 +3272,19 @@
       "choices": null,
       "const": true,
       "default": false,
+      "dest": "follow_compute_requirements",
+      "kind": "_StoreTrueAction",
+      "nargs": 0,
+      "option_strings": [
+        "--compute-requirements"
+      ],
+      "required": false,
+      "type": null
+    },
+    {
+      "choices": null,
+      "const": true,
+      "default": false,
       "dest": "json",
       "kind": "_StoreTrueAction",
       "nargs": 0,
@@ -20743,6 +20756,19 @@
       "choices": null,
       "const": true,
       "default": false,
+      "dest": "follow_compute_requirements",
+      "kind": "_StoreTrueAction",
+      "nargs": 0,
+      "option_strings": [
+        "--compute-requirements"
+      ],
+      "required": false,
+      "type": null
+    },
+    {
+      "choices": null,
+      "const": true,
+      "default": false,
       "dest": "json",
       "kind": "_StoreTrueAction",
       "nargs": 0,
@@ -24472,6 +24498,19 @@
       "option_strings": [
         "--auto-follow-compute-requirements",
         "-a"
+      ],
+      "required": false,
+      "type": null
+    },
+    {
+      "choices": null,
+      "const": true,
+      "default": false,
+      "dest": "follow_compute_requirements",
+      "kind": "_StoreTrueAction",
+      "nargs": 0,
+      "option_strings": [
+        "--compute-requirements"
       ],
       "required": false,
       "type": null
@@ -33690,6 +33729,19 @@
       "option_strings": [
         "--auto-follow-compute-requirements",
         "-a"
+      ],
+      "required": false,
+      "type": null
+    },
+    {
+      "choices": null,
+      "const": true,
+      "default": false,
+      "dest": "follow_compute_requirements",
+      "kind": "_StoreTrueAction",
+      "nargs": 0,
+      "option_strings": [
+        "--compute-requirements"
       ],
       "required": false,
       "type": null

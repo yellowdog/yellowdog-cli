@@ -923,6 +923,15 @@ class CLIParser:
     def auto_cr(self) -> bool:
         return self.args.auto_follow_compute_requirements
 
+    @property
+    @allow_missing_attribute
+    def compute_requirements_of_pools(self) -> bool:
+        """
+        yd-follow's '--compute-requirements': each Worker Pool followed by its
+        Compute Requirement in its place.
+        """
+        return self.args.follow_compute_requirements
+
     # -----------------------------------------------------------------------
     # yd-resize / yd-compute-reprovision
     # -----------------------------------------------------------------------

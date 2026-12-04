@@ -542,12 +542,37 @@ def _wait_for_streams(threads: list[Thread], timeout: float | None) -> None:
         sleep(0.1)
 
 
+def compute_requirements_of_worker_pools(
+    ctx: RunContext, worker_pool_ids: list[str]
+) -> list[str]:
+    """
+    The Compute Requirements of the Worker Pools, in the order given, each
+    once, to follow in the pools' place ('yd follow --compute-requirements').
+    A pool that cannot be fetched, or a Configured one, which has none, is a
+    failure to follow, reported, recorded and left out.
+    """
+    compute_requirement_ids: list[str] = []
+    for worker_pool_id in dict.fromkeys(worker_pool_ids):
+        cr_ydid = _compute_requirement_of_worker_pool(
+            ctx, worker_pool_id, required=True
+        )
+        if cr_ydid is None or cr_ydid in compute_requirement_ids:
+            continue
+        print_info(
+            f"Following Compute Requirement '{cr_ydid}' of Worker Pool"
+            f" '{worker_pool_id}'"
+        )
+        compute_requirement_ids.append(cr_ydid)
+    return compute_requirement_ids
+
+
 def _compute_requirement_of_worker_pool(
-    ctx: RunContext, worker_pool_id: str
+    ctx: RunContext, worker_pool_id: str, required: bool = False
 ) -> str | None:
     """
     The Compute Requirement of a Provisioned Worker Pool, to follow with it;
-    None for a Configured one, which has none. A pool that cannot be fetched
+    None for a Configured one, which has none, which with 'required' is a
+    failure to follow, reported and recorded. A pool that cannot be fetched
     is a failure to follow, recorded as one.
     """
     try:
@@ -563,6 +588,12 @@ def _compute_requirement_of_worker_pool(
         return None
     if isinstance(worker_pool, ProvisionedWorkerPool):
         return worker_pool.computeRequirementId
+    if required:
+        print_error(
+            f"Worker Pool '{worker_pool_id}' is a Configured Worker Pool, which"
+            " has no Compute Requirement to follow"
+        )
+        _record_follow_failure(ExitCode.FAILURE, worker_pool_id)
     return None
 
 

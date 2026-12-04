@@ -352,7 +352,11 @@ def _show(
 def _follow(
     noun_plural: str, ydid_type: YDIDType, described: str, keep: tuple[str, ...] = ()
 ) -> Verb:
-    specific = ("--progress", "--auto-follow-compute-requirements")
+    specific = (
+        "--progress",
+        "--auto-follow-compute-requirements",
+        "--compute-requirements",
+    )
     return Verb(
         "follow",
         "yd-follow",
@@ -711,7 +715,10 @@ NOUNS: tuple[Noun, ...] = (
                 "Worker Pools",
                 YDIDType.WORKER_POOL,
                 _WP_DESCRIBED,
-                keep=("--auto-follow-compute-requirements",),
+                keep=(
+                    "--auto-follow-compute-requirements",
+                    "--compute-requirements",
+                ),
             ),
             _wait("Worker Pools", YDIDType.WORKER_POOL, _WP_DESCRIBED),
         ),

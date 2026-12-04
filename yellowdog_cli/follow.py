@@ -7,7 +7,11 @@ A script to follow event streams.
 import sys
 
 from yellowdog_cli.utils.context import RunContext
-from yellowdog_cli.utils.follow_utils import follow_exit_code, follow_ids
+from yellowdog_cli.utils.follow_utils import (
+    compute_requirements_of_worker_pools,
+    follow_exit_code,
+    follow_ids,
+)
 from yellowdog_cli.utils.named_targets import resolve_targets
 from yellowdog_cli.utils.results import results_are_streamed
 from yellowdog_cli.utils.wrapper import main_wrapper
@@ -29,6 +33,10 @@ def main(ctx: RunContext):
     if not targets:
         # Every pattern's matches have finished, as it has said
         return
+    if ctx.args.compute_requirements_of_pools:
+        # Each Worker Pool's Compute Requirement in its place; a pool that has
+        # none has been reported, and is left to the exit code below
+        targets = compute_requirements_of_worker_pools(ctx, targets)
     follow_ids(ctx, targets, ctx.args.auto_cr)
 
     # If any stream could not be followed (entity not found, credentials

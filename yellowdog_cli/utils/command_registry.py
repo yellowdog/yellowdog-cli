@@ -1424,6 +1424,16 @@ AUTO_FOLLOW_COMPUTE_REQUIREMENTS = option(
         " following Worker Pools"
     ),
 )
+FOLLOW_COMPUTE_REQUIREMENTS = option(
+    "--compute-requirements",
+    dest="follow_compute_requirements",
+    action="store_true",
+    required=False,
+    help=(
+        "follow the Compute Requirement of each Worker Pool given, in place"
+        " of the Worker Pool"
+    ),
+)
 SHOW_SECRETS = option(
     "--show-secrets",
     action="store_true",
@@ -2871,6 +2881,32 @@ def check_follow_ids(args: Namespace, parser: ArgumentParser) -> None:
             )
 
 
+def check_follow_compute_requirements(args: Namespace, parser: ArgumentParser) -> None:
+    """
+    yd-follow's '--compute-requirements' follows each Worker Pool's Compute
+    Requirement in its place, so it takes Worker Pools alone (by ID, or by
+    name under 'yd workerpool follow'), and is not '-a', which follows both.
+    """
+    if not getattr(args, "follow_compute_requirements", False):
+        return
+    if getattr(args, "auto_follow_compute_requirements", False):
+        parser.error(
+            "--compute-requirements cannot be combined with"
+            " --auto-follow-compute-requirements"
+        )
+    from yellowdog_cli.utils.ydid_utils import YDIDType, get_ydid_type
+
+    named = named_target_type(args)
+    for ydid in args.yellowdog_ids:
+        ydid_type = get_ydid_type(ydid)
+        if ydid_type is None and named == YDIDType.WORKER_POOL:
+            continue  # A Worker Pool's name, looked up as it runs
+        if ydid_type != YDIDType.WORKER_POOL:
+            parser.error(
+                f"--compute-requirements takes Worker Pool IDs: '{ydid}' is not one"
+            )
+
+
 COMMANDS["yd-follow"] = Command(
     name="yd-follow",
     purpose="following event streams",
@@ -2882,6 +2918,7 @@ COMMANDS["yd-follow"] = Command(
         YELLOWDOG_IDS.variant(nargs="+"),
         PROGRESS,
         AUTO_FOLLOW_COMPUTE_REQUIREMENTS,
+        FOLLOW_COMPUTE_REQUIREMENTS,
         ACTIONS_JSON.variant(
             help=(
                 "print each event as a JSON document as it arrives"
@@ -2889,7 +2926,11 @@ COMMANDS["yd-follow"] = Command(
             )
         ),
     ),
-    validators=(check_follow_json_excludes_progress, check_follow_ids),
+    validators=(
+        check_follow_json_excludes_progress,
+        check_follow_ids,
+        check_follow_compute_requirements,
+    ),
     tool=ToolKind.ACTING,
     tool_description=(
         "Collect the events of Work Requirements, Worker Pools or Compute"
