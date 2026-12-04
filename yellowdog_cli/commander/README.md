@@ -371,7 +371,7 @@ To provision a Worker Pool, choose its definition with **Select Worker Pool JSON
 - **Provision Worker Pool** — runs `yd workerpool provision`. If a Worker Pool definition has been chosen with **Select Worker Pool JSON**, it is used; otherwise the definition from the configuration file is used.
 - **Resize…** — runs `yd workerpool resize` on a Worker Pool you choose, setting its number of nodes (see [Resizing a Worker Pool](#resizing-a-worker-pool)).
 - **Dry Run** — when ticked, validates and prints the specification without provisioning.
-- **Follow Progress** — when ticked, follows the Worker Pool's progress after provisioning.
+- **Follow Progress** — when ticked, follows the Worker Pool's progress after provisioning. The provisioning command follows the Worker Pool, and its Compute Requirement is followed by a `yd follow --compute-requirements` of its own, so you can [filter the output](#filtering-by-process) to either. A pool provisioned in batches is several Worker Pools, each with its Compute Requirement followed this way.
 - **Select Worker Pool JSON** — pick a Worker Pool definition file (`.json` or `.jsonnet`) to provision. As with the Work Requirement button, the label becomes `Worker Pool: <filename>` while a file is selected.
 - **Extra Options** — free-text command-line options appended to the `yd workerpool provision` command, split as described in [Quoting](#quoting).
 - **Shutdown Worker Pools** — shuts down all matching Worker Pools.

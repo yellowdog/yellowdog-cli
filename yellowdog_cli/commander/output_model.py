@@ -7,6 +7,7 @@ is the view of it.
 
 import re
 from codecs import getincrementaldecoder
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -85,16 +86,25 @@ class OutputRun:
     # The Work Requirement YDIDs it has printed: the one a 'yd workrequirement
     # submit' created
     work_requirements_printed: set[str] = field(default_factory=set)
+    # Called with each Worker Pool YDID it prints, the first time: a
+    # Provision with Follow Progress follows each new pool's Compute
+    # Requirement in a process of its own
+    on_worker_pool: Callable[[str], None] | None = None
+    worker_pools_printed: set[str] = field(default_factory=set)
 
     def note_output(self, text: str) -> None:
         """
-        Note the Work Requirement YDIDs in a piece of the run's output.
+        Note the Work Requirement and Worker Pool YDIDs in a piece of the run's
+        output, reporting each new Worker Pool to 'on_worker_pool'.
         """
-        self.work_requirements_printed.update(
-            ydid
-            for ydid in YDID_HIGHLIGHT_RE.findall(text)
-            if get_ydid_type(ydid) == YDIDType.WORK_REQUIREMENT
-        )
+        for ydid in YDID_HIGHLIGHT_RE.findall(text):
+            match get_ydid_type(ydid):
+                case YDIDType.WORK_REQUIREMENT:
+                    self.work_requirements_printed.add(ydid)
+                case YDIDType.WORKER_POOL if ydid not in self.worker_pools_printed:
+                    self.worker_pools_printed.add(ydid)
+                    if self.on_worker_pool is not None:
+                        self.on_worker_pool(ydid)
 
     @property
     def is_follow_command(self) -> bool:

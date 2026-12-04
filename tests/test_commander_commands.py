@@ -268,10 +268,64 @@ def test_a_file_show_cannot_read_is_reported_not_raised(
 # --- Provision Worker Pool ---------------------------------------------------
 
 
+POOL_ID = "ydid:wrkrpool:000000:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+
+
+@pytest.fixture
+def provisioned(window, monkeypatch):
+    """
+    Capture (command, args, on_worker_pool) that an action would run.
+    """
+    calls: list[tuple] = []
+    monkeypatch.setattr(
+        window,
+        "_run_command_in_subprocess",
+        lambda command, args, on_worker_pool=None, **kwargs: calls.append(
+            (command, args, on_worker_pool)
+        ),
+    )
+    return calls
+
+
 def test_provision_default_follows(window, captured):
-    # Panel 3's "Follow Progress" is checked by default (set in __init__).
+    # Panel 3's "Follow Progress" is checked by default (set in __init__); the
+    # provision follows the pool, and its Compute Requirement is followed by
+    # a process of its own
     window._create_worker_pool_action()
-    assert captured == [("yd workerpool provision", ["-af"])]
+    assert captured == [("yd workerpool provision", ["-f"])]
+
+
+def test_provision_follows_each_pools_compute_requirement_apart(window, provisioned):
+    window._create_worker_pool_action()
+    [(command, args, on_worker_pool)] = provisioned
+    assert (command, args) == ("yd workerpool provision", ["-f"])
+    assert on_worker_pool is not None
+    on_worker_pool(POOL_ID)
+    assert provisioned[1][:2] == ("yd follow", ["--compute-requirements", POOL_ID])
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_provision_unfollowed_follows_no_compute_requirement(
+    window, provisioned, dry_run
+):
+    window.follow_worker_pool.setChecked(False)
+    window.dry_run_worker_pool.setChecked(dry_run)
+    window._create_worker_pool_action()
+    assert provisioned[0][2] is None
+
+
+def test_a_run_reports_each_worker_pool_it_prints_once(window):
+    seen: list[str] = []
+    code = f"print('Provisioned {POOL_ID}'); print('event {POOL_ID}')"
+    window._run_command_in_subprocess(
+        sys.executable, ["-c", code], yd_command=False, on_worker_pool=seen.append
+    )
+    process = window._processes[-1]
+    assert process.waitForFinished(10_000)
+    from PyQt6.QtTest import QTest
+
+    QTest.qWait(50)
+    assert seen == [POOL_ID]
 
 
 def test_provision_no_follow(window, captured):
@@ -284,7 +338,7 @@ def test_provision_with_wp_file_and_follow(window, captured):
     window._wp_file = "wp.json"
     window.follow_worker_pool.setChecked(True)
     window._create_worker_pool_action()
-    assert captured == [("yd workerpool provision", ["-p", "wp.json", "-af"])]
+    assert captured == [("yd workerpool provision", ["-p", "wp.json", "-f"])]
 
 
 def test_provision_dry_run(window, captured):
