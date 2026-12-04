@@ -28,6 +28,7 @@ from yellowdog_client.model import AutoShutdown
 
 import yellowdog_cli.instantiate as yd_instantiate
 import yellowdog_cli.provision as yd_provision
+import yellowdog_cli.utils.follow_utils as follow_utils_module
 import yellowdog_cli.utils.interactive as interactive_module
 import yellowdog_cli.utils.printing as printing_module
 import yellowdog_cli.utils.provision_utils as provision_utils_module
@@ -857,107 +858,112 @@ class TestProvisionReporting:
         ) in out + run.err
 
 
-# Three batches of one
+# Three batches of one, for each command: its module, its configuration, the
+# client method provisioning a batch, the ID the first batch gets, and whether
+# it takes '-a'
 _BATCHED = {
-    "template_id": CRT_ID,
-    "target_instance_count": 3,
-    "max_nodes": 3,
-    "compute_requirement_batch_size": 1,
+    "provision": (
+        yd_provision,
+        {
+            "template_id": CRT_ID,
+            "target_instance_count": 3,
+            "max_nodes": 3,
+            "compute_requirement_batch_size": 1,
+        },
+        "worker_pool_client.provision_worker_pool",
+        "ydid:wrkrpool:000000:1",
+        True,
+    ),
+    "instantiate": (
+        yd_instantiate,
+        {
+            "template_id": CRT_ID,
+            "target_instance_count": 3,
+            "compute_requirement_batch_size": 1,
+        },
+        "compute_client.provision_compute_requirement_template",
+        "ydid:compreq:000000:1",
+        False,
+    ),
 }
 
 
+@pytest.mark.parametrize("command", list(_BATCHED))
 class TestFollowingAfterAPartialFailure:
     """
-    With '--follow', the Worker Pools provisioned before a later batch failed
-    are followed, as a whole provision's would be, and the command then exits
-    with the failure's own code; a session failure, which following would
-    meet again, is not followed.
+    With '--follow', what a batched provision created before a later batch
+    failed is followed, as a whole provision's would be, and the command then
+    exits with the failure's own code; a session failure, which following
+    would meet again, is not followed.
     """
 
-    def _client(self, failure):
+    def _run(self, run, command, failure, first_fails=False, **args):
+        module, config, method, first_id, _ = _BATCHED[command]
         client = MagicMock()
-        client.worker_pool_client.provision_worker_pool.side_effect = [
-            MagicMock(id="ydid:wrkrpool:000000:1", name="wp-1"),
-            failure,
-        ]
-        return client
+        effects = [failure] if first_fails else [MagicMock(id=first_id), failure]
+        client_part, _, name = method.rpartition(".")
+        getattr(getattr(client, client_part), name).side_effect = effects
+        return run(module, ConfigWorkerPool(**config), client=client, **args)
 
     def _follow(self, monkeypatch, effect=None):
         followed: list = []
 
-        def follow(_ctx, ids, auto_cr=False):
+        def follow(_ctx, ids, auto_cr=False, **_k):
             followed.append((ids, auto_cr))
             if effect is not None:
                 raise effect
 
-        monkeypatch.setattr(yd_provision, "follow_ids", follow)
+        monkeypatch.setattr(follow_utils_module, "follow_ids", follow)
         return followed
 
+    @staticmethod
+    def _500():
+        return HTTPError("500", response=_response(500))
+
     @pytest.mark.parametrize("auto_cr", [False, True])
-    def test_the_pools_provisioned_are_followed(self, run, monkeypatch, auto_cr):
+    def test_those_provisioned_are_followed(self, run, monkeypatch, command, auto_cr):
+        _, _, _, first_id, takes_auto_cr = _BATCHED[command]
         followed = self._follow(monkeypatch)
         errors: list[str] = []
-        error = yd_provision.print_error
+        error = follow_utils_module.print_error
 
         def print_error(message, *a, **k):
             # Printed, and noted with what had been followed by then
             errors.append(f"{message} after {len(followed)} followed")
             error(message, *a, **k)
 
-        monkeypatch.setattr(yd_provision, "print_error", print_error)
-        run(
-            yd_provision,
-            ConfigWorkerPool(**_BATCHED),
-            client=self._client(HTTPError("500", response=_response(500))),
-            follow=True,
-            auto_cr=auto_cr,
-        )
-        assert followed == [(["ydid:wrkrpool:000000:1"], auto_cr)]
+        monkeypatch.setattr(follow_utils_module, "print_error", print_error)
+        self._run(run, command, self._500(), follow=True, auto_cr=auto_cr)
+        assert followed == [([first_id], auto_cr and takes_auto_cr)]
         assert run.exit_code == ExitCode.PLATFORM
         # The failure is said once, before following, and not again
         assert "500 after 0 followed" in errors
         assert run.err.count("ERROR : 500") == 1
 
     def test_an_interrupted_follow_still_exits_with_the_failures_code(
-        self, run, monkeypatch
+        self, run, monkeypatch, command
     ):
         self._follow(monkeypatch, effect=KeyboardInterrupt())
-        run(
-            yd_provision,
-            ConfigWorkerPool(**_BATCHED),
-            client=self._client(HTTPError("500", response=_response(500))),
-            follow=True,
-        )
+        self._run(run, command, self._500(), follow=True)
         assert run.exit_code == ExitCode.PLATFORM
 
-    def test_a_session_failure_is_not_followed(self, run, monkeypatch):
+    def test_a_session_failure_is_not_followed(self, run, monkeypatch, command):
         followed = self._follow(monkeypatch)
-        run(
-            yd_provision,
-            ConfigWorkerPool(**_BATCHED),
-            client=self._client(HTTPError("401", response=_response(401))),
-            follow=True,
-        )
+        self._run(run, command, HTTPError("401", response=_response(401)), follow=True)
         assert followed == []
         assert run.exit_code == ExitCode.AUTHENTICATION
 
-    def test_nothing_is_followed_without_follow(self, run, monkeypatch):
+    def test_nothing_is_followed_without_follow(self, run, monkeypatch, command):
         followed = self._follow(monkeypatch)
-        run(
-            yd_provision,
-            ConfigWorkerPool(**_BATCHED),
-            client=self._client(HTTPError("500", response=_response(500))),
-        )
+        self._run(run, command, self._500())
         assert followed == []
         assert run.exit_code == ExitCode.PLATFORM
 
-    def test_nothing_is_followed_when_the_first_batch_fails(self, run, monkeypatch):
+    def test_nothing_is_followed_when_the_first_batch_fails(
+        self, run, monkeypatch, command
+    ):
         followed = self._follow(monkeypatch)
-        client = MagicMock()
-        client.worker_pool_client.provision_worker_pool.side_effect = HTTPError(
-            "500", response=_response(500)
-        )
-        run(yd_provision, ConfigWorkerPool(**_BATCHED), client=client, follow=True)
+        self._run(run, command, self._500(), first_fails=True, follow=True)
         assert followed == []
         assert run.exit_code == ExitCode.PLATFORM
 

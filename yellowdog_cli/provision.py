@@ -18,12 +18,11 @@ from yellowdog_client.model import (
     ProvisionedWorkerPoolProperties,
 )
 
-from yellowdog_cli.utils.command_runner import describe_error
 from yellowdog_cli.utils.config_types import ConfigWorkerPool
 from yellowdog_cli.utils.context import RunContext
 from yellowdog_cli.utils.entity_names import ET_WORKER_POOLS
-from yellowdog_cli.utils.exit_codes import SESSION_FAILURES, ReportedFailure, classify
-from yellowdog_cli.utils.follow_utils import follow_ids
+from yellowdog_cli.utils.exit_codes import ReportedFailure
+from yellowdog_cli.utils.follow_utils import follow_after_failure, follow_ids
 from yellowdog_cli.utils.lazy import lazy
 from yellowdog_cli.utils.load_config import (
     load_config_worker_pool,
@@ -491,7 +490,9 @@ def create_worker_pool_from_toml(ctx: RunContext, name: str) -> None:
                     " provisioned before the failure, and are still running:"
                     f" {', '.join(worker_pool_ids)}"
                 )
-            if _follow_after_failure(ctx, worker_pool_ids, e):
+            if follow_after_failure(
+                ctx, worker_pool_ids, e, "Worker Pool", auto_cr=ctx.args.auto_cr
+            ):
                 raise ReportedFailure(e)
             # Re-raised as it is, so that the wrapper's exit code reflects it
             raise
@@ -505,31 +506,6 @@ def create_worker_pool_from_toml(ctx: RunContext, name: str) -> None:
     if ctx.args.follow:
         print_info("Following Worker Pool event stream(s)")
         follow_ids(ctx, worker_pool_ids, auto_cr=ctx.args.auto_cr)
-
-
-def _follow_after_failure(
-    ctx: RunContext, worker_pool_ids: list[str], failure: Exception
-) -> bool:
-    """
-    With '--follow', follow the Worker Pools provisioned before a later batch
-    failed, as a whole provision's would be, having printed the failure first,
-    since it is reported then and not again. True if they were followed (or
-    the following was interrupted): the caller then raises the failure as
-    reported, for its own exit code. A session failure (credentials refused,
-    connection lost), which following would meet again, is not followed.
-    """
-    if not (ctx.args.follow and worker_pool_ids) or ctx.args.dry_run:
-        return False
-    if classify(failure) in SESSION_FAILURES:
-        return False
-    print_error(describe_error(failure))
-    print_info("Following the Worker Pool event stream(s) of those provisioned")
-    try:
-        follow_ids(ctx, worker_pool_ids, auto_cr=ctx.args.auto_cr)
-    except KeyboardInterrupt:
-        # Stopping the following leaves the exit code the failure's
-        print_info("Stopped following")
-    return True
 
 
 def _print_provisioning(node_workers: NodeWorkerTarget) -> None:

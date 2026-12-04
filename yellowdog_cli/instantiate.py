@@ -17,7 +17,12 @@ from yellowdog_client.model import (
 from yellowdog_cli.utils.config_types import ConfigWorkerPool
 from yellowdog_cli.utils.context import RunContext
 from yellowdog_cli.utils.entity_names import ET_COMPUTE_REQUIREMENTS
-from yellowdog_cli.utils.follow_utils import follow_events, follow_ids
+from yellowdog_cli.utils.exit_codes import ReportedFailure
+from yellowdog_cli.utils.follow_utils import (
+    follow_after_failure,
+    follow_events,
+    follow_ids,
+)
 from yellowdog_cli.utils.lazy import lazy
 from yellowdog_cli.utils.load_config import (
     load_config_worker_pool,
@@ -202,8 +207,7 @@ def _create_compute_requirement_from_toml(ctx: RunContext, name: str) -> None:
             _provision_batch(
                 ctx, compute_requirement_template_usage, compute_requirement_ids
             )
-        except Exception:
-            # Re-raised as it is, so that the wrapper's exit code reflects it
+        except Exception as e:
             print_error(
                 "Unable to"
                 f" {'report on' if ctx.args.report else 'provision'} Compute"
@@ -215,6 +219,11 @@ def _create_compute_requirement_from_toml(ctx: RunContext, name: str) -> None:
                     " Requirements were provisioned before the failure, and are"
                     f" still running: {', '.join(compute_requirement_ids)}"
                 )
+            if follow_after_failure(
+                ctx, compute_requirement_ids, e, "Compute Requirement"
+            ):
+                raise ReportedFailure(e)
+            # Re-raised as it is, so that the wrapper's exit code reflects it
             raise
 
     if ctx.args.follow:

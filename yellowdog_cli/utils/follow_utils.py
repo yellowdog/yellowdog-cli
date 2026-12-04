@@ -32,6 +32,7 @@ from yellowdog_client.model import (
 )
 
 from yellowdog_cli.utils import direct_http
+from yellowdog_cli.utils.command_runner import describe_error
 from yellowdog_cli.utils.context import RunContext
 from yellowdog_cli.utils.event_printing import (
     event_count,
@@ -522,6 +523,37 @@ def follow_ids(
         print_info("All event streams have concluded")
 
     return valid_original
+
+
+def follow_after_failure(
+    ctx: RunContext,
+    ydids: list[str],
+    failure: Exception,
+    described: str,
+    auto_cr: bool = False,
+) -> bool:
+    """
+    With '--follow', follow what a batched provision created before a later
+    batch failed ('described': 'Worker Pool', 'Compute Requirement'), as a
+    whole provision's would be, having printed the failure first, since it is
+    reported then and not again. True if they were followed (or the following
+    was interrupted): the caller then raises the failure as reported
+    (ReportedFailure), for its own exit code. A session failure (credentials
+    refused, connection lost), which following would meet again, is not
+    followed, nor anything under '--dry-run'.
+    """
+    if not (ctx.args.follow and ydids) or ctx.args.dry_run:
+        return False
+    if classify(failure) in SESSION_FAILURES:
+        return False
+    print_error(describe_error(failure))
+    print_info(f"Following the {plural(described, len(ydids))} provisioned")
+    try:
+        follow_ids(ctx, ydids, auto_cr=auto_cr)
+    except KeyboardInterrupt:
+        # Stopping the following leaves the exit code the failure's
+        print_info("Stopped following")
+    return True
 
 
 def _wait_for_streams(threads: list[Thread], timeout: float | None) -> None:
