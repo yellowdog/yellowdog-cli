@@ -724,7 +724,7 @@ When `--quiet` (`-q`) is used, only the YDID of the provisioned Worker Pool is p
 
 How many Worker Pools are provisioned, and what is reported:
 
-- **A Worker Pool defined in the configuration** whose `maxNodes` exceeds `computeRequirementBatchSize` is provisioned as several Worker Pools. If one of them fails, those already provisioned are listed, since they are still running, and `--report` reports on the first of them alone, saying so.
+- **A Worker Pool defined in the configuration** whose `maxNodes` exceeds `computeRequirementBatchSize` is provisioned as several Worker Pools. If one of them fails, those already provisioned are listed, since they are still running, and `--report` reports on the first of them alone, saying so. With `--follow`, those already provisioned are followed after the failure is reported (with their Compute Requirements under `-a`), and the command then exits with the failure's code, Ctrl-C included; a failure of credentials or connection, which following would meet again, is not followed.
 - **A Worker Pool specification** is always provisioned as a single Worker Pool, with a warning if its `maxNodes` exceeds the batch size. Its `maintainInstanceCount` is set to `false`, as a Worker Pool requires.
 - **User Data merged in from the configuration** is reported by its source and size, never printed.
 
