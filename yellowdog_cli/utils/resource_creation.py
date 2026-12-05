@@ -11,6 +11,7 @@ one, which the command and any other caller both use.
 """
 
 import dataclasses
+import json
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -110,6 +111,7 @@ from yellowdog_cli.utils.printing import (
     print_info,
     print_json,
     print_quiet_result,
+    print_simple,
     print_warning,
     user_data_as_shown,
 )
@@ -1865,14 +1867,18 @@ def _update_application_groups(
 
 def _show_key_and_secret(api_key: ApiKey):
     """
-    Display the app key and secret. Under '--json' they are the record's
+    Display the app key and secret, as a configuration file's '[common]'
+    section, to paste into one: untimestamped lines, each value a TOML basic
+    string (JSON's escaping is TOML's). Under '--json' they are the record's
     instead, since stdout holds only the document, and this is the only time
     the Platform returns them.
     """
     if _OPTIONS.json_output:
         return
-    print_info(f"Application Key ID     = '{api_key.id}'", override_quiet=True)
-    print_info(f"Application Key Secret = '{api_key.secret}'", override_quiet=True)
+    print_info("Application Key ID and Secret, as TOML:", override_quiet=True)
+    print_simple("[common]", override_quiet=True)
+    print_simple(f"key = {json.dumps(api_key.id)}", override_quiet=True)
+    print_simple(f"secret = {json.dumps(api_key.secret)}", override_quiet=True)
 
 
 def _key_and_secret(api_key: ApiKey | None) -> dict:

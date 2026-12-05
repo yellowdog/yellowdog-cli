@@ -4,6 +4,8 @@ The user-visible changes in each release of the YellowDog CLI, the newest first.
 
 ## Unreleased
 
+- `yd resource create` shows a new or regenerated Application key ID and secret as TOML, a `[common]` section with `key` and `secret` to paste into a `config.toml`, in place of the two `Application Key ID`/`Application Key Secret` lines.
+
 ## 15.29.0 — 2026-12-04
 
 ### Upgrading

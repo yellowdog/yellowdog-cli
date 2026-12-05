@@ -935,7 +935,15 @@ A grant that fails (because the Keyring does not exist, for example) fails the A
 
 ### Creating and Regenerating Application Keys
 
-When an Application is created, its Application Key ID and Secret are displayed, even with `--quiet`.
+When an Application is created, its Application Key ID and Secret are displayed, even with `--quiet`, as a `[common]` section to paste into a `config.toml`:
+
+```toml
+[common]
+key = "<key ID>"
+secret = "<secret>"
+```
+
+Under `--json`, they are the Application's record's `apiKeyId` and `apiKeySecret` instead.
 
 When an Application is updated, `--regenerate-app-keys` invalidates its current key and secret, revokes its Keyring access, and generates a new key and secret, which are displayed.
 
