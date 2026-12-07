@@ -539,6 +539,11 @@ class CLIParser:
 
     @property
     @allow_missing_attribute
+    def usage_csv_file(self) -> str | None:
+        return self.args.usage_csv_file
+
+    @property
+    @allow_missing_attribute
     def usage_pdf(self) -> str | None:
         return self.args.usage_pdf
 

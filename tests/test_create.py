@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+import tomli
 from requests import HTTPError, Response
 
 import yellowdog_cli.utils.resource_creation as yd_create
@@ -902,3 +903,16 @@ def test_a_configured_worker_pool_returned_without_a_token_is_recorded(
     assert [(r["id"], r["action"], r["token"]) for r in env.records] == [
         ("wp", "created", None)
     ]
+
+
+def test_a_new_applications_key_is_shown_as_toml(env, monkeypatch, capsys):
+    monkeypatch.setattr(yd_create, "get_application_id_by_name", lambda *a: None)
+    monkeypatch.setattr(yd_create, "_get_model_object", lambda *a, **k: MagicMock())
+    env.client.account_client.add_application.return_value = SimpleNamespace(
+        application=SimpleNamespace(id="aid", name="a"),
+        apiKey=SimpleNamespace(id="app-key-id", secret='s3cr"et'),
+    )
+    yd_create.create_application(_ctx(), {"name": "a"})
+    out = capsys.readouterr().out
+    toml = out[out.index("[common]") :]
+    assert tomli.loads(toml) == {"common": {"key": "app-key-id", "secret": 's3cr"et'}}

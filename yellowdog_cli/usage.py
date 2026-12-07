@@ -261,6 +261,8 @@ def show_usage(ctx: RunContext) -> None:
         # fetched (the option's own check found the extra installed)
         check_usage_pdf_imports()
         _check_pdf_directory(ctx.args.usage_pdf)
+    if ctx.args.usage_csv_file:
+        _check_directory(ctx.args.usage_csv_file, "the CSV")
     from_text = ctx.args.usage_from or "7 days ago"
     until_text = ctx.args.usage_until or "now"
     from_time = _parsed("--from", from_text)
@@ -375,7 +377,7 @@ def show_usage(ctx: RunContext) -> None:
         **(_unpriced_json(costing) if costing is not None else {}),
     }
     pdf = ctx.args.usage_pdf
-    wrote = None
+    wrote: list[str] = []
     if pdf:
         pdf = os.path.abspath(pdf)
         pages = write_usage_pdf(
@@ -392,24 +394,31 @@ def show_usage(ctx: RunContext) -> None:
             notes + _unpriced_lines(costing),
         )
         document["pdfFile"] = pdf
-        wrote = f"Wrote the PDF report ({counted(pages, 'page')}) to '{pdf}'"
+        wrote.append(f"Wrote the PDF report ({counted(pages, 'page')}) to '{pdf}'")
+    rows = csv_rows(
+        by,
+        shown,
+        rest,
+        costing is not None,
+        statuses,
+        whole,
+        ctx.args.usage_columns,
+    )
+    csv_file = ctx.args.usage_csv_file
+    if csv_file:
+        csv_file = os.path.abspath(csv_file)
+        # '\n' line endings on every platform, as '--csv' prints them
+        with open(csv_file, "w", encoding="utf-8", newline="") as file:
+            csv.writer(file, lineterminator="\n").writerows(rows)
+        document["csvFile"] = csv_file
+        wrote.append(f"Wrote the CSV to '{csv_file}'")
 
     if ctx.args.json_output:
         print_json(document)
         return
 
     if ctx.args.csv_output:
-        csv.writer(sys.stdout, lineterminator="\n").writerows(
-            csv_rows(
-                by,
-                shown,
-                rest,
-                costing is not None,
-                statuses,
-                whole,
-                ctx.args.usage_columns,
-            )
-        )
+        csv.writer(sys.stdout, lineterminator="\n").writerows(rows)
         # A partial cost is the number alone in the CSV: what it leaves out
         # is warned of on standard error
         for line in _unpriced_lines(costing):
@@ -419,13 +428,14 @@ def show_usage(ctx: RunContext) -> None:
         return
 
     if wrote:
-        # The table is the PDF's: said where it went, with the warnings it
-        # holds, rather than printed
+        # The table is in the files: said where they went, with the warnings
+        # it holds, rather than printed
         if not groups:
             print_warning(_nothing_counted(where, chosen))
         for line in _unpriced_lines(costing):
             print_warning(line)
-        print_info(wrote)
+        for line in wrote:
+            print_info(line)
         return
 
     # The heading of the table beneath
@@ -580,14 +590,22 @@ def _check_pdf_directory(path: str) -> None:
     Refuse a PDF file whose directory does not exist or cannot be written,
     before the report is fetched; nothing is created.
     """
+    _check_directory(path, "the PDF report")
+
+
+def _check_directory(path: str, what: str) -> None:
+    """
+    Refuse a file to write ('what' it holds) whose directory does not exist
+    or cannot be written, before the report is fetched; nothing is created.
+    """
     directory = os.path.dirname(os.path.abspath(path))
     if not os.path.isdir(directory):
         raise FileNotFoundError(
-            f"Cannot write the PDF report '{path}': no directory '{directory}'"
+            f"Cannot write {what} '{path}': no directory '{directory}'"
         )
     if not os.access(directory, os.W_OK):
         raise PermissionError(
-            f"Cannot write the PDF report '{path}': '{directory}' is not writable"
+            f"Cannot write {what} '{path}': '{directory}' is not writable"
         )
 
 

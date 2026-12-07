@@ -928,7 +928,9 @@ MCP_EXCLUDED_OPTIONS: frozenset[str] = frozenset(
         # yd-usage's and yd-cloud-info's other form of stdout, exclusive with
         # the server's '--json'
         "--csv",
-        # yd-usage's PDF, a file written on the server's machine
+        # yd-usage's PDF and CSV files, written on the server's machine
+        # (yd-submit's '--csv-file', a file read, is MCP_KEPT_OPTIONS')
+        "--csv-file",
         "--pdf",
         "--pdf-landscape",
         # yd-usage's Usage Explorer, a window on the server's machine
@@ -980,6 +982,8 @@ MCP_EXCLUDED_SPECIFICATION_FILES: dict[str, frozenset[str]] = {
 # says what a name names, there being no specification to say it
 MCP_KEPT_OPTIONS: dict[str, frozenset[str]] = {
     "yd-resource-rename": frozenset({"--type"}),
+    # The Task data read, not yd-usage's file written
+    "yd-submit": frozenset({"--csv-file"}),
 }
 
 
@@ -1767,11 +1771,16 @@ def check_json_excludes_streaming(args: Namespace, parser: ArgumentParser) -> No
 def check_csv_excludes_json(args: Namespace, parser: ArgumentParser) -> None:
     """
     On yd-usage and yd-cloud-info, refuse '--csv' with '--json' or
-    '--count': each is the whole of stdout.
+    '--count': each is the whole of stdout; and with yd-usage's
+    '--csv-file', which writes the same rows to a file instead.
     """
     if not getattr(args, "csv_output", False):
         return
-    for dest, flag in (("json", "--json"), ("count", "--count")):
+    for dest, flag in (
+        ("json", "--json"),
+        ("count", "--count"),
+        ("usage_csv_file", "--csv-file"),
+    ):
         if getattr(args, dest, False):
             parser.error(f"--csv cannot be combined with {flag}")
 
@@ -4047,6 +4056,7 @@ _USAGE_REPORT_OPTIONS: tuple[tuple[str, str, object], ...] = (
     ("reverse", "--reverse", False),
     ("usage_top", "--top", None),
     ("csv_output", "--csv", False),
+    ("usage_csv_file", "--csv-file", None),
     ("usage_pdf", "--pdf", None),
     ("usage_pdf_landscape", "--pdf-landscape", False),
     ("usage_explorer", "--explorer", False),
@@ -4079,6 +4089,7 @@ def check_usage_pdf(args: Namespace, parser: ArgumentParser) -> None:
 # environment
 _EXPLORER_REFUSED: tuple[tuple[str, str], ...] = (
     ("csv_output", "--csv"),
+    ("usage_csv_file", "--csv-file"),
     ("json", "--json"),
     ("usage_pdf", "--pdf"),
     ("key", "--key"),
@@ -4320,6 +4331,17 @@ COMMANDS["yd-usage"] = Command(
             action="store_true",
             required=False,
             help="print the table's rows as CSV, hours as decimal hours",
+        ),
+        option(
+            "--csv-file",
+            dest="usage_csv_file",
+            metavar="<file>",
+            required=False,
+            completes=Completes.FILE,
+            help=(
+                "write the rows --csv prints to a file, rather than print the"
+                " table; with --pdf or --json, beside them"
+            ),
         ),
         option(
             "--pdf",

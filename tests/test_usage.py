@@ -194,6 +194,7 @@ def _ctx(**args) -> RunContext:
         "usage_sort": ("total",),
         "reverse": False,
         "csv_output": False,
+        "usage_csv_file": None,
         "usage_pdf": None,
         "usage_pdf_landscape": False,
         "usage_explorer": False,
@@ -3807,6 +3808,103 @@ class TestPdfDirectory:
         finally:
             locked.chmod(0o700)
         assert platform.calls == []
+
+
+class TestCsvFile:
+    """
+    yd usage --csv-file: the CSV --csv prints, written to a file in place of
+    the table, beside --pdf or --json.
+    """
+
+    def test_the_file_holds_what_csv_prints(self, platform, capsys, tmp_path):
+        printed, _ = _show(capsys, csv_output=True)
+        target = tmp_path / "usage.csv"
+        out, _ = _show(capsys, usage_csv_file=str(target))
+        with open(target, encoding="utf-8", newline="") as file:
+            assert file.read() == printed
+        # Said in place of the table
+        assert f"Wrote the CSV to '{target}'" in out
+        assert "│" not in out
+        assert "Instance usage" not in out
+
+    def test_the_lines_end_with_a_newline_on_every_platform(
+        self, platform, capsys, tmp_path
+    ):
+        target = tmp_path / "usage.csv"
+        _show(capsys, usage_csv_file=str(target))
+        assert b"\r" not in target.read_bytes()
+
+    def test_the_price_warnings_are_still_given(self, platform, capsys, tmp_path):
+        # Where a table would have them, standard output holding no rows
+        out, _, _ = _show_priced(
+            capsys, _refused(), usage_cost=True, usage_csv_file=str(tmp_path / "u.csv")
+        )
+        assert "This Application may not read cloud prices" in out
+
+    def test_json_names_the_file_absolutely(
+        self, platform, capsys, tmp_path, monkeypatch
+    ):
+        monkeypatch.chdir(tmp_path)
+        out, _ = _show(capsys, usage_csv_file="usage.csv", json_output=True, json=True)
+        written = loads(out)["csvFile"]
+        assert os.path.isabs(written)
+        assert os.path.realpath(written) == os.path.realpath(tmp_path / "usage.csv")
+        assert (
+            (tmp_path / "usage.csv")
+            .read_text(encoding="utf-8")
+            .startswith("namespace,instances,")
+        )
+
+    def test_without_it_the_json_names_no_file(self, platform, capsys):
+        out, _ = _show(capsys, json_output=True, json=True)
+        assert "csvFile" not in loads(out)
+
+    def test_written_beside_the_pdf(self, platform, capsys, tmp_path, monkeypatch):
+        monkeypatch.setattr(usage, "_write_pdf_file", lambda *args: 1)
+        monkeypatch.setattr(usage, "check_usage_pdf_imports", lambda: None)
+        target = tmp_path / "usage.csv"
+        out, _ = _show(
+            capsys, usage_csv_file=str(target), usage_pdf=str(tmp_path / "usage.pdf")
+        )
+        assert target.exists()
+        assert "Wrote the PDF report (1 page)" in out
+        assert f"Wrote the CSV to '{target}'" in out
+
+    def test_a_missing_directory_is_refused_before_the_fetch(self, platform, tmp_path):
+        target = tmp_path / "no-such-directory" / "usage.csv"
+        with pytest.raises(FileNotFoundError, match="no directory"):
+            usage.show_usage(_ctx(usage_csv_file=str(target)))
+        assert platform.calls == []
+        assert not target.parent.exists()
+
+    def test_refused_with_csv(self, capsys):
+        with pytest.raises(SystemExit) as exit:
+            _parsed_usage("--csv", "--csv-file", "usage.csv")
+        assert exit.value.code == 2
+        assert "--csv cannot be combined with --csv-file" in capsys.readouterr().err
+
+    def test_refused_with_explorer(self, capsys):
+        with pytest.raises(SystemExit) as exit:
+            _parsed_usage("--explorer", "--csv-file", "usage.csv")
+        assert exit.value.code == 2
+        assert "--explorer takes no --csv-file" in capsys.readouterr().err
+
+    def test_refused_with_reports(self, capsys):
+        with pytest.raises(SystemExit):
+            _parsed_usage("--reports", "--csv-file", "usage.csv")
+        assert "--reports lists the kept reports: it takes no --csv-file" in (
+            capsys.readouterr().err
+        )
+
+    def test_not_an_mcp_argument_of_yd_usage_but_still_of_submit(self):
+        from yellowdog_cli.mcp.tools import tool_named
+
+        usage_tool = tool_named("yd_usage")
+        assert usage_tool is not None
+        assert not any("csv" in name for name in usage_tool.input_schema["properties"])
+        submit_tool = tool_named("yd_workrequirement_submit") or tool_named("yd_submit")
+        assert submit_tool is not None
+        assert "csv_file" in submit_tool.input_schema["properties"]
 
 
 def test_pdf_landscape_needs_pdf(capsys):

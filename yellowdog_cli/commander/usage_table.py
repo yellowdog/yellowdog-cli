@@ -18,7 +18,6 @@ from yellowdog_cli.commander.usage_views import (
     figure_keys,
     heading,
     row_cells,
-    share_basis,
 )
 from yellowdog_cli.utils import usage_text
 from yellowdog_cli.utils.usage_report_layout import COST_NOTE, direction_text
@@ -39,7 +38,6 @@ SHARE_KEY = "share"
 SHARE_HEADING = "Share"
 SHARE_OF_COST_HEADING = usage_text.SHARE_OF_COST_HEADING
 SHARE_OF_TIME_HEADING = usage_text.SHARE_OF_TIME_HEADING
-RAW_SHARE_HEADING = "{heading} (fraction)"
 # What the estimate leaves out, said on its heading
 COST_TOOLTIP = COST_NOTE
 # The statuses' columns after running and stopped, hidden at first
@@ -62,11 +60,6 @@ MORE_TOOLTIP = (
 # A time column's heading in the table and the shown export, saying how its
 # cells read, as yd usage's own table heads them
 DURATION_HEADING = "{heading} (h:mm)"
-# The raw export's headings beyond the key columns: the figures as yd usage
-# --json gives them, hours as decimals and the cost as a number, and the
-# running time no price covered, which the shown cost's '+' marks
-RAW_HOURS_HEADING = "{heading} (hours)"
-UNPRICED_HEADING = "Unpriced running (hours)"
 
 _Index = QModelIndex | QPersistentModelIndex
 
@@ -223,55 +216,6 @@ class UsageTableModel(QAbstractTableModel):
             [self._headings[column] for column in columns],
             *([row[column] for column in columns] for row in self._rows),
         ]
-
-    def raw_rows(self, columns: list[int]) -> list[list[str]]:
-        """
-        As text_rows(), but each figure as the document gives it: Instances
-        a count, times in decimal hours (headed so), the cost a number (empty
-        with nothing priced), followed by the running hours no price covered.
-        """
-        headings: list[str] = []
-        for column in columns:
-            figure = self._figure(column)
-            if figure == SHARE_KEY:
-                headings.append(
-                    RAW_SHARE_HEADING.format(heading=self._headings[column])
-                )
-            elif figure in (None, "instances", COST_SORT_KEY):
-                headings.append(self._headings[column])
-            else:
-                named = self._alone if figure == "total" and self._alone else figure
-                headings.append(RAW_HOURS_HEADING.format(heading=figure_heading(named)))
-            if figure == COST_SORT_KEY:
-                headings.append(UNPRICED_HEADING)
-        rows = [headings]
-        for index, source in enumerate(self._sources):
-            total = self._has_total and index == len(self._sources) - 1
-            label = TOTAL_LABEL if total else None
-            if self.is_more(index):
-                label = self._more_label
-            row: list[str] = []
-            for column in columns:
-                figure = self._figure(column)
-                if figure is None:
-                    row.append(
-                        (label if column == 0 else "")
-                        if label is not None
-                        else str(source.get(self._by[column], ""))
-                    )
-                elif figure == "instances":
-                    row.append(str(source.get("instances", 0)))
-                elif figure == SHARE_KEY:
-                    share = (source.get("share") or {}).get(share_basis(self._cost))
-                    row.append("" if share is None else str(share))
-                elif figure == COST_SORT_KEY:
-                    cost = source.get("estimatedCost")
-                    row.append("" if cost is None else str(cost))
-                    row.append(str(source.get("unpricedRunningHours", 0)))
-                else:
-                    row.append(str(source.get("hours", {}).get(figure, 0)))
-            rows.append(row)
-        return rows
 
     def figure_at(self, column: int) -> str | None:
         """
