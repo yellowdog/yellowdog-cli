@@ -501,8 +501,9 @@ ALL_NAMESPACES = "All namespaces"
 AD_HOC_SUFFIX = " (ad-hoc)"
 OVERLAY_TICK_MS = 1000
 OVERLAY_ALPHA = 190
-# The table's inset from its frame's left and top edges, in pixels
-TABLE_INDENT = 6
+# The table's inset from its frame's left and top edges, in pixels: the one
+# pixel the grid lines along its left and top take, and no space beside them
+TABLE_INDENT = 1
 # The scope rows set close together, and the window's margins narrowed: the
 # style's own spacing (20px between rows on macOS) spreads the controls over
 # twice the height they need

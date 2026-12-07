@@ -1809,10 +1809,12 @@ def test_turning_the_cost_off_and_on_again_shows_it(explorer, children):
         assert explorer._table.isColumnHidden(explorer._model.figure_column(key))
 
 
-def test_the_table_is_inset_with_grid_lines_at_its_left_and_top(explorer):
+def test_the_table_has_grid_lines_at_its_left_and_top_and_no_space(explorer):
     table = explorer._table
     frame = table.parentWidget()
-    inset = frame.frameWidth() + TABLE_INDENT
+    # Inset by the one pixel the lines take, inside the frame's own edge
+    inset = frame.frameWidth() + 1
+    assert TABLE_INDENT == 1
     assert (table.x(), table.y()) == (inset, inset)
     grid = QColor.fromRgb(
         table.style().styleHint(QStyle.StyleHint.SH_Table_GridLineColor, None, table)
