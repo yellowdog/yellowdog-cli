@@ -18,6 +18,7 @@ Covers:
   - node_action_type_label: all action types, None, unknown
 """
 
+import gc
 from unittest.mock import patch
 
 import pytest
@@ -718,10 +719,22 @@ class TestActionTypeLabel:
         class SomeNewAction(NodeRunCommandAction):
             pass
 
-        action = SomeNewAction(path="/x")
-        # The match will fall through to the default case
-        label = _action_type_label(action)
-        assert label == "SomeNewAction"
+        try:
+            action = SomeNewAction(path="/x")
+            # The match will fall through to the default case
+            label = _action_type_label(action)
+            assert label == "SomeNewAction"
+        finally:
+            # A dataclass holds itself in cycles, so it outlives its scope
+            # until the collector runs
+            del SomeNewAction
+            action = None
+            gc.collect()
+        # Gone again, or NodeRunCommandAction is no leaf of NodeAction's family
+        # to a later test on this worker (test_spec_schema.py's)
+        assert "SomeNewAction" not in {
+            c.__name__ for c in NodeRunCommandAction.__subclasses__()
+        }
 
     def test_run_command_with_long_path(self):
         action = NodeRunCommandAction(path="/usr/local/bin/configure.sh")

@@ -2130,9 +2130,10 @@ def test_raw_numbers_are_what_yd_usage_csv_prints(
     )
     assert value_of(args, "--from") == FROM_TEXT
     assert "--refresh" not in args
-    # Written as printed, byte for byte
+    # Written as printed, byte for byte: printed as text, as yd usage prints
+    # it, each line ends as the platform ends one ('\r\n' on Windows)
     with open(target, encoding="utf-8", newline="") as file:
-        assert file.read() == CSV_OUTPUT
+        assert file.read() == CSV_OUTPUT.replace("\n", os.linesep)
     assert explorer.log_lines[-2].startswith(f"{EXECUTING}'yd usage ")
     assert "--csv" in explorer.log_lines[-2]
     assert explorer.log_lines[-1] == f"Saved the Usage Explorer's table to '{target}'"
