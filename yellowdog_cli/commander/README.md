@@ -640,7 +640,7 @@ Everything else is as in Commander: the explorer's own preferences are shared wi
 
 - **Save CSV (As Shown)…**: the headings and cells exactly as displayed (`Running (h:mm)`, `47:12`, `248.10+`), ending with the **Total** row unless **Include Total Row**, under the CSV saves and ticked at first, is unticked.
 - **Save CSV (yd usage --csv)…** for a spreadsheet: exactly what the command line beneath the table prints with `--csv`, run in the window of the report shown. Times are decimal hours and the cost a plain number, empty where nothing was priced. It has no Total row.
-- **Save PDF Report…**: the view as a report to print or share, suggested as `usage-<date>-<time>.pdf`. See [The PDF Report](#the-pdf-report).
+- **Save PDF Report (Portrait)…** and **Save PDF Report (Landscape)…**: the view as a report to print or share, on portrait or landscape pages, suggested as `usage-<date>-<time>.pdf`. See [The PDF Report](#the-pdf-report).
 - **Save Report Zip…**: the usage report as the Platform sent it, its summary, Compute Requirement and Instance CSV files, suggested as `usage-report-<from>-to-<until>.zip`. It is the whole report the view reads: for a namespace read from a kept report of every namespace, that report, every namespace's.
 
 **A row's menu.** Right-click a cell for **Drill Into** its row, **Filter to** its value (a key column, where the level is totalled by several keys: the level is totalled by the others, for that value alone, as a crumb of its own), **Copy** the cell or the selected cells, and, inside Commander, **Show** a YellowDog ID it holds, which runs `yd show` in the output window. A row's tooltip says what double-clicking it shows.
@@ -663,7 +663,7 @@ Everything else is as in Commander: the explorer's own preferences are shared wi
 
 #### The PDF Report
 
-**Save PDF Report…** saves the view shown as a printable report, with the YellowDog logo. Its first page names the account and the Platform's URL beneath the title, then the period (`October 2026` for a calendar month), the namespace, the window in UTC, what the table is totalled by, sorted by and drilled into (each key by name with every value drilled into, however many, `Within: Namespace team-render › Compute Requirement render-nightly`, on as many lines as it takes), and when the report was fetched. Headline figures follow: the Instances, the running time, the total time in every status beside it, and the estimated cost. A long figure is set in smaller type, and wrapped if it still does not fit, the tiles growing taller to hold it, rather than shortened. Then comes the table, with its visible columns and every row, ending with the **Total** row.
+**Save PDF Report (Portrait)…** and **Save PDF Report (Landscape)…** save the view shown as a printable report, with the YellowDog logo. Its first page names the account and the Platform's URL beneath the title, then the period (`October 2026` for a calendar month), the namespace, the window in UTC, what the table is totalled by, sorted by and drilled into (each key by name with every value drilled into, however many, `Within: Namespace team-render › Compute Requirement render-nightly`, on as many lines as it takes), and when the report was fetched. Headline figures follow: the Instances, the running time, the total time in every status beside it, and the estimated cost. A long figure is set in smaller type, and wrapped if it still does not fit, the tiles growing taller to hold it, rather than shortened. Then comes the table, with its visible columns and every row, ending with the **Total** row.
 
 ![The top of a PDF report's first page: the title, the account and Platform URL, the period and namespace, the scope, the Instances, running time, total time and estimated cost, then the table by Compute Requirement with its Total row and notes](screenshots/screenshot_usage_explorer_pdf.png)
 
@@ -671,7 +671,7 @@ Everything else is as in Commander: the explorer's own preferences are shared wi
 - **Rows continue on as many pages as they need.** Each later page repeats the column headings, and every page is numbered.
 - **Notes follow the table**: which namespaces are covered, any warning, and the instance types with no list price.
 - **Without Estimated cost**, nothing about cost appears: its figure, its column and the footer's note on list prices are left out, and the title is "Compute Usage".
-- **Pages are A4**, or US Letter where your system measures in US units. Choose **Landscape**, under **Save PDF Report…** in the menu, for landscape pages, which fit a wide view at a larger size, or **Portrait** to go back; the choice is remembered.
+- **Pages are A4**, or US Letter where your system measures in US units. Landscape pages fit a wide view at a larger size.
 - **The report is of the view shown.** Controls changed since, awaiting **Fetch Report**, do not change it.
 - **The same report from the command line**: `yd usage --pdf usage.pdf` writes it for the command's own view, for a scheduled job or a script (see [yd usage](https://github.com/yellowdog/yellowdog-cli/blob/main/docs/commands.md#yd-usage)).
 

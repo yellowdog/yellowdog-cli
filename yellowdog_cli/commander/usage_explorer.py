@@ -38,7 +38,6 @@ from PyQt6.QtCore import (
 )
 from PyQt6.QtGui import (
     QAction,
-    QActionGroup,
     QCloseEvent,
     QColor,
     QFont,
@@ -472,7 +471,6 @@ SETTING_EXPLORER_COST = "usageExplorer/cost"
 SETTING_EXPLORER_HIDDEN_COLUMNS = "usageExplorer/hiddenColumns"
 SETTING_EXPLORER_FONT_SIZE = "usageExplorer/fontSize"
 SETTING_EXPLORER_EXPORT_TOTAL = "usageExplorer/exportTotal"
-SETTING_EXPLORER_PDF_LANDSCAPE = "usageExplorer/pdfLandscape"
 # The CSV export's suggested name (hyphenated, no colons, which Windows refuses
 # in a file name) and the save dialog's filter
 EXPORT_NAME_FORMAT = "usage-%Y%m%d-%H%M%S.csv"
@@ -1365,12 +1363,19 @@ class UsageExplorer(QDialog):
             " the cost as a number"
         )
         self._export_raw.triggered.connect(partial(self._export_csv, True))
-        self._export_pdf_action = QAction("Save PDF Report…", export_menu)
-        self._export_pdf_action.setToolTip(
+        self._export_pdf_portrait = QAction("Save PDF Report (Portrait)…", export_menu)
+        self._export_pdf_portrait.setToolTip(
             "The view as a report for printing: the period, headline figures"
-            " and the table, on as many pages as it needs"
+            " and the table, on as many portrait pages as it needs"
         )
-        self._export_pdf_action.triggered.connect(self._export_pdf)
+        self._export_pdf_portrait.triggered.connect(partial(self._export_pdf, False))
+        self._export_pdf_landscape = QAction(
+            "Save PDF Report (Landscape)…", export_menu
+        )
+        self._export_pdf_landscape.setToolTip(
+            "The PDF report on landscape pages, for a wide table"
+        )
+        self._export_pdf_landscape.triggered.connect(partial(self._export_pdf, True))
         self._export_total = QAction("Include Total Row", export_menu)
         self._export_total.setCheckable(True)
         self._export_total.setChecked(
@@ -1391,31 +1396,10 @@ class UsageExplorer(QDialog):
         # Each format's exports, then the tick that changes them
         export_menu.addAction(self._export_total)
         export_menu.addSeparator()
-        export_menu.addAction(self._export_pdf_action)
-        # The orientation a choice of two, one always marked, so that it
-        # reads as a setting rather than as something the menu would do
-        orientation = QActionGroup(export_menu)
-        orientation.setExclusive(True)
-        self._pdf_portrait = QAction("Portrait", orientation)
-        self._pdf_portrait.setToolTip("Lay the PDF report's pages out portrait")
-        self._pdf_landscape = QAction("Landscape", orientation)
-        self._pdf_landscape.setToolTip(
-            "Lay the PDF report's pages out landscape, for a wide table"
-        )
-        for action in (self._pdf_portrait, self._pdf_landscape):
-            action.setCheckable(True)
-            export_menu.addAction(action)
-        landscape = bool(
-            file_dialogs.dialog_settings().value(
-                SETTING_EXPLORER_PDF_LANDSCAPE, False, type=bool
-            )
-        )
-        (self._pdf_landscape if landscape else self._pdf_portrait).setChecked(True)
-        self._pdf_landscape.toggled.connect(
-            lambda checked: file_dialogs.dialog_settings().setValue(
-                SETTING_EXPLORER_PDF_LANDSCAPE, checked
-            )
-        )
+        # Each orientation an export of its own, as '--pdf' and
+        # '--pdf-landscape' are, rather than a setting to check first
+        export_menu.addAction(self._export_pdf_portrait)
+        export_menu.addAction(self._export_pdf_landscape)
         export_menu.addSeparator()
         self._export_zip_action = QAction("Save Report Zip…", export_menu)
         self._export_zip_action.setToolTip(
@@ -2774,12 +2758,12 @@ class UsageExplorer(QDialog):
             return
         self.logged.emit(EXPORTED_LOG.format(path=path))
 
-    def _export_pdf(self) -> None:
+    def _export_pdf(self, landscape: bool) -> None:
         """
         The view shown, saved as a PDF report to a file the user names: its
         visible columns and rows with the Total row, the tiles from the Total
         row of every column, the scope and notes of the view shown (never of
-        controls changed since), portrait unless Landscape is chosen; the
+        controls changed since), on landscape pages for 'landscape'; the
         outcome logged, and a failure shown too.
         """
         shown, document = self._shown, self._shown_document
@@ -2830,7 +2814,7 @@ class UsageExplorer(QDialog):
         if path is None:
             return
         try:
-            write_pdf(path, content, landscape=self._pdf_landscape.isChecked())
+            write_pdf(path, content, landscape=landscape)
         except OSError as error:
             message = EXPORT_PDF_FAILED.format(path=path, error=error)
             self.logged.emit(message)

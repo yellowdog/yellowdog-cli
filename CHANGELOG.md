@@ -4,6 +4,7 @@ The user-visible changes in each release of the YellowDog CLI, the newest first.
 
 ## Unreleased
 
+- Commander: the Usage Explorer's **Export** menu saves a PDF report with **Save PDF Report (Portrait)…** or **Save PDF Report (Landscape)…**, in place of **Save PDF Report…** and a **Portrait** or **Landscape** choice, which is no longer remembered.
 - Commander: the Usage Explorer's **Save CSV (Raw Numbers)…** is now **Save CSV (yd usage --csv)…**, and saves exactly what `yd usage --csv` prints for the view shown, running it in the window of the report shown: its headings (`running_hours`, `estimated_cost`, `share_of_cost`), a creator's ID beside its name, and no Total row or `Unpriced running (hours)` column. **Save CSV (As Shown)…** comes first in the menu, and **Include Total Row** applies to it alone.
 - `yd resource create` shows a new or regenerated Application key ID and secret as TOML, a `[common]` section with `key` and `secret` to paste into a `config.toml`, in place of the two `Application Key ID`/`Application Key Secret` lines.
 

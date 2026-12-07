@@ -68,7 +68,6 @@ from yellowdog_cli.commander.usage_explorer import (
     SETTING_EXPLORER_FONT_SIZE,
     SETTING_EXPLORER_GEOMETRY,
     SETTING_EXPLORER_HIDDEN_COLUMNS,
-    SETTING_EXPLORER_PDF_LANDSCAPE,
     SETTING_EXPLORER_PRESET,
     TABLE_INDENT,
     RunResult,
@@ -1920,25 +1919,24 @@ def test_export_offers_the_table_as_shown_first_each_format_with_its_tick(explor
         "Save CSV (yd usage --csv)…",
         "Include Total Row",
         "",
-        "Save PDF Report…",
-        "Portrait",
-        "Landscape",
+        "Save PDF Report (Portrait)…",
+        "Save PDF Report (Landscape)…",
         "",
         "Save Report Zip…",
     ]
-    # The Total row included unless unticked; portrait unless ticked
+    # The Total row included unless unticked
     assert explorer._export_total.isCheckable()
     assert explorer._export_total.isChecked()
-    # The orientation a choice, one always marked: portrait at first
-    assert explorer._pdf_portrait.isChecked()
-    assert not explorer._pdf_landscape.isChecked()
+    # Each orientation an action of its own, nothing to tick
+    assert not explorer._export_pdf_portrait.isCheckable()
+    assert not explorer._export_pdf_landscape.isCheckable()
     assert all(action.toolTip() for action in menu.actions() if action.text())
 
 
-def export_pdf_to(explorer, path, monkeypatch) -> list[dict]:
+def export_pdf_to(explorer, path, monkeypatch, landscape: bool = False) -> list[dict]:
     """
-    Choose Save PDF Report… with the save dialog answering 'path' (None:
-    dismissed), returning what the dialog was asked.
+    Choose Save PDF Report (Portrait)… (or Landscape) with the save dialog
+    answering 'path' (None: dismissed), returning what the dialog was asked.
     """
     asked: list[dict] = []
 
@@ -1947,7 +1945,9 @@ def export_pdf_to(explorer, path, monkeypatch) -> list[dict]:
         return None if path is None else str(path)
 
     monkeypatch.setattr(explorer._file_dialogs, "save_file", save_file)
-    explorer._export_pdf_action.trigger()
+    (
+        explorer._export_pdf_landscape if landscape else explorer._export_pdf_portrait
+    ).trigger()
     return asked
 
 
@@ -2014,7 +2014,7 @@ def test_the_pdf_states_the_sort_shown(explorer, children, tmp_path, monkeypatch
     assert sorted_by().endswith("sorted by Namespace, A to Z")
 
 
-def test_landscape_pdf_is_remembered(
+def test_each_pdf_action_lays_out_its_own_orientation(
     explorer, tmp_path, monkeypatch, commander_dialog_settings
 ):
     written: list[bool] = []
@@ -2023,26 +2023,12 @@ def test_landscape_pdf_is_remembered(
         "write_pdf",
         lambda path, content, landscape: written.append(landscape) or 1,
     )
-    explorer._pdf_landscape.trigger()
-    assert commander_dialog_settings.value(SETTING_EXPLORER_PDF_LANDSCAPE, type=bool)
+    export_pdf_to(explorer, tmp_path / "usage.pdf", monkeypatch, landscape=True)
     export_pdf_to(explorer, tmp_path / "usage.pdf", monkeypatch)
-    assert written == [True]
-    window = UsageExplorer(
-        "Usage Explorer", lambda: str(tmp_path), lambda: list(BASE_ARGS), QFont(), False
-    )
-    try:
-        assert window._pdf_landscape.isChecked()
-        assert not window._pdf_portrait.isChecked()
-        # Portrait chosen again is remembered too
-        window._pdf_portrait.trigger()
-        assert window._pdf_portrait.isChecked()
-        assert not window._pdf_landscape.isChecked()
-        assert not commander_dialog_settings.value(
-            SETTING_EXPLORER_PDF_LANDSCAPE, type=bool
-        )
-    finally:
-        window.shut_down()
-        QApplication.processEvents()
+    export_pdf_to(explorer, tmp_path / "usage.pdf", monkeypatch, landscape=True)
+    assert written == [True, False, True]
+    # No orientation is kept between sessions
+    assert commander_dialog_settings.value("usageExplorer/pdfLandscape") is None
 
 
 def test_a_pdf_that_cannot_be_saved_is_said(explorer, tmp_path, monkeypatch):
