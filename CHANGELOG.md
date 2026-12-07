@@ -4,6 +4,8 @@ The user-visible changes in each release of the YellowDog CLI, the newest first.
 
 ## Unreleased
 
+- Commander: where the configuration file is your own (`~/.config/yellowdog/config.toml`), the Usage Explorer's command line names it by its full path, so a copied line finds it from any directory, where `-c config.toml` found it only in `~/.config/yellowdog`. On Windows, your own file is recognised whatever the case of its path, by Commander and by `yd doctor`.
+
 ## 15.30.0 — 2026-12-07
 
 ### Upgrading

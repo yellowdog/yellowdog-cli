@@ -6,7 +6,7 @@ import, Commander -- can use them.
 
 import os
 import sys
-from os.path import abspath, dirname, expanduser, isfile, join, relpath
+from os.path import abspath, dirname, expanduser, isfile, join, normcase, relpath
 
 from yellowdog_cli.utils.settings import (
     CONFIG_FILE_NAME,
@@ -80,6 +80,8 @@ def default_config_file() -> str:
 
 def is_user_config_file(path: str) -> bool:
     """
-    Whether 'path' is the user's own configuration file.
+    Whether 'path' is the user's own configuration file, compared as the
+    platform compares paths (normcase(): on Windows, case ignored and either
+    slash taken).
     """
-    return abspath(path) == abspath(user_config_file())
+    return normcase(abspath(path)) == normcase(abspath(user_config_file()))

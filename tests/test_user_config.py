@@ -14,7 +14,12 @@ from pathlib import Path
 
 import pytest
 
-from yellowdog_cli.utils.paths import default_config_file, user_config_file
+from yellowdog_cli.utils import paths
+from yellowdog_cli.utils.paths import (
+    default_config_file,
+    is_user_config_file,
+    user_config_file,
+)
 
 
 @pytest.fixture
@@ -48,6 +53,24 @@ class TestWhereItIs:
         assert user_config_file() == os.path.join(
             str(tmp_path), ".config", "yellowdog", "config.toml"
         )
+
+
+class TestIsTheUsersOwn:
+    def test_the_users_own_file_is(self, user_home):
+        assert is_user_config_file(user_config_file())
+
+    def test_another_file_is_not(self, user_home, tmp_path):
+        assert not is_user_config_file(str(tmp_path / "config.toml"))
+
+    def test_compared_as_the_platform_compares_paths(self, user_home, monkeypatch):
+        # Windows' paths ignore case: there, normcase() lowers it
+        monkeypatch.setattr(paths, "normcase", str.lower)
+        assert is_user_config_file(user_config_file().upper())
+
+    @pytest.mark.skipif(sys.platform != "win32", reason="Windows' paths ignore case")
+    def test_on_windows_a_path_differing_in_case_is(self, user_home):
+        assert is_user_config_file(user_config_file().upper())
+        assert is_user_config_file(user_config_file().replace("\\", "/"))
 
 
 class TestWhichFileIsRead:
