@@ -42115,6 +42115,19 @@
       "choices": null,
       "const": null,
       "default": null,
+      "dest": "usage_csv_file",
+      "kind": "_StoreAction",
+      "nargs": null,
+      "option_strings": [
+        "--csv-file"
+      ],
+      "required": false,
+      "type": null
+    },
+    {
+      "choices": null,
+      "const": null,
+      "default": null,
       "dest": "usage_pdf",
       "kind": "_StoreAction",
       "nargs": null,

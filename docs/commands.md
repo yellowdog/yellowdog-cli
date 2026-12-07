@@ -2370,6 +2370,7 @@ Key options:
 - `--reverse` — invert the whole order `--sort` gives
 - `--top <n>` — show the first `<n>` groups in the order `--sort` gives, the most total time first if not given, and the rest summed in one row, the line beneath the table saying how many are shown of them all (`5 of 872 rows`)
 - `--csv` — print the table's rows as CSV, with the hours as decimal hours and every status counted; not with `--json`
+- `--csv-file <file>` — write the rows `--csv` prints to a file, in UTF-8, rather than print the table; with `--pdf` or `--json`, beside them (the document's `csvFile` names it); not with `--csv`
 - `--pdf <file>` — write the report as a PDF file, as Commander's Usage Explorer saves it, rather than print the table (see **PDF report** below); it needs the `commander` extra
 - `--pdf-landscape` — lay the PDF's pages out landscape rather than portrait; only with `--pdf`
 - `--explorer` — open Commander's Usage Explorer on the view the command line describes, fetched at once, rather than print the table (see **Opening the Usage Explorer** below); it needs the `commander` extra
@@ -2419,7 +2420,7 @@ yd usage --by instance-id --top 10
 yd usage --from '3 months' --cost --by provider,instance-id --sort provider,cost
 
 # Every Compute Requirement's hours, for a spreadsheet
-yd usage --by namespace,cr --csv > usage.csv
+yd usage --by namespace,cr --csv-file usage.csv
 
 # All usage in every namespace, one row, with its cost
 yd usage --by none --cost
@@ -2511,7 +2512,7 @@ yd usage --by namespace,cr --cost --top 20 --pdf usage.pdf
 - **No display is needed**: the report is drawn the same way over SSH, in a scheduled job or in CI.
 - **Pages are A4, or US Letter** where the system's region measures in US units, portrait unless `--pdf-landscape` is given; a long table runs onto further pages.
 - **The table's columns are those it shows**, so `--columns` chooses them, and `--top` sums the rest into one row as the table does.
-- **With `--csv` or `--json`**, that output is printed as usual, and the PDF is written beside it. The `--json` document's `pdfFile` names the file, as an absolute path.
+- **With `--csv` or `--json`**, that output is printed as usual, and the PDF is written beside it. The `--json` document's `pdfFile` names the file, as an absolute path. With `--csv-file`, both files are written.
 - **A file that cannot be written** is an error naming it and the reason (exit code 1), a missing or read-only directory found before anything is fetched. On a Linux system with no fonts at all, the command says which packages to install rather than write a report with no text.
 
 **Opening the Usage Explorer.** `--explorer` opens Commander's Usage Explorer on its own, showing the view the rest of the command line describes, so a table seen in the terminal can be drilled into from where it is. The command returns when the window is closed.

@@ -4,6 +4,7 @@ The user-visible changes in each release of the YellowDog CLI, the newest first.
 
 ## Unreleased
 
+- `yd usage --csv-file <file>` writes the rows `--csv` prints to a file, in UTF-8, in place of the table, beside `--pdf` or `--json` (whose document's `csvFile` names it). It is a usage error (exit code 2) with `--csv` or `--explorer`.
 - Commander: the Usage Explorer's table fills its frame, its grid lines along its left and top with no space beside them.
 - Commander: the Usage Explorer's **Export** menu saves a PDF report with **Save PDF Report (Portrait)…** or **Save PDF Report (Landscape)…**, in place of **Save PDF Report…** and a **Portrait** or **Landscape** choice, which is no longer remembered.
 - Commander: the Usage Explorer's **Save CSV (Raw Numbers)…** is now **Save CSV (yd usage --csv)…**, and saves exactly what `yd usage --csv` prints for the view shown, running it in the window of the report shown: its headings (`running_hours`, `estimated_cost`, `share_of_cost`), a creator's ID beside its name, and no Total row or `Unpriced running (hours)` column. **Save CSV (As Shown)…** comes first in the menu, and **Include Total Row** applies to it alone.
