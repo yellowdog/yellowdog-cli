@@ -44,6 +44,7 @@ __all__ = [
     "StartView",
     "UnshownFilter",
     "command_line",
+    "csv_base_args",
     "day_end_text",
     "day_of",
     "day_start_text",
@@ -689,6 +690,14 @@ EXPLORER_OUTPUT_OPTIONS = frozenset({"--nf", "-q", "--json"})
 # leaves out with it: the row limit (VIEW_TOP_ROWS), since typed in a
 # terminal the command shows every row
 EXPLORER_VALUE_OPTIONS = frozenset({"--top"})
+
+
+def csv_base_args(arguments: list[str]) -> list[str]:
+    """
+    A view's base arguments for its CSV, as `yd usage --csv` prints it:
+    '--csv' in place of '--json'.
+    """
+    return ["--csv" if argument == "--json" else argument for argument in arguments]
 
 
 def command_line(arguments: list[str], windows: bool | None = None) -> str:

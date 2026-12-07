@@ -46,6 +46,7 @@ from yellowdog_cli._version import __version__
 from yellowdog_cli.commander import commander, usage_explorer
 from yellowdog_cli.commander.branding import BRANDING_IMAGE_SIZE
 from yellowdog_cli.commander.commander import YellowDogApp
+from yellowdog_cli.commander.output_model import EXECUTING
 from yellowdog_cli.commander.output_pane import (
     TABLE_OUTLINE_RGB_DARK,
     TABLE_OUTLINE_RGB_LIGHT,
@@ -486,7 +487,11 @@ def is_view(command: str, args: list[str]) -> bool:
     """
     Whether a child is a view's yd usage run, not the kept reports' listing.
     """
-    return command == "yd usage" and "--reports" not in args
+    return command == "yd usage" and "--reports" not in args and "--csv" not in args
+
+
+# What the fake 'yd usage --csv' prints, a quoted comma and all
+CSV_OUTPUT = 'namespace,instances\n"team,render",17\nteam-sim,3\n'
 
 
 def usage_answer(command: str, args: list[str]):
@@ -499,6 +504,8 @@ def usage_answer(command: str, args: list[str]):
         return json.dumps(NAMESPACES), "", 0, 0
     if "--reports" in args:
         return json.dumps(KEPT), "", 0, 0
+    if "--csv" in args:
+        return CSV_OUTPUT, "WARNING: a note on stderr\n", 0, 0
     by = value_of(args, "--by") or "namespace"
     reused = value_of(args, "--from") == FROM_TEXT and "--refresh" not in args
     if by == "namespace":
@@ -551,6 +558,7 @@ def settle(explorer) -> None:
                     explorer._runner,
                     explorer._namespace_runner,
                     explorer._reports_runner,
+                    explorer._csv_runner,
                 )
             )
         )
@@ -1217,8 +1225,6 @@ def test_rows_past_the_first_are_summed_and_can_all_be_shown(explorer, children)
     assert cells(explorer, 3)[0] == "Total"
     assert explorer._row_count.text() == "2 of 3 rows"
     assert "rows" not in explorer._notes.text()
-    # The CSV of raw numbers labels the summed row as the table does
-    assert model.raw_rows([0, 1])[3] == ["(1 more)", "1"]
     # The summed row is no group to drill into
     started = len(children.started)
     double_click_row(explorer, 2)
@@ -1423,10 +1429,6 @@ def test_the_share_column_follows_the_cost(explorer, children):
     click_heading(explorer, "Share of cost")
     settle(explorer)
     assert value_of(usage_args(children), "--sort") == "cost"
-    # The raw export gives the fraction
-    raw = model.raw_rows([0, column])
-    assert raw[0] == ["Namespace", "Share of cost (fraction)"]
-    assert raw[1][1] == "0.8867"
     # Without the cost, the share of the time
     explorer._cost.click()
     settle(explorer)
@@ -1891,7 +1893,7 @@ def test_the_dog_is_shown_at_the_top_right(explorer):
 
 def export_to(explorer, path, monkeypatch, raw: bool = False) -> list[dict]:
     """
-    Choose Export CSV's As Shown (or Raw Numbers) with the save dialog
+    Choose Export CSV's As Shown (or yd usage --csv) with the save dialog
     answering 'path' (None: dismissed), returning what the dialog was asked.
     """
     asked: list[dict] = []
@@ -1910,12 +1912,12 @@ def read_csv(path) -> list[list[str]]:
         return list(csv.reader(file))
 
 
-def test_export_offers_raw_numbers_first_each_format_with_its_tick(explorer):
+def test_export_offers_the_table_as_shown_first_each_format_with_its_tick(explorer):
     assert explorer._export.text() == "Export"
     menu = explorer._export.menu()
     assert [action.text() for action in menu.actions()] == [
-        "Save CSV (Raw Numbers)…",
         "Save CSV (As Shown)…",
+        "Save CSV (yd usage --csv)…",
         "Include Total Row",
         "",
         "Save PDF Report…",
@@ -2079,9 +2081,8 @@ def test_a_dismissed_pdf_export_writes_nothing(explorer, tmp_path, monkeypatch):
     assert not list(tmp_path.glob("*.pdf"))
 
 
-@pytest.mark.parametrize("raw", [True, False])
 def test_the_total_row_can_be_left_out_of_an_export(
-    explorer, tmp_path, monkeypatch, raw, commander_dialog_settings
+    explorer, tmp_path, monkeypatch, commander_dialog_settings
 ):
     explorer._export_total.trigger()
     assert not explorer._export_total.isChecked()
@@ -2090,13 +2091,13 @@ def test_the_total_row_can_be_left_out_of_an_export(
         is False
     )
     target = tmp_path / "out.csv"
-    export_to(explorer, target, monkeypatch, raw=raw)
+    export_to(explorer, target, monkeypatch)
     rows = read_csv(target)
     assert len(rows) == 1 + explorer._model.rowCount() - 1
     assert "Total" not in [row[0] for row in rows[1:]]
     # Ticked again, it is back
     explorer._export_total.trigger()
-    export_to(explorer, target, monkeypatch, raw=raw)
+    export_to(explorer, target, monkeypatch)
     assert read_csv(target)[-1][0] == "Total"
 
 
@@ -2115,58 +2116,85 @@ def test_leaving_out_the_total_row_is_remembered(
         QApplication.processEvents()
 
 
-def test_export_of_raw_numbers(explorer, tmp_path, monkeypatch):
+def csv_args(children) -> list[str]:
+    """
+    The arguments of the latest 'yd usage --csv' child.
+    """
+    [args] = [a for c, a in children.started if c == "yd usage" and "--csv" in a][-1:]
+    return args
+
+
+def test_raw_numbers_are_what_yd_usage_csv_prints(
+    explorer, children, tmp_path, monkeypatch
+):
     target = tmp_path / "raw.csv"
-    export_to(explorer, target, monkeypatch, raw=True)
-    rows = read_csv(target)
-    assert rows[0] == [
-        "Namespace",
-        "Instances",
-        "Running (hours)",
-        "Stopped (hours)",
-        "Total (hours)",
-        "Est. cost (USD)",
-        "Unpriced running (hours)",
-        "Share of cost (fraction)",
-    ]
-    body = json.loads(usage_answer("yd usage", ["--by", "namespace"])[0])
-    expected = [
-        [
-            name,
-            str(source["instances"]),
-            str(source["hours"]["running"]),
-            str(source["hours"]["stopped"]),
-            str(source["hours"]["total"]),
-            str(source["estimatedCost"]),
-            str(source["unpricedRunningHours"]),
-            str(source["share"]["cost"]),
-        ]
-        for name, source in (
-            *((g["namespace"], g) for g in body["groups"]),
-            ("Total", body["total"]),
-        )
-    ]
-    assert rows[1:] == expected
-    assert rows[1][1:3] == ["17", "47.2"]
-    assert rows[1][5:] == ["248.1", "0.7", "0.8867"]
-
-
-def test_a_raw_status_column_is_in_hours(explorer, tmp_path, monkeypatch):
-    explorer._show_column("pending", True)
-    target = tmp_path / "raw.csv"
-    export_to(explorer, target, monkeypatch, raw=True)
-    rows = read_csv(target)
-    at = rows[0].index("Pending (hours)")
-    assert at < rows[0].index("Total (hours)")
-    assert rows[1][at] == "0.0"
-
-
-def test_a_raw_export_without_cost_has_no_cost_columns(explorer, tmp_path, monkeypatch):
-    explorer._cost.click()
+    explorer._refresh.click()
     settle(explorer)
+    [asked] = export_to(explorer, target, monkeypatch, raw=True)
+    assert re.fullmatch(r"usage-\d{8}-\d{6}\.csv", os.path.basename(asked["directory"]))
+    settle(explorer)
+    # The view shown, pinned to its report's window and never refreshed, as
+    # CSV in place of JSON, with the base arguments otherwise as they were
+    args = csv_args(children)
+    assert args[: len(BASE_ARGS)] == ["-c", "config.toml", "--nf", "-q", "--csv"]
+    assert args[len(BASE_ARGS) :] == view_args(
+        explorer._shown.scope, list(explorer._shown.levels)
+    )
+    assert value_of(args, "--from") == FROM_TEXT
+    assert "--refresh" not in args
+    # Written as printed, byte for byte
+    with open(target, encoding="utf-8", newline="") as file:
+        assert file.read() == CSV_OUTPUT
+    assert explorer.log_lines[-2].startswith(f"{EXECUTING}'yd usage ")
+    assert "--csv" in explorer.log_lines[-2]
+    assert explorer.log_lines[-1] == f"Saved the Usage Explorer's table to '{target}'"
+
+
+def test_raw_numbers_carry_the_columns_shown(explorer, children, tmp_path, monkeypatch):
+    export_to(explorer, tmp_path / "default.csv", monkeypatch, raw=True)
+    settle(explorer)
+    # The default columns: no '--columns', as the command line shown has none
+    assert "--columns" not in csv_args(children)
+    explorer._show_column("pending", True)
+    export_to(explorer, tmp_path / "pending.csv", monkeypatch, raw=True)
+    settle(explorer)
+    assert value_of(csv_args(children), "--columns") == (
+        "instances,running,stopped,pending,total,cost,share"
+    )
+
+
+def test_a_dismissed_raw_export_runs_nothing(explorer, children, tmp_path, monkeypatch):
+    started = len(children.started)
+    export_to(explorer, None, monkeypatch, raw=True)
+    settle(explorer)
+    assert len(children.started) == started
+    assert not list(tmp_path.glob("*.csv"))
+
+
+def test_a_failed_raw_export_is_said_and_writes_nothing(
+    explorer, children, tmp_path, monkeypatch
+):
+    children.answer = lambda c, a: (
+        ("", "ERROR : no permission\n", 5, 0) if "--csv" in a else usage_answer(c, a)
+    )
     target = tmp_path / "raw.csv"
     export_to(explorer, target, monkeypatch, raw=True)
-    assert read_csv(target)[0][-2:] == ["Total (hours)", "Share of time (fraction)"]
+    settle(explorer)
+    assert not target.exists()
+    assert explorer.log_lines[-1] == (
+        f"Could not save the table to '{target}': ERROR : no permission"
+    )
+    assert explorer._notes.text().startswith("Could not save the table")
+
+
+def test_a_raw_export_to_a_path_that_cannot_be_written_is_said(
+    explorer, tmp_path, monkeypatch
+):
+    export_to(explorer, tmp_path, monkeypatch, raw=True)
+    settle(explorer)
+    assert explorer.log_lines[-1].startswith(
+        f"Could not save the table to '{tmp_path}'"
+    )
 
 
 def test_export_saves_the_table_as_shown(explorer, tmp_path, monkeypatch):
@@ -2319,7 +2347,8 @@ def test_a_figure_column_can_be_hidden_and_stays_so(
     assert shown_headings(explorer)[-2:] == ["Total (h:mm)", "Share of time"]
     target = tmp_path / "out.csv"
     export_to(explorer, target, monkeypatch, raw=True)
-    assert "Stopped (hours)" not in read_csv(target)[0]
+    settle(explorer)
+    assert value_of(csv_args(children), "--columns") == "instances,running,total,share"
 
 
 def reports_runs(children) -> int:
@@ -3494,14 +3523,13 @@ def test_the_total_label_column_neither_moves_nor_is_removed(explorer, children)
     assert explorer._model.sort_key(0) is None
 
 
-@pytest.mark.parametrize("raw", [False, True])
 def test_the_total_row_alone_is_exported_whatever_include_total_says(
-    explorer, children, tmp_path, monkeypatch, raw
+    explorer, children, tmp_path, monkeypatch
 ):
     total_alone(explorer, children)
     explorer._export_total.setChecked(False)
     target = tmp_path / "usage.csv"
-    export_to(explorer, target, monkeypatch, raw=raw)
+    export_to(explorer, target, monkeypatch)
     rows = read_csv(target)
     assert len(rows) == 2
     assert rows[0][0] == "" and rows[1][:2] == ["Total", "20"]

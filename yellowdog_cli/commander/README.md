@@ -64,7 +64,7 @@
    * [Troubleshooting](#troubleshooting)
 
 <!-- Created by https://github.com/ekalinin/github-markdown-toc -->
-<!-- Added by: pwt, at: Fri Nov 27 14:44:09 GMT 2026 -->
+<!-- Added by: pwt, at: Mon Dec  7 09:55:58 GMT 2026 -->
 
 <!--te-->
 
@@ -565,7 +565,7 @@ The **←** and **→** buttons step back and forth through your command history
 4. Click a crumb or press **Back** (Alt+Left; Cmd+[ on macOS) to go back up, and **Forward** (Alt+Right; Cmd+] on macOS) to go down again to a level you left, or tick keys in **Total by** to regroup the level you are on: tick **Region** beside **Namespace**, for example, for a row per namespace and region. Type in **Find**, beside **Total by**, to show only the rows whose first column holds that text. Click a heading to sort by it, and again to reverse. Shift-click another heading to sort by it next, within the first.
 5. Change **Window** (a preset: the last 24 hours, 7 days or 30 days, this week from Monday, this month or last month, in UTC; or type **From** and **Until** as `yd usage --from` and `--until` read them, or choose a day from the calendar in each) or **Namespace**, then click **Fetch Report** to start again at the top. A namespace whose usage for the window shown is already kept loads at once. **Kept Reports**, at the end of the Window row, lists the reports kept from earlier runs (`yd usage --reports`); choosing one sets the window and namespace to its own and shows it at once, without fetching it. **Refresh Report** fetches the report again straight away, and Cmd/Ctrl+R runs the latest view again (or fetches the report awaited).
 
-Beneath the table, a count says how many rows it has (`4 rows`). The notes beneath that say when the report covers only the namespaces the Application can read usage in, and repeat any warning the CLI gave. The line beneath them names the report's window and when it was fetched, and the last line is the `yd usage` command of the view, as you would run it in a terminal, which **Copy** puts on the clipboard. **Export**, at the right of the breadcrumb, saves the table to a CSV file, with raw numbers or as shown, or the view as a PDF report for printing.
+Beneath the table, a count says how many rows it has (`4 rows`). The notes beneath that say when the report covers only the namespaces the Application can read usage in, and repeat any warning the CLI gave. The line beneath them names the report's window and when it was fetched, and the last line is the `yd usage` command of the view, as you would run it in a terminal, which **Copy** puts on the clipboard. **Export**, at the right of the breadcrumb, saves the table to a CSV file, as shown or as `yd usage --csv` prints it, or the view as a PDF report for printing.
 
 ### Running the Explorer on Its Own
 
@@ -636,10 +636,10 @@ Everything else is as in Commander: the explorer's own preferences are shared wi
 **The command line prints the table shown.** The command beneath the table, typed in a terminal, prints the same table: the same columns, the Total row, and the row count. Where the columns shown are not `yd usage`'s default, it carries `--columns` naming them (`--columns instances,running,total,cost,share`), and it changes as columns are hidden or shown.
  The cost column comes and goes with **Estimated cost**. A hidden column stays hidden at every level, and an export leaves it out.
 
-**Exporting.** **Export**'s menu saves the view in three forms, and the report itself, grouped by format, each format's settings beneath its exports. The CSV forms write the table's visible columns, with any hidden column left out, and every row in the order shown, ending with the **Total** row unless **Include Total Row**, under the CSV saves and ticked at first, is unticked. A PDF report always ends with it. A CSV file is UTF-8, suggested as `usage-<date>-<time>.csv` in the configuration file's directory, or the directory you last saved to this session.
+**Exporting.** **Export**'s menu saves the view in three forms, and the report itself, grouped by format, each format's settings beneath its exports. Both CSV forms write the table's visible columns, with any hidden column left out, and every row in the order shown. A CSV file is UTF-8, suggested as `usage-<date>-<time>.csv` in the configuration file's directory, or the directory you last saved to this session.
 
-- **Save CSV (Raw Numbers)…** for a spreadsheet: Instances as a count, each time in decimal hours (its heading says `(hours)`), and the cost as a plain number, empty where nothing was priced. An `Unpriced running (hours)` column follows the cost, giving the running time no list price covered, which the table marks with `+`.
-- **Save CSV (As Shown)…**: the headings and cells exactly as displayed (`Running (h:mm)`, `47:12`, `248.10+`).
+- **Save CSV (As Shown)…**: the headings and cells exactly as displayed (`Running (h:mm)`, `47:12`, `248.10+`), ending with the **Total** row unless **Include Total Row**, under the CSV saves and ticked at first, is unticked.
+- **Save CSV (yd usage --csv)…** for a spreadsheet: exactly what the command line beneath the table prints with `--csv`, run in the window of the report shown. Times are decimal hours and the cost a plain number, empty where nothing was priced. It has no Total row.
 - **Save PDF Report…**: the view as a report to print or share, suggested as `usage-<date>-<time>.pdf`. See [The PDF Report](#the-pdf-report).
 - **Save Report Zip…**: the usage report as the Platform sent it, its summary, Compute Requirement and Instance CSV files, suggested as `usage-report-<from>-to-<until>.zip`. It is the whole report the view reads: for a namespace read from a kept report of every namespace, that report, every namespace's.
 

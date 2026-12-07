@@ -115,6 +115,7 @@ from yellowdog_cli.commander.usage_views import (
     Scope,
     StartView,
     command_line,
+    csv_base_args,
     day_end_text,
     day_of,
     day_start_text,
@@ -266,11 +267,15 @@ class UsageRunner(QObject):
         working_dir: Callable[[], str],
         base_args: Callable[[], list[str]],
         command: str = "yd usage",
+        text: bool = False,
     ) -> None:
         super().__init__(parent)
         self._working_dir = working_dir
         self._base_args = base_args
         self._command = command
+        # A success's standard output as its result's document, as printed,
+        # where it is not a JSON document ('yd usage --csv')
+        self._text = text
         self._runs: dict[int, _Run] = {}
         self._latest = 0
         # Children are killed before the parent's destruction takes the
@@ -429,6 +434,10 @@ class UsageRunner(QObject):
             exit_code, error = STOPPED_EXIT_CODE, STOPPED_MESSAGE
         elif failed_to_start:
             error = f"{self._command} could not be started: {process.errorString()}"
+        elif exit_code == 0 and self._text:
+            document = out or ""
+            warnings = error_lines(error)
+            error = ""
         elif exit_code == 0:
             document = self._parse(out or "")
             if document is not None:
@@ -1075,6 +1084,13 @@ class UsageExplorer(QDialog):
         # Kept Reports
         self._reports_runner = UsageRunner(self, working_dir, base_args)
         self._reports_runner.finished.connect(self._on_reports)
+        # Save CSV (yd usage --csv): the view shown as `yd usage --csv` prints it,
+        # to the file the user named (_csv_target)
+        self._csv_runner = UsageRunner(
+            self, working_dir, lambda: csv_base_args(self._base_args()), text=True
+        )
+        self._csv_runner.finished.connect(self._on_csv)
+        self._csv_target: str | None = None
         self._tick = QTimer(self)
         self._tick.setInterval(OVERLAY_TICK_MS)
         self._tick.timeout.connect(self._show_elapsed)
@@ -1338,17 +1354,17 @@ class UsageExplorer(QDialog):
         )
         self._export.setEnabled(False)
         export_menu = QMenu(self._export)
-        self._export_raw = QAction("Save CSV (Raw Numbers)…", export_menu)
-        export_menu.addAction(self._export_raw)
-        self._export_raw.setToolTip(
-            "Instances, hours as decimals and the cost as a number,"
-            " with the running hours no price covered"
-        )
-        self._export_raw.triggered.connect(partial(self._export_csv, True))
         self._export_shown = QAction("Save CSV (As Shown)…", export_menu)
         export_menu.addAction(self._export_shown)
         self._export_shown.setToolTip("Every cell as the table shows it")
         self._export_shown.triggered.connect(partial(self._export_csv, False))
+        self._export_raw = QAction("Save CSV (yd usage --csv)…", export_menu)
+        export_menu.addAction(self._export_raw)
+        self._export_raw.setToolTip(
+            "The view as 'yd usage --csv' prints it: hours as decimals,"
+            " the cost as a number"
+        )
+        self._export_raw.triggered.connect(partial(self._export_csv, True))
         self._export_pdf_action = QAction("Save PDF Report…", export_menu)
         self._export_pdf_action.setToolTip(
             "The view as a report for printing: the period, headline figures"
@@ -1365,7 +1381,7 @@ class UsageExplorer(QDialog):
             )
         )
         self._export_total.setToolTip(
-            "End a CSV file with the table's Total row; a PDF report always has it"
+            "End an As Shown CSV file with the table's Total row; a PDF report always has it"
         )
         self._export_total.toggled.connect(
             lambda checked: file_dialogs.dialog_settings().setValue(
@@ -1705,6 +1721,7 @@ class UsageExplorer(QDialog):
         self._runner.stop_all()
         self._namespace_runner.stop_all()
         self._reports_runner.stop_all()
+        self._csv_runner.stop_all()
         self._tick.stop()
         self.close()
 
@@ -2557,19 +2574,25 @@ class UsageExplorer(QDialog):
         if self._shown_args is None or shown is None:
             self._command_line.setText(self._requested_line)
         else:
-            visible = self._visible_figures()
-            default = default_columns(
-                shown.scope.costed,
-                shown.scope.statuses or None,
-                INSTANCE_LEVEL in self._model.by,
+            self._command_line.setText(
+                command_line([*self._shown_args, *self._columns_args(shown)])
             )
-            columns = (
-                ["--columns", ",".join(visible)]
-                if visible and visible != default
-                else []
-            )
-            self._command_line.setText(command_line([*self._shown_args, *columns]))
         self._command_line.setCursorPosition(0)
+
+    def _columns_args(self, shown: "_View") -> list[str]:
+        """
+        '--columns' and the figure columns shown, where they are not those
+        yd usage shows by default (default_columns()); else nothing.
+        """
+        visible = self._visible_figures()
+        default = default_columns(
+            shown.scope.costed,
+            shown.scope.statuses or None,
+            INSTANCE_LEVEL in self._model.by,
+        )
+        return (
+            ["--columns", ",".join(visible)] if visible and visible != default else []
+        )
 
     def _apply_hidden_columns(self) -> None:
         """
@@ -2651,12 +2674,15 @@ class UsageExplorer(QDialog):
 
     def _export_csv(self, raw: bool) -> None:
         """
-        The table's visible columns, saved to a CSV file the user names, in
-        UTF-8: raw figures (UsageTableModel.raw_rows()) or the cells as shown,
-        the Total row left out unless Include Total Row is ticked or it is the
-        only row (a level totalled by no key); the outcome
-        logged, and a failure shown too.
+        The table saved to a CSV file the user names, in UTF-8: raw, as
+        `yd usage --csv` prints the view (_export_raw_csv()), or the visible
+        columns' cells as shown, the Total row left out unless Include Total
+        Row is ticked or it is the only row (a level totalled by no key); the
+        outcome logged, and a failure shown too.
         """
+        if raw:
+            self._export_raw_csv()
+            return
         columns = [
             column
             for column in range(self._model.columnCount())
@@ -2664,7 +2690,7 @@ class UsageExplorer(QDialog):
         ]
         if not columns:
             return
-        rows = self._model.raw_rows(columns) if raw else self._model.text_rows(columns)
+        rows = self._model.text_rows(columns)
         # The Total row alone is the view, whatever Include Total Row says
         if (
             self._model.has_total
@@ -2683,6 +2709,64 @@ class UsageExplorer(QDialog):
         try:
             with open(path, "w", encoding="utf-8", newline="") as file:
                 csv.writer(file).writerows(rows)
+        except OSError as error:
+            message = EXPORT_FAILED.format(path=path, error=error)
+            self.logged.emit(message)
+            self._say([message], error=True)
+            return
+        self.logged.emit(EXPORTED_LOG.format(path=path))
+
+    def _export_raw_csv(self) -> None:
+        """
+        Save CSV (yd usage --csv): the view shown run as `yd usage --csv`, in its
+        report's window (pinned, so the kept report is used again) and never
+        refreshed, with the columns shown ('--columns' as the command line
+        shown has it), its output written to the file the user names as it
+        was printed (_on_csv()), so the file is the command's.
+        """
+        shown = self._shown
+        if shown is None:
+            return
+        name = datetime.now().strftime(EXPORT_NAME_FORMAT)
+        path = self._file_dialogs.save_file(
+            caption="Export CSV",
+            directory=os.path.join(self._working_dir(), name),
+            file_pattern=EXPORT_FILTER,
+        )
+        if path is None:
+            return
+        arguments = [
+            *view_args(shown.scope, list(shown.levels)),
+            *self._columns_args(shown),
+        ]
+        try:
+            line = command_line([*csv_base_args(self._base_args()), *arguments])
+        except UnusableArguments:
+            # The runner reports it as the export's failure
+            line = ""
+        if line:
+            self.logged.emit(
+                f"{EXECUTING}'{line}' in directory '{self._working_dir()}'"
+            )
+        self._csv_target = path
+        self._csv_runner.run(arguments)
+
+    def _on_csv(self, result: RunResult) -> None:
+        """
+        The raw CSV export's run ended: its output written to the file named,
+        as printed, or why not said and logged.
+        """
+        path, self._csv_target = self._csv_target, None
+        if path is None:
+            return
+        if result.exit_code != 0 or not isinstance(result.document, str):
+            message = EXPORT_FAILED.format(path=path, error=result.error)
+            self.logged.emit(message)
+            self._say([message], error=True)
+            return
+        try:
+            with open(path, "w", encoding="utf-8", newline="") as file:
+                file.write(result.document)
         except OSError as error:
             message = EXPORT_FAILED.format(path=path, error=error)
             self.logged.emit(message)
