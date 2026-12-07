@@ -4,11 +4,18 @@ The user-visible changes in each release of the YellowDog CLI, the newest first.
 
 ## Unreleased
 
+### Upgrading
+
+These changes alter what an existing script or configuration will see:
+
+- **`yd resource create` shows a new or regenerated Application key ID and secret as TOML**, a `[common]` section with `key` and `secret` to paste into a `config.toml`, in place of the two `Application Key ID`/`Application Key Secret` lines. A script reading those lines can read the `key` and `secret` lines instead, or use `--json` (`apiKeyId`, `apiKeySecret`).
+
+### Other changes
+
 - `yd usage --csv-file <file>` writes the rows `--csv` prints to a file, in UTF-8, in place of the table, beside `--pdf` or `--json` (whose document's `csvFile` names it). It is a usage error (exit code 2) with `--csv` or `--explorer`.
 - Commander: the Usage Explorer's table fills its frame, its grid lines along its left and top with no space beside them.
 - Commander: the Usage Explorer's **Export** menu saves a PDF report with **Save PDF Report (Portrait)…** or **Save PDF Report (Landscape)…**, in place of **Save PDF Report…** and a **Portrait** or **Landscape** choice, which is no longer remembered.
 - Commander: the Usage Explorer's **Save CSV (Raw Numbers)…** is now **Save CSV (yd usage --csv)…**, and saves exactly what `yd usage --csv` prints for the view shown, running it in the window of the report shown: its headings (`running_hours`, `estimated_cost`, `share_of_cost`), a creator's ID beside its name, and no Total row or `Unpriced running (hours)` column. **Save CSV (As Shown)…** comes first in the menu, and **Include Total Row** applies to it alone.
-- `yd resource create` shows a new or regenerated Application key ID and secret as TOML, a `[common]` section with `key` and `secret` to paste into a `config.toml`, in place of the two `Application Key ID`/`Application Key Secret` lines.
 
 ## 15.29.0 — 2026-12-04
 
