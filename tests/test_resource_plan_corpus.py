@@ -44,7 +44,6 @@ from yellowdog_cli.utils import resource_creation, resource_planners
 from yellowdog_cli.utils.debug_log import set_debug_logging
 from yellowdog_cli.utils.entity_names import (
     RN_ALLOWANCE,
-    RN_APPLICATION,
     RN_CONFIGURED_POOL,
     RN_CREDENTIAL,
     RN_EXTERNAL_USER,
@@ -78,11 +77,6 @@ AGAINST_ITSELF = {
 # A specification 'yd resource create' fails for want of a 'namespace'
 # (resource_live.py), as the plan does, against nothing or itself
 MISSING_NAMESPACE = "Expected property 'namespace' to be defined"
-
-# An existing Application granted Keyrings is refused by the real run
-# without '--regenerate-app-keys' (check_keyring_grants()), so the plan
-# fails it too: the creator's own refusal, not a difference
-KEYRING_GRANT_REFUSED = "granting it access to Keyring(s) needs its API key"
 
 
 @pytest.fixture(autouse=True)
@@ -192,10 +186,6 @@ def test_against_itself_everything_is_unchanged_or_unknown(
         resource_type = specification["resource"]
         if fails_for_want_of_a_namespace(path, specification):
             assert record["error"] == MISSING_NAMESPACE, _shown(record)
-            continue
-        if resource_type == RN_APPLICATION and specification.get("keyrings"):
-            assert record["action"] == "failed", _shown(record)
-            assert KEYRING_GRANT_REFUSED in record["error"], _shown(record)
             continue
         if resource_type == RN_CONFIGURED_POOL:
             # The Platform refuses a second pool of the name, as the real run

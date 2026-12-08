@@ -36,7 +36,6 @@ from tests.resource_plan_platform import (  # noqa: F401 (the fixture)
 from yellowdog_cli.utils import resource_creation
 from yellowdog_cli.utils.entity_names import (
     RN_ALLOWANCE,
-    RN_APPLICATION,
     RN_CONFIGURED_POOL,
     RN_CREDENTIAL,
 )
@@ -141,11 +140,8 @@ def test_creating_the_held_corpus_again_writes_nothing_but_the_always_sent(
     expected_writes = []
     for specification, record in zip(specifications, records):
         resource_type = specification["resource"]
-        if fails_for_want_of_a_namespace(path, specification) or (
-            resource_type == RN_APPLICATION and specification.get("keyrings")
-        ):
-            # Refused by the creator as by the plan (no namespace; a
-            # Keyring granted to an existing Application needs its key)
+        if fails_for_want_of_a_namespace(path, specification):
+            # Refused by the creator as by the plan (no namespace)
             assert record["action"] == "failed", record
             continue
         assert record["action"] == CREATED_AGAIN.get(resource_type, "unchanged"), record

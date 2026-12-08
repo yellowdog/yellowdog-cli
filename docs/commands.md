@@ -1386,7 +1386,7 @@ Key options:
 - `--set <property=value>` — a property of that resource, the value read as JSON where it can be (a number, a list, an object, `true`, `null`) and as text otherwise; repeatable, each property once; needs `--type`
 - `--match-allowances-by-description`/`-M` — match using the `description` property when updating Allowances (an Allowance specification's `id`, which replaces that one Allowance, needs no `-M`)
 - `--show-keyring-passwords` — display the YellowDog-generated password when creating a Keyring
-- `--regenerate-app-keys` — regenerate the application key and secret when updating an Application; required to grant an existing Application access to Keyrings
+- `--regenerate-app-keys` — regenerate the application key and secret when updating an Application; required to grant an existing Application access to a Keyring it does not yet have
 - `--force-update` — update every existing resource, even one that `yd resource plan` finds unchanged
 - `--no-resequence` — process the resources strictly in the order supplied, rather than in dependency order
 - `--dry-run`/`-D` — report what would be created or updated, without applying any changes; a template named in an Allowance or Compute Requirement Template that does not exist yet is left as named, since an earlier specification in the same run may create it
@@ -1453,7 +1453,7 @@ How each type is written:
 
 - **Groups** are written with their roles, each role and the namespaces of its scope by name.
 - **Applications and Users** are written with their Groups by name, a User by its `username` (Internal Users) or `name` (External Users).
-- **An Application's Keyring access** is not written, since granting it to an existing Application needs `--regenerate-app-keys`. A warning names each Application that has any.
+- **An Application's Keyring access** is not written, so the specification leaves its access as it is. A warning names each Application that has any.
 - **Attribute Definitions.** Only the account's own Attribute Definitions, named `user.…`, are exported, the Platform's own being read-only.
 - **`--name`** matches a Namespace Policy's namespace, by which it is named, an Allowance's description, a Credential's Keyring's name and a User's `name`.
 - **Credentials' secrets.** Each Credential's required fields other than its name and description are written as variables, since the Platform does not return them: `{{<keyring>_<credential>_<field>}}`. They are numbered where two Credentials' would share a name, which a warning lists, and are supplied with `-v` or `YD_VAR_*` to `yd resource create`.

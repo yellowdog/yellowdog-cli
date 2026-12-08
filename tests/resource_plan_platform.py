@@ -48,6 +48,7 @@ from yellowdog_client.model import (
     ImageOsType,
     InternalUser,
     Keyring,
+    KeyringAccessor,
     KeyringCredential,
     MachineImageFamily,
     MachineImageFamilySummary,
@@ -705,6 +706,17 @@ def hold(platform: FakePlatform, specification: dict) -> None:
                 held.id,
                 *(_held_group(platform, name) for name in resource.get("groups", [])),
             )
+            # Granted the Keyrings it names, as 'yd resource create' leaves it
+            for name in resource.get("keyrings", []):
+                keyring = _held_keyring(platform, name, "a Keyring")
+                keyring.accessors = [
+                    *(keyring.accessors or []),
+                    KeyringAccessor(
+                        accessorId=held.id,
+                        accessorType="Application",
+                        accessorName=held.name,
+                    ),
+                ]
         case "InternalUser" | "ExternalUser":
             user: Any
             if resource_type == "InternalUser":

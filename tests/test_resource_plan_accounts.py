@@ -16,6 +16,8 @@ from yellowdog_client.model import (
     Group,
     GroupRole,
     InternalUser,
+    Keyring,
+    KeyringAccessor,
     NamespaceRef,
     RoleSummary,
 )
@@ -33,6 +35,7 @@ from yellowdog_cli.utils.entity_names import (
     RN_EXTERNAL_USER,
     RN_GROUP,
     RN_INTERNAL_USER,
+    RN_KEYRING,
 )
 from yellowdog_cli.utils.exit_codes import NotFoundError
 from yellowdog_cli.utils.resource_creation import CreateOptions
@@ -209,8 +212,31 @@ def _application(platform: FakePlatform, name: str, *groups: Group) -> Applicati
     return held
 
 
+def _keyring(platform: FakePlatform, name: str, *granted: Application) -> None:
+    """
+    A held Keyring, to whose accessors each Application 'granted' belongs.
+    """
+    platform.holding(
+        RN_KEYRING,
+        Keyring(
+            name=name,
+            description="keys",
+            credentials=[],
+            accessors=[
+                KeyringAccessor(
+                    accessorId=app.id,
+                    accessorType="Application",
+                    accessorName=app.name,
+                )
+                for app in granted
+            ],
+        ),
+    )
+
+
 def test_a_new_application_is_created(platform):
     _group(platform, "renderers")
+    _keyring(platform, "kr")
     entry = _plan(
         platform,
         RN_APPLICATION,
@@ -223,6 +249,9 @@ def test_application_groups_and_keyrings(platform, regenerating):
     renderers, viewers = _group(platform, "renderers"), _group(platform, "viewers")
     _group(platform, "admins")
     held = _application(platform, "app", renderers, viewers)
+    _keyring(platform, "kr-1", held)
+    _keyring(platform, "kr-2")
+    _keyring(platform, "kr-3", held)
     entry = _plan(
         platform,
         RN_APPLICATION,
@@ -230,19 +259,55 @@ def test_application_groups_and_keyrings(platform, regenerating):
             "name": "app",
             "description": "app",
             "groups": ["renderers", "admins", "new-group"],
-            "keyrings": ["kr-1", "kr-2"],
+            "keyrings": ["kr-1", "kr-2", "new-keys"],
         },
-        planned={(RN_GROUP, "new-group")},
+        planned={(RN_GROUP, "new-group"), (RN_KEYRING, "new-keys")},
     )
     assert (entry.action, entry.id) == ("update", held.id)
     assert entry.changes == (
         Change("groups", None, "admins", "added"),
         Change("groups", None, ToBeCreated("new-group"), "added"),
         Change("groups", "viewers", None, "removed"),
-        Change("keyrings", None, "kr-1", "added"),
         Change("keyrings", None, "kr-2", "added"),
+        Change("keyrings", None, "new-keys", "added"),
+        Change("keyrings", "kr-3", None, "removed"),
         Change("apiKey", None, "regenerated", "changed"),
     )
+
+
+def test_keyrings_already_granted_are_unchanged_needing_no_key(platform):
+    held = _application(platform, "app")
+    _keyring(platform, "kr", held)
+    entry = _plan(
+        platform,
+        RN_APPLICATION,
+        {"name": "app", "description": "app", "keyrings": ["kr"]},
+    )
+    assert (entry.action, entry.changes) == ("unchanged", ())
+
+
+def test_a_keyring_revoked_needs_no_key(platform):
+    held = _application(platform, "app")
+    _keyring(platform, "kr", held)
+    entry = _plan(
+        platform, RN_APPLICATION, {"name": "app", "description": "app", "keyrings": []}
+    )
+    assert entry.changes == (Change("keyrings", "kr", None, "removed"),)
+
+
+def test_another_applications_access_is_not_this_ones(platform):
+    _application(platform, "app")
+    _keyring(platform, "kr", _application(platform, "other"))
+    entry = _plan(
+        platform, RN_APPLICATION, {"name": "app", "description": "app", "keyrings": []}
+    )
+    assert (entry.action, entry.changes) == ("unchanged", ())
+
+
+def test_a_missing_keyring_fails_the_application(platform):
+    _application(platform, "app")
+    with pytest.raises(NotFoundError, match="Keyring 'nope' not found"):
+        _plan(platform, RN_APPLICATION, {"name": "app", "keyrings": ["nope"]})
 
 
 def test_application_groups_not_compared_without_groups(platform):
@@ -262,6 +327,7 @@ def test_an_unknown_group_fails_the_application(platform):
 
 def test_keyrings_on_an_existing_application_need_its_key(platform):
     _application(platform, "app")
+    _keyring(platform, "kr")
     with pytest.raises(ValueError, match="--regenerate-app-keys"):
         _plan(platform, RN_APPLICATION, {"name": "app", "keyrings": ["kr"]})
 

@@ -50,6 +50,7 @@ from yellowdog_client.model.exceptions import InvalidRequestException
 from yellowdog_cli.utils.context import RunContext
 from yellowdog_cli.utils.direct_http import post, put
 from yellowdog_cli.utils.entity_names import (
+    KEYRING_ACCESSOR_APPLICATION,
     RN_ADD_APPLICATION_REQUEST,
     RN_ALLOWANCE,
     RN_APPLICATION,
@@ -1819,13 +1820,14 @@ def prepare_application(
     ctx: RunContext,
     resource: dict,
     planned: set[tuple[str, str]] | None = None,
-) -> tuple[str, dict, set[str] | None, list[str]]:
+) -> tuple[str, dict, set[str] | None, list[str] | None]:
     """
     An Application specification resolved as the real run sends it,
     touching nothing: its name, the specification less its 'groups' and
     'keyrings', the IDs of its Groups (None without 'groups'; a Group
     'planned' has, not yet existing, as its name), and the names of the
-    Keyrings it is to be granted.
+    Keyrings it is to have access to (None without 'keyrings'), each found
+    to exist, or 'planned'.
     """
     try:
         name = resource[PROP_NAME]
@@ -1833,10 +1835,58 @@ def prepare_application(
         raise missing_property(e) from e
 
     groups: list[str] | None = resource.pop(PROP_GROUPS, None)
-    keyrings: list[str] = resource.pop(PROP_KEYRINGS, None) or []
-    # Every Group is resolved before anything is changed
+    keyrings: list[str] | None = resource.pop(PROP_KEYRINGS, None)
+    # Every Group and Keyring is resolved before anything is changed
     new_group_ids = None if groups is None else _group_ids(ctx, groups, planned)
+    if keyrings:
+        _check_keyrings_exist(ctx, keyrings, planned)
     return name, resource, new_group_ids, keyrings
+
+
+def _check_keyrings_exist(
+    ctx: RunContext, keyrings: list[str], planned: set[tuple[str, str]] | None
+) -> None:
+    """
+    Fail on the first Keyring named that does not exist, and that 'planned'
+    does not hold.
+    """
+    held = {summary.name for summary in ctx.client.keyring_client.find_all_keyrings()}
+    for keyring in keyrings:
+        if keyring not in held and (RN_KEYRING, keyring) not in (planned or set()):
+            raise NotFoundError(f"Keyring '{keyring}' not found")
+
+
+def application_keyring_names(ctx: RunContext, app_id: str) -> set[str]:
+    """
+    The names of the Keyrings the Application 'app_id' has access to: every
+    Keyring read in full, those whose accessors include it (an Application
+    accessor of its ID; Users are accessors too).
+    """
+    names: set[str] = set()
+    for summary in ctx.client.keyring_client.find_all_keyrings():
+        keyring = ctx.client.keyring_client.get_keyring(cast(str, summary.id))
+        if any(
+            accessor.accessorType == KEYRING_ACCESSOR_APPLICATION
+            and accessor.accessorId == app_id
+            for accessor in keyring.accessors or []
+        ):
+            names.add(cast(str, keyring.name))
+    return names
+
+
+def keyring_changes(
+    ctx: RunContext, app_id: str, keyrings: list[str]
+) -> tuple[list[str], list[str]]:
+    """
+    The Keyrings an existing Application is to be granted, in the order
+    given, and those it is to lose, in name order, for its access to match
+    'keyrings'.
+    """
+    current = application_keyring_names(ctx, app_id)
+    return (
+        [keyring for keyring in keyrings if keyring not in current],
+        sorted(current - set(keyrings)),
+    )
 
 
 def check_keyring_grants(name: str, keyrings: list[str]) -> None:
@@ -1856,9 +1906,10 @@ def check_keyring_grants(name: str, keyrings: list[str]) -> None:
 def create_application(ctx: RunContext, resource: dict):
     """
     Create or update an application, the groups it belongs to (by their
-    names or IDs) and the Keyrings it may access. Without 'groups' an
-    existing application's groups are left as they are; with 'groups' they
-    are made to match it, so '[]' removes them all.
+    names or IDs) and the Keyrings it may access. Without 'groups' (or
+    'keyrings') an existing application's groups (or Keyring access) are
+    left as they are; with it they are made to match it, so '[]' removes
+    them all.
     """
     name, resource, new_group_ids, keyrings = prepare_application(ctx, resource)
 
@@ -1874,7 +1925,7 @@ def _add_application(
     resource: dict,
     name: str,
     new_group_ids: set[str] | None,
-    keyrings: list[str],
+    keyrings: list[str] | None,
 ):
     """
     Add a new application, its groups and its Keyring grants.
@@ -1912,13 +1963,17 @@ def _update_application(
     name: str,
     app_id: str,
     new_group_ids: set[str] | None,
-    keyrings: list[str],
+    keyrings: list[str] | None,
 ):
     """
     Update an existing application, including its groups, its key (with
-    '--regenerate-app-keys') and its Keyring grants.
+    '--regenerate-app-keys') and its Keyring access: those not yet granted
+    granted (which needs the new key), those not listed revoked.
     """
-    check_keyring_grants(name, keyrings)
+    granted, revoked = (
+        keyring_changes(ctx, app_id, keyrings) if keyrings is not None else ([], [])
+    )
+    check_keyring_grants(name, granted)
     if not confirmed(f"Update Application '{name}' ({app_id})?"):
         record_resource(RN_APPLICATION, name, app_id, "skipped")
         return
@@ -1937,13 +1992,43 @@ def _update_application(
         clear_application_caches()
         if api_key is not None:
             _show_key_and_secret(api_key)
-    record_resource(RN_APPLICATION, name, app.id, "updated", **_key_and_secret(api_key))
+    access: dict[str, Any] = {
+        **({"keyringsGranted": granted} if granted else {}),
+        **({"keyringsRevoked": revoked} if revoked else {}),
+    }
+    record_resource(
+        RN_APPLICATION, name, app.id, "updated", **_key_and_secret(api_key), **access
+    )
     print_quiet_result(app.id)
     if _OPTIONS.regenerate_app_keys and api_key is None:
         raise RuntimeError("Application updated, but no new API key was returned")
 
-    if keyrings:
-        _grant_keyrings(ctx, keyrings, app_id, cast(ApiKey, api_key), "updated")
+    _revoke_keyrings(ctx, revoked, app_id)
+    if granted:
+        _grant_keyrings(ctx, granted, app_id, cast(ApiKey, api_key), "updated")
+
+
+def _revoke_keyrings(ctx: RunContext, keyrings: list[str], app_id: str):
+    """
+    Revoke the application's access to Keyrings; a revocation that fails
+    fails the resource, after the others have been tried.
+    """
+    failures: list[tuple[str, Exception]] = []
+    for keyring_name in keyrings:
+        try:
+            ctx.client.keyring_client.revoke_application_access_to_keyring(
+                keyring_name, app_id
+            )
+            print_info(f"Revoked Application access to Keyring '{keyring_name}'")
+        except Exception as e:
+            failures.append((keyring_name, e))
+    if failures:
+        keyring_names = ", ".join(f"'{k}'" for k, _ in failures)
+        raise RuntimeError(
+            f"Application updated, but access to"
+            f" {plural('Keyring', len(failures))} {keyring_names}"
+            f" could not be revoked: {failures[0][1]}"
+        ) from failures[0][1]
 
 
 def _grant_keyrings(

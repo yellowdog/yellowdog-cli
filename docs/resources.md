@@ -44,13 +44,14 @@
    * [Applications](#applications)
          * [Details](#details-12)
       * [Granting Keyring Access](#granting-keyring-access)
+         * [Keyring Access Details](#keyring-access-details)
       * [Creating and Regenerating Application Keys](#creating-and-regenerating-application-keys)
    * [Users](#users)
          * [Details](#details-13)
    * [Namespaces](#namespaces)
 
 <!-- Created by https://github.com/ekalinin/github-markdown-toc -->
-<!-- Added by: pwt, at: Tue Dec  8 10:09:37 GMT 2026 -->
+<!-- Added by: pwt, at: Tue Dec  8 10:59:52 GMT 2026 -->
 
 <!--te-->
 
@@ -189,7 +190,7 @@ yd resource plan --fail-on-changes resources/*.jsonnet
 - A **Configured Worker Pool** or an **Allowance** is always `New`, since neither is ever updated. A Configured Worker Pool whose name a Worker Pool in its namespace already holds, even one shut down, fails, as the real run does, since the Platform refuses it. With `--match-allowances-by-description`/`-M`, an Allowance's line lists the Allowances it would replace.
 - A **String** or **Numeric Attribute Definition** is compared property by property. A property the definition holds and the specification leaves out is shown as cleared, since the real run sends it unset and the Platform then clears it.
 - A **Group** is compared by its `description`, and, when the specification gives `roles`, by the roles added and removed in each scope.
-- An **Application** is compared by its `description` and, when the specification gives `groups`, by the Groups it joins and leaves. With `--regenerate-app-keys`, its line says the key would be regenerated, never showing a key.
+- An **Application** is compared by its `description` and, when the specification gives `groups` or `keyrings`, by the Groups it joins and leaves and the Keyrings it is granted and loses. With `--regenerate-app-keys`, its line says the key would be regenerated, never showing a key.
 - A **User** is compared by the Groups it joins and leaves, when the specification gives `groups`. A User not found fails, as the real run does.
 - A **Namespace** is `Unchanged` when it exists, and a **Namespace Policy** is compared by its `autoscalingMaxNodes`.
 - A **Credential** is `New` when its Keyring holds none of its name, and otherwise `Unknown`. Its line names its Keyring: `Credential 'aws' in Keyring 'cloud-credentials'`.
@@ -960,7 +961,7 @@ An Application can be given a list of Groups to belong to, each named by its nam
 
 ### Granting Keyring Access
 
-An optional `keyrings` list grants the Application access to Keyrings, named by their names.
+An optional `keyrings` list gives the Application access to Keyrings, named by their names, as `groups` gives its Groups.
 
 ```json
 {
@@ -970,15 +971,25 @@ An optional `keyrings` list grants the Application access to Keyrings, named by 
 }
 ```
 
-When an Application is **created**, the grant uses the API key the Platform returns at creation, and needs no further options.
+Without `keyrings`, an existing Application's Keyring access is left as it is. With it, access is made to match it: Keyrings not yet granted are granted, and those no longer listed are revoked, so `"keyrings": []` revokes all of its access.
 
-When an Application is **updated**, the grant needs the Application's API key, which the Platform returns only when the key is created. So an update with a `keyrings` list is refused unless `--regenerate-app-keys` is given, and the newly generated key is then used for the grant:
+When an Application is **created**, the grants use the API key the Platform returns at creation, and need no further options.
+
+When an existing Application is **granted** a Keyring, the grant needs the Application's API key, which the Platform returns only when the key is created. So an update with a Keyring to grant is refused unless `--regenerate-app-keys` is given, and the newly generated key is then used for the grant:
 
 ```shell
 yd resource create --regenerate-app-keys render-pipeline.json
 ```
 
-A grant that fails (because the Keyring does not exist, for example) fails the Application, after the other Keyrings have been tried.
+Revoking access, or listing Keyrings already granted, needs no key.
+
+#### Keyring Access Details
+
+**Every Keyring named must exist** (or be created earlier in the same run), or the Application fails before anything is changed. A grant or revocation that fails fails the Application, after the others have been tried.
+
+**Finding the current access** reads every Keyring, one request each, since a Keyring lists the Applications and Users with access to it; this is done only when `keyrings` is given.
+
+**An Application that created a Keyring** has access to it from the start, so leaving that Keyring out of its own `keyrings` list revokes its access.
 
 ### Creating and Regenerating Application Keys
 

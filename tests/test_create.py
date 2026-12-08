@@ -500,10 +500,106 @@ def test_an_application_with_no_groups_leaves_them_all(existing_application):
     )
 
 
+def _application(accessor_id: str = "aid") -> SimpleNamespace:
+    return SimpleNamespace(
+        accessorType="Application", accessorId=accessor_id, accessorName="a"
+    )
+
+
+def _held_keyrings(env, accessors: dict[str, list]) -> None:
+    """
+    The Keyrings the Platform holds, by name, with their accessors.
+    """
+    keyrings = env.client.keyring_client
+    keyrings.find_all_keyrings.return_value = [
+        SimpleNamespace(id=f"kid-{name}", name=name) for name in accessors
+    ]
+    keyrings.get_keyring.side_effect = lambda kid: SimpleNamespace(
+        id=kid,
+        name=kid.removeprefix("kid-"),
+        accessors=accessors[kid.removeprefix("kid-")],
+    )
+
+
+def _revoked(env) -> list[str]:
+    return [
+        c.args[0]
+        for c in env.client.keyring_client.revoke_application_access_to_keyring.call_args_list
+    ]
+
+
+def _granted(env) -> list[str]:
+    return [
+        c.args[0]
+        for c in env.client.keyring_client.grant_application_access_to_keyring.call_args_list
+    ]
+
+
+def test_an_application_without_keyrings_leaves_its_access_alone(existing_application):
+    yd_create.create_application(_ctx(), {"name": "a"})
+    keyrings = existing_application.client.keyring_client
+    keyrings.find_all_keyrings.assert_not_called()
+    keyrings.revoke_application_access_to_keyring.assert_not_called()
+
+
+def test_a_keyring_left_out_is_revoked_needing_no_key(existing_application):
+    _held_keyrings(existing_application, {"a": [_application()], "b": [_application()]})
+    yd_create.create_application(_ctx(), {"name": "a", "keyrings": ["a"]})
+    assert _revoked(existing_application) == ["b"]
+    assert _granted(existing_application) == []
+    assert existing_application.records[-1]["keyringsRevoked"] == ["b"]
+
+
+def test_empty_keyrings_revokes_them_all(existing_application):
+    _held_keyrings(existing_application, {"a": [_application()], "b": [_application()]})
+    yd_create.create_application(_ctx(), {"name": "a", "keyrings": []})
+    assert sorted(_revoked(existing_application)) == ["a", "b"]
+
+
+def test_keyrings_already_granted_need_no_key(existing_application):
+    _held_keyrings(existing_application, {"a": [_application()], "b": []})
+    yd_create.create_application(_ctx(), {"name": "a", "keyrings": ["a"]})
+    assert _granted(existing_application) == [] and _revoked(existing_application) == []
+    assert "keyringsGranted" not in existing_application.records[-1]
+
+
 def test_keyrings_for_an_existing_application_need_its_key(existing_application):
+    _held_keyrings(existing_application, {"kr": []})
     with pytest.raises(ValueError, match="--regenerate-app-keys"):
         yd_create.create_application(_ctx(), {"name": "a", "keyrings": ["kr"]})
     existing_application.client.account_client.update_application.assert_not_called()
+
+
+def test_with_its_key_only_the_keyrings_not_yet_granted_are_granted(
+    existing_application,
+):
+    existing_application.args.regenerate_app_keys = True
+    existing_application.client.account_client.regenerate_application_api_key.return_value = SimpleNamespace(
+        id="key", secret="secret"
+    )
+    _held_keyrings(existing_application, {"a": [_application()], "c": []})
+    yd_create.create_application(_ctx(), {"name": "a", "keyrings": ["a", "c"]})
+    assert _granted(existing_application) == ["c"]
+    assert existing_application.records[-1]["keyringsGranted"] == ["c"]
+
+
+def test_a_missing_keyring_fails_the_application_before_any_change(
+    existing_application,
+):
+    _held_keyrings(existing_application, {"a": [_application()], "b": [_application()]})
+    with pytest.raises(NotFoundError, match="Keyring 'nope' not found"):
+        yd_create.create_application(_ctx(), {"name": "a", "keyrings": ["nope"]})
+    existing_application.client.account_client.update_application.assert_not_called()
+    assert _revoked(existing_application) == []
+
+
+def test_only_the_applications_own_access_counts(existing_application):
+    user = SimpleNamespace(accessorType="User", accessorId="aid", accessorName="a")
+    _held_keyrings(
+        existing_application, {"a": [_application("other-app")], "b": [user]}
+    )
+    yd_create.create_application(_ctx(), {"name": "a", "keyrings": []})
+    assert _revoked(existing_application) == []
 
 
 def test_a_keyring_grant_that_fails_fails_the_application(env, monkeypatch):
@@ -513,6 +609,7 @@ def test_a_keyring_grant_that_fails_fails_the_application(env, monkeypatch):
         application=SimpleNamespace(id="aid", name="a"),
         apiKey=SimpleNamespace(id="key", secret="secret"),
     )
+    _held_keyrings(env, {"kr1": [], "kr2": []})
     env.client.keyring_client.grant_application_access_to_keyring.side_effect = [
         None,
         _http_error(404),

@@ -73,6 +73,7 @@ from yellowdog_cli.utils.resource_creation import (
     check_keyring_grants,
     existing_image_family,
     existing_image_group,
+    keyring_changes,
     prepare_allowance,
     prepare_application,
     prepare_attribute_definition,
@@ -685,10 +686,11 @@ def plan_application(
 ) -> PlanEntry:
     """
     An Application, found by its name: its description, with 'groups'
-    given its Groups joined and left, the Keyrings it would be granted, and,
-    with '--regenerate-app-keys', its key regenerated, shown as that alone,
-    never a value. Keyrings for an existing Application without
-    '--regenerate-app-keys' fail it, as the real run does.
+    given its Groups joined and left, with 'keyrings' given the Keyrings it
+    would be granted and lose, and, with '--regenerate-app-keys', its key
+    regenerated, shown as that alone, never a value. Keyrings to be granted
+    to an existing Application without '--regenerate-app-keys' fail it, as
+    the real run does.
     """
     name, resource, new_group_ids, keyrings = prepare_application(
         ctx, resource, planned
@@ -696,7 +698,10 @@ def plan_application(
     app_id = get_application_id_by_name(ctx.client, name)
     if app_id is None:
         return PlanEntry(RN_APPLICATION, name, None, "create")
-    check_keyring_grants(name, keyrings)
+    granted, revoked = (
+        keyring_changes(ctx, app_id, keyrings) if keyrings is not None else ([], [])
+    )
+    check_keyring_grants(name, granted)
 
     existing = ctx.client.account_client.get_application(app_id)
     changes = resource_differences(
@@ -710,7 +715,8 @@ def plan_application(
             for group in get_application_group_summaries(ctx.client, app_id)
         }
         changes += _group_changes(ctx, current, new_group_ids, planned)
-    changes += [Change(PROP_KEYRINGS, None, keyring, "added") for keyring in keyrings]
+    changes += [Change(PROP_KEYRINGS, None, keyring, "added") for keyring in granted]
+    changes += [Change(PROP_KEYRINGS, keyring, None, "removed") for keyring in revoked]
     if run_options().regenerate_app_keys:
         changes.append(Change(API_KEY, None, API_KEY_REGENERATED, "changed"))
     return PlanEntry(
