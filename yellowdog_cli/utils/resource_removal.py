@@ -14,7 +14,7 @@ from typing import Any, cast
 
 from requests import Response
 from requests.exceptions import HTTPError
-from yellowdog_client.model import MachineImageFamily
+from yellowdog_client.model import MachineImageFamily, MachineImageGroup
 
 from yellowdog_cli.utils.context import RunContext
 from yellowdog_cli.utils.direct_http import delete
@@ -71,6 +71,8 @@ from yellowdog_cli.utils.property_names import (
     PROP_CREDENTIAL,
     PROP_DESCRIPTION,
     PROP_ID,
+    PROP_IMAGE_FAMILY_NAME,
+    PROP_IMAGE_GROUP_NAME,
     PROP_KEYRING_NAME,
     PROP_NAME,
     PROP_NAMESPACE,
@@ -284,6 +286,10 @@ def _remove_resource(ctx: RunContext, resource_type: str, resource: dict) -> Non
         remove_credential(ctx, resource)
     elif resource_type == RN_IMAGE_FAMILY:
         remove_image_family(ctx, resource)
+    elif resource_type == RN_IMAGE_GROUP:
+        remove_image_group(ctx, resource)
+    elif resource_type == RN_IMAGE:
+        remove_image(ctx, resource)
     elif resource_type == RN_CONFIGURED_POOL:
         remove_configured_worker_pool(ctx, resource)
     elif resource_type == RN_ALLOWANCE:
@@ -444,6 +450,79 @@ def remove_credential(ctx: RunContext, resource: dict):
     record_resource(
         RN_CREDENTIAL, credential_name, None, "removed", keyring=keyring_name
     )
+
+
+def _image_group_named(
+    ctx: RunContext, resource: dict
+) -> tuple[str, MachineImageGroup | None]:
+    """
+    The path of the Image Group a specification of its own names, or of
+    the group an Image's specification names, and the group, None if it
+    (or its family) does not exist.
+    """
+    try:
+        namespace = resource[PROP_NAMESPACE]
+        family_name = resource[PROP_IMAGE_FAMILY_NAME]
+        group_name = resource[
+            PROP_IMAGE_GROUP_NAME if PROP_IMAGE_GROUP_NAME in resource else PROP_NAME
+        ]
+    except KeyError as e:
+        raise missing_property(e) from e
+    path = NAMESPACE_PREFIX_SEPARATOR.join((namespace, family_name, group_name))
+    try:
+        return path, ctx.client.images_client.get_image_group_by_name(
+            namespace=namespace, family_name=family_name, group_name=group_name
+        )
+    except HTTPError as e:
+        if not is_http_not_found(e):
+            raise
+        return path, None
+
+
+def remove_image_group(ctx: RunContext, resource: dict) -> None:
+    """
+    Remove an Image Group named by a specification of its own, with its
+    Images.
+    """
+    path, group = _image_group_named(ctx, resource)
+    if group is None:
+        print_warning(f"Cannot find Machine Image Group '{path}'")
+        record_resource(RN_IMAGE_GROUP, path, None, "skipped")
+        return
+    if not confirmed(f"Remove Machine Image Group '{path}'?"):
+        record_resource(RN_IMAGE_GROUP, path, group.id, "skipped")
+        return
+    ctx.client.images_client.delete_image_group(group)
+    clear_image_caches()
+    print_info(f"Removed Machine Image Group '{path}' ({group.id})")
+    record_resource(RN_IMAGE_GROUP, path, group.id, "removed")
+
+
+def remove_image(ctx: RunContext, resource: dict) -> None:
+    """
+    Remove an Image named by a specification of its own, found in its group
+    by name, there being no lookup of an Image by name.
+    """
+    try:
+        image_name = resource[PROP_NAME]
+        resource[PROP_IMAGE_GROUP_NAME]
+    except KeyError as e:
+        raise missing_property(e) from e
+    group_path, group = _image_group_named(ctx, resource)
+    path = f"{group_path}{NAMESPACE_PREFIX_SEPARATOR}{image_name}"
+    held = (group.images if group is not None else None) or []
+    image = next((each for each in held if each.name == image_name), None)
+    if image is None:
+        print_warning(f"Cannot find Machine Image '{path}'")
+        record_resource(RN_IMAGE, path, None, "skipped")
+        return
+    if not confirmed(f"Remove Machine Image '{path}'?"):
+        record_resource(RN_IMAGE, path, image.id, "skipped")
+        return
+    ctx.client.images_client.delete_image(image)
+    clear_image_caches()
+    print_info(f"Removed Machine Image '{path}' ({image.id})")
+    record_resource(RN_IMAGE, path, image.id, "removed")
 
 
 def remove_image_family(ctx: RunContext, resource: dict):

@@ -10,8 +10,9 @@
 # '## Unreleased' in CHANGELOG.md, which the version bump replaces with the
 # version and date, so that 'main' never carries '## Unreleased'; they are
 # the release tag's message, and are printed at the end for the release
-# ticket. Once 'main' is pushed, a fresh, empty '## Unreleased' is committed
-# to 'next-version' alone, for the next release's notes. It asks whether 'make tox' has passed and
+# ticket. Once 'main' is pushed, 'next-version' is fast-forwarded to it, so
+# it carries the release's merge commit, and a fresh, empty '## Unreleased'
+# is committed to 'next-version' alone, for the next release's notes. It asks whether 'make tox' has passed and
 # whether to run the tests, carrying on without either if told to, and
 # refuses to release unsigned commits, which 'main' requires to be signed.
 # It builds the documentation site (the 'docs' extra) before committing
@@ -319,6 +320,12 @@ fi
 echo
 echo "--- Returning to next-version ---"
 _run git checkout next-version
+
+# 'next-version' brought level with 'main': the release's merge commit is
+# 'main' alone, and without this 'next-version' falls one commit further
+# behind 'main' at every release. 'main' is 'next-version' plus that merge,
+# so this always fast-forwards, and makes no commit to sign
+_run git merge --ff-only main
 
 # A fresh, empty '## Unreleased' for the next release's notes, on
 # 'next-version' alone: ahead of the first version heading

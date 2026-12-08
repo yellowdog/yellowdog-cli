@@ -3,6 +3,7 @@ The Usage Explorer's Qt-free logic (commander/usage_views.py): the window of a
 preset, the arguments of a view, drilling and a row's cells. Needs no Qt.
 """
 
+import os
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 
@@ -42,6 +43,8 @@ from yellowdog_cli.commander.usage_views import (
     window_time,
 )
 from yellowdog_cli.utils.command_registry import USAGE_GROUP_KEYS
+from yellowdog_cli.utils.paths import user_config_file
+from yellowdog_cli.utils.shell_command import shell_command
 
 NOW = datetime(2026, 11, 25, 15, 2, 30, tzinfo=timezone.utc)
 
@@ -331,6 +334,23 @@ def test_command_line_leaves_out_the_explorers_output_options():
         command_line(["-c", "config.toml", "--nf", "-q", "--json", "--by", "cr"])
         == "yd usage -c config.toml --by cr"
     )
+
+
+def test_command_line_names_the_users_own_configuration_by_its_path():
+    # Found by no directory but its own: a pasted line still finds it
+    path = user_config_file()
+    assert command_line(
+        ["-c", "config.toml", "--by", "cr"],
+        windows=False,
+        directory=os.path.dirname(path),
+    ) == shell_command(["yd", "usage", "-c", path, "--by", "cr"], windows=False)
+
+
+def test_command_line_names_any_other_configuration_as_given():
+    directory = os.path.join(os.sep, "work", "team-render")
+    assert command_line(
+        ["-c", "config.toml", "--by", "cr"], windows=False, directory=directory
+    ) == ("yd usage -c config.toml --by cr")
 
 
 def test_command_line_leaves_out_the_views_row_limit():

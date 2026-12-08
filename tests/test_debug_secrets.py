@@ -217,3 +217,44 @@ def test_no_credential_is_traced_by_an_export(
     assert CREDENTIAL_SUMMARY in output_file.read_text(encoding="utf-8")
     for secret in (CREDENTIAL_SUMMARY, KEY, SECRET):
         assert secret not in shown.err, secret
+
+
+# An Application's key, supplied in its specification to grant it Keyrings
+APP_KEY_SECRET = "APP-SECRET-5e2b9d7c1a"
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["resource", "create", "--dry-run"],
+        ["resource", "create", "--dry-run", "--json"],
+        ["resource", "create", "--jsonnet-dry-run"],
+        ["resource", "create", "--jsonnet-dry-run", "--json"],
+        ["resource", "plan"],
+    ],
+    ids=lambda args: " ".join(args),
+)
+@pytest.mark.parametrize("suffix", [".json", ".jsonnet"])
+def test_a_supplied_application_key_is_never_shown(
+    args, suffix, tmp_path, platform_url
+):
+    if suffix == ".jsonnet":
+        from yellowdog_cli.utils.check_imports import check_jsonnet_import
+
+        try:
+            check_jsonnet_import()
+        except ImportError as exc:
+            pytest.skip(str(exc))
+    specification = tmp_path / f"application{suffix}"
+    specification.write_text(
+        '{"resource": "Application", "name": "render-pipeline",'
+        ' "keyrings": ["render-keys"],'
+        ' "apiKey": {"id": "ydid:apikey:000000:x",'
+        f' "secret": "{APP_KEY_SECRET}"}}}}',
+        encoding="utf-8",
+    )
+    result = _run([*args, str(specification)], tmp_path, platform_url)
+    assert "DEBUG : " in result.stderr, result.stderr
+    for credential in (*CREDENTIALS, APP_KEY_SECRET):
+        assert credential not in result.stderr, credential
+        assert credential not in result.stdout, credential

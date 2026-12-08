@@ -284,6 +284,7 @@ def test_files_standard_input_and_an_inline_resource_are_all_loaded(load, tmp_pa
 KEYRING_ID = "ydid:keyring:000000:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 ALLOWANCE_ID = KEYRING_ID.replace("keyring", "allow")
 POOL_ID = KEYRING_ID.replace("keyring", "wrkrpool")
+GROUP_ID = KEYRING_ID.replace("keyring", "imggrp") + ":1"
 
 
 @pytest.mark.parametrize(
@@ -342,6 +343,36 @@ def test_what_is_refused_for_removal_by_name(argv, message, capsys):
         ("ConfiguredWorkerPool", "p", {"namespace": "ns", "name": "p"}),
         ("ComputeSourceTemplate", "s", {"namespace": "ns", "source": {"name": "s"}}),
         ("Credential", "kr/c", {"keyringName": "kr", "credential": {"name": "c"}}),
+        (
+            "MachineImageGroup",
+            "f/g",
+            {"namespace": "ns", "imageFamilyName": "f", "name": "g"},
+        ),
+        (
+            "MachineImageGroup",
+            "other/f/g",
+            {"namespace": "other", "imageFamilyName": "f", "name": "g"},
+        ),
+        (
+            "MachineImage",
+            "f/g/i",
+            {
+                "namespace": "ns",
+                "imageFamilyName": "f",
+                "imageGroupName": "g",
+                "name": "i",
+            },
+        ),
+        (
+            "MachineImage",
+            "other/f/g/i",
+            {
+                "namespace": "other",
+                "imageFamilyName": "f",
+                "imageGroupName": "g",
+                "name": "i",
+            },
+        ),
     ],
 )
 def test_a_name_is_the_specification_removal_reads(resource_type, target, expected):
@@ -445,6 +476,23 @@ def test_a_worker_pool_removed_by_id_is_named_as_its_specification_is():
     assert removable.resource_type == "ConfiguredWorkerPool"
 
 
+@pytest.mark.parametrize(
+    "resource_type, target",
+    [
+        ("MachineImageGroup", "g"),
+        ("MachineImageGroup", "a/b/c/d"),
+        ("MachineImage", "f/g"),
+        ("MachineImage", "a/b/c/d/e"),
+    ],
+)
+def test_an_image_group_or_image_named_by_too_few_or_many_parts_is_refused(
+    resource_type, target
+):
+    from yellowdog_cli.utils.resource_targets import name_problem
+
+    assert name_problem(resource_type, target) is not None
+
+
 def test_every_type_is_removed_by_name_or_id_or_refused():
     from yellowdog_cli.utils.resource_targets import ID_TYPES, NAMED_TYPES, USER_TYPES
     from yellowdog_cli.utils.ydid_utils import REMOVABLE_YDID_TYPES
@@ -472,6 +520,8 @@ def test_every_type_is_removed_by_name_or_id_or_refused():
         (["--type", "StringAttributeDefinition", "gpu"], ["gpu"]),
         (["--type", "Credential", "kr/aws"], ["kr/aws"]),
         (["--type", "Allowance", ALLOWANCE_ID], [ALLOWANCE_ID]),
+        (["--type", "MachineImageGroup", "ns/f/g"], ["ns/f/g"]),
+        (["--type", "MachineImage", "f/g/i"], ["f/g/i"]),
     ],
 )
 def test_names_and_ids_are_shown(argv, shown):
@@ -492,6 +542,14 @@ def test_names_and_ids_are_shown(argv, shown):
             "an Allowance has no name; give its ID",
         ),
         (["--type", "Credential", "aws"], "'keyring/credential'"),
+        (
+            ["--type", "MachineImageGroup", "g"],
+            "an Image Group is named as '[namespace/]family/group', not 'g'",
+        ),
+        (
+            ["--type", "MachineImage", GROUP_ID],
+            f"'{GROUP_ID}' is not the ID of a MachineImage",
+        ),
     ],
 )
 def test_what_is_refused_for_showing_by_name(argv, message, capsys):

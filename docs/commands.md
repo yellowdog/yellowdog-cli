@@ -98,7 +98,7 @@
    * [Deprecated Commands](#deprecated-commands)
 
 <!-- Created by https://github.com/ekalinin/github-markdown-toc -->
-<!-- Added by: pwt, at: Thu Nov 26 10:54:14 GMT 2026 -->
+<!-- Added by: pwt, at: Tue Dec  8 10:09:34 GMT 2026 -->
 
 <!--te-->
 
@@ -1386,7 +1386,7 @@ Key options:
 - `--set <property=value>` — a property of that resource, the value read as JSON where it can be (a number, a list, an object, `true`, `null`) and as text otherwise; repeatable, each property once; needs `--type`
 - `--match-allowances-by-description`/`-M` — match using the `description` property when updating Allowances (an Allowance specification's `id`, which replaces that one Allowance, needs no `-M`)
 - `--show-keyring-passwords` — display the YellowDog-generated password when creating a Keyring
-- `--regenerate-app-keys` — regenerate the application key and secret when updating an Application; required to grant an existing Application access to Keyrings
+- `--regenerate-app-keys` — regenerate the application key and secret when updating an Application; required to grant an existing Application access to a Keyring it does not yet have, unless its specification gives its current key as `apiKey`
 - `--force-update` — update every existing resource, even one that `yd resource plan` finds unchanged
 - `--no-resequence` — process the resources strictly in the order supplied, rather than in dependency order
 - `--dry-run`/`-D` — report what would be created or updated, without applying any changes; a template named in an Allowance or Compute Requirement Template that does not exist yet is left as named, since an earlier specification in the same run may create it
@@ -1453,7 +1453,7 @@ How each type is written:
 
 - **Groups** are written with their roles, each role and the namespaces of its scope by name.
 - **Applications and Users** are written with their Groups by name, a User by its `username` (Internal Users) or `name` (External Users).
-- **An Application's Keyring access** is not written, since granting it to an existing Application needs `--regenerate-app-keys`. A warning names each Application that has any.
+- **An Application's Keyring access** is not written, so the specification leaves its access as it is. A warning names each Application that has any.
 - **Attribute Definitions.** Only the account's own Attribute Definitions, named `user.…`, are exported, the Platform's own being read-only.
 - **`--name`** matches a Namespace Policy's namespace, by which it is named, an Allowance's description, a Credential's Keyring's name and a User's `name`.
 - **Credentials' secrets.** Each Credential's required fields other than its name and description are written as variables, since the Platform does not return them: `{{<keyring>_<credential>_<field>}}`. They are numbered where two Credentials' would share a name, which a warning lists, and are supplied with `-v` or `YD_VAR_*` to `yd resource create`.
@@ -2149,7 +2149,7 @@ yd show [options] <yellowdog-id> [<yellowdog-id> ...]
 yd show [options] --type <resource-type> <name-or-id> [<name-or-id> ...]
 ```
 
-With `--type`, a resource can be given by its name instead: Keyrings, Groups and Applications by name; Compute Source and Requirement Templates, Image Families and Configured Worker Pools as `namespace/name`, or by name in the configured namespace; and Users (`--type InternalUser` or `ExternalUser`) by name or username. `yd resource show --type Keyring team-keys` shows the Keyring named `team-keys` as its ID would show it.
+With `--type`, a resource can be given by its name instead: Keyrings, Groups and Applications by name; Compute Source and Requirement Templates, Image Families and Configured Worker Pools as `namespace/name`, or by name in the configured namespace; Image Groups and Images by their paths, `namespace/family/group` and `namespace/family/group/image`, without the namespace in the configured one; and Users (`--type InternalUser` or `ExternalUser`) by name or username. `yd resource show --type Keyring team-keys` shows the Keyring named `team-keys` as its ID would show it.
 
 The types with no ID are shown by name too, as `yd resource list <type> --details` shows them: a Namespace by its name, a Namespace Policy by its namespace, a String or Numeric Attribute Definition by its name, and a Credential as `keyring/credential` (its name, description and type, as its Keyring holds it).
 

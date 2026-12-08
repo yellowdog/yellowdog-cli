@@ -1870,7 +1870,9 @@ class UsageExplorer(QDialog):
         self._resolving_refresh = refresh
         try:
             self._requested_args = [*self._base_args(), *arguments]
-            self._requested_line = command_line(self._requested_args)
+            self._requested_line = command_line(
+                self._requested_args, directory=self._working_dir()
+            )
         except UnusableArguments:
             # The runner reports it as that request's failure
             self._requested_args = None
@@ -2560,7 +2562,10 @@ class UsageExplorer(QDialog):
             self._command_line.setText(self._requested_line)
         else:
             self._command_line.setText(
-                command_line([*self._shown_args, *self._columns_args(shown)])
+                command_line(
+                    [*self._shown_args, *self._columns_args(shown)],
+                    directory=self._working_dir(),
+                )
             )
         self._command_line.setCursorPosition(0)
 
@@ -2725,7 +2730,10 @@ class UsageExplorer(QDialog):
             *self._columns_args(shown),
         ]
         try:
-            line = command_line([*csv_base_args(self._base_args()), *arguments])
+            line = command_line(
+                [*csv_base_args(self._base_args()), *arguments],
+                directory=self._working_dir(),
+            )
         except UnusableArguments:
             # The runner reports it as the export's failure
             line = ""

@@ -5,6 +5,7 @@ naming the file and the item, before anything indexes into it; and the
 per-resource failure for a missing 'resource' naming no internal key.
 """
 
+import json
 import logging
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -51,6 +52,112 @@ def test_a_file_that_is_no_object_or_list_is_named(load):
 def test_a_single_object_is_a_list_of_one(load):
     resources = load('{"resource": "Keyring", "name": "k"}')
     assert [r["name"] for r in resources] == ["k"]
+
+
+# An Image Group or Image declared twice
+
+
+def _family(groups: list | None = None) -> dict:
+    family = {
+        "resource": "MachineImageFamily",
+        "namespace": "ns",
+        "name": "f",
+        "osType": "LINUX",
+    }
+    return family if groups is None else {**family, "imageGroups": groups}
+
+
+def _group(name: str = "g", images: list | None = None, **parents) -> dict:
+    group = {"name": name, "osType": "LINUX", **parents}
+    return group if images is None else {**group, "images": images}
+
+
+def _split_group(name: str = "g", family: str = "f", **extra) -> dict:
+    return _group(
+        name,
+        resource="MachineImageGroup",
+        namespace="ns",
+        imageFamilyName=family,
+        **extra,
+    )
+
+
+def _image(name: str = "i", **parents) -> dict:
+    return {
+        "name": name,
+        "osType": "LINUX",
+        "provider": "AWS",
+        "providerImageId": "ami-0123456789abcdef0",
+        **parents,
+    }
+
+
+def _split_image(name: str = "i") -> dict:
+    return _image(
+        name,
+        resource="MachineImage",
+        namespace="ns",
+        imageFamilyName="f",
+        imageGroupName="g",
+    )
+
+
+def _loaded(load, *resources: dict) -> list[dict]:
+    return load(json.dumps(list(resources)))
+
+
+def test_a_group_nested_and_on_its_own_is_refused(load):
+    with pytest.raises(
+        ValueError, match="Machine Image Group 'ns/f/g' is declared twice"
+    ):
+        _loaded(load, _family([_group()]), _split_group())
+
+
+def test_an_image_nested_and_on_its_own_is_refused(load):
+    with pytest.raises(ValueError, match="Machine Image 'ns/f/g/i' is declared twice"):
+        _loaded(load, _split_group(images=[_image()]), _split_image())
+
+
+def test_a_group_on_its_own_twice_is_refused(load):
+    with pytest.raises(ValueError, match="'ns/f/g' is declared twice"):
+        _loaded(load, _split_group(), _split_group())
+
+
+def test_a_group_on_its_own_in_a_family_listing_its_groups_is_refused(load):
+    # The family's list leaves it out, so the family's update would remove it
+    with pytest.raises(
+        ValueError, match="'ns/f/b' is declared on its own, but Machine Image Family"
+    ):
+        _loaded(load, _family([_group("a")]), _split_group("b"))
+
+
+def test_an_image_on_its_own_in_a_group_listing_its_images_is_refused(load):
+    with pytest.raises(ValueError, match="'ns/f/g/j' is declared on its own"):
+        _loaded(load, _split_group(images=[]), _split_image("j"))
+
+
+def test_a_family_listing_one_group_twice_is_refused(load):
+    with pytest.raises(
+        ValueError,
+        match="Machine Image Group 'ns/f/g' is declared twice by Machine Image"
+        " Family 'ns/f'",
+    ):
+        _loaded(load, _family([_group(), _group()]))
+
+
+def test_a_group_listing_one_image_twice_is_refused(load):
+    with pytest.raises(
+        ValueError, match="Machine Image 'ns/f/g/i' is declared twice by a group"
+    ):
+        _loaded(load, _split_group(images=[_image(), _image()]))
+
+
+def test_groups_of_one_name_in_two_families_are_not_the_same(load):
+    assert len(_loaded(load, _split_group(family="f"), _split_group(family="f2"))) == 2
+
+
+def test_a_family_leaving_its_groups_out_and_a_group_on_its_own_are_accepted(load):
+    assert len(_loaded(load, _family(), _split_group(), _split_image())) == 3
 
 
 def test_a_missing_resource_type_is_left_to_each_resource(load):
@@ -102,6 +209,41 @@ def test_the_creation_order_names_every_resource_type_once():
     order = load_resources.RESOURCE_CREATION_ORDER
     assert len(order) == len(set(order))
     assert set(order) == set(RESOURCE_TYPES)
+
+
+def test_image_groups_then_images_come_straight_after_their_families():
+    # Before the templates that may name them
+    order = list(load_resources.RESOURCE_CREATION_ORDER)
+    family = order.index("MachineImageFamily")
+    assert order[family : family + 3] == [
+        "MachineImageFamily",
+        "MachineImageGroup",
+        "MachineImage",
+    ]
+
+
+@pytest.mark.parametrize(
+    "resource_type, resource, shown",
+    [
+        (
+            "MachineImageGroup",
+            {"namespace": "ns", "imageFamilyName": "f", "name": "g"},
+            "ns/f/g",
+        ),
+        (
+            "MachineImage",
+            {
+                "namespace": "ns",
+                "imageFamilyName": "f",
+                "imageGroupName": "g",
+                "name": "i",
+            },
+            "ns/f/g/i",
+        ),
+    ],
+)
+def test_an_image_group_or_image_is_shown_by_its_path(resource_type, resource, shown):
+    assert load_resources.resource_display_name(resource_type, resource) == shown
 
 
 @pytest.mark.parametrize(

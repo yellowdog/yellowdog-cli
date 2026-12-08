@@ -6,6 +6,7 @@ CLI's, read from its `--json` document.
 """
 
 import fnmatch
+import os
 import re
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
@@ -16,6 +17,7 @@ from yellowdog_cli.utils.command_registry import (
     USAGE_SORT_VALUE_KEYS,
     USAGE_STATUSES,
 )
+from yellowdog_cli.utils.paths import is_user_config_file
 from yellowdog_cli.utils.shell_command import shell_command
 from yellowdog_cli.utils.usage_text import (
     SHOWN_STATUS_ORDER,
@@ -700,21 +702,33 @@ def csv_base_args(arguments: list[str]) -> list[str]:
     return ["--csv" if argument == "--json" else argument for argument in arguments]
 
 
-def command_line(arguments: list[str], windows: bool | None = None) -> str:
+def command_line(
+    arguments: list[str], windows: bool | None = None, directory: str | None = None
+) -> str:
     """
     The command as typed in a shell, for display and copying, less
     EXPLORER_OUTPUT_OPTIONS and EXPLORER_VALUE_OPTIONS with their values:
     quoted for the platform's shell (shell_command(), 'windows' None for the
-    platform this runs on).
+    platform this runs on). With 'directory', the directory the command is
+    run in, the configuration file '-c' names is given by its path where it
+    is the user's own (paths.is_user_config_file()), which a line pasted in
+    any other directory would not find; any other is named as given, since
+    it is found from its own directory alone either way.
     """
     shown: list[str] = []
     skip = False
+    config = False
     for argument in arguments:
         if skip:
             skip = False
+        elif config:
+            config = False
+            path = os.path.join(directory, argument) if directory else argument
+            shown.append(path if is_user_config_file(path) else argument)
         elif argument in EXPLORER_VALUE_OPTIONS:
             skip = True
         elif argument not in EXPLORER_OUTPUT_OPTIONS:
+            config = argument == "-c"
             shown.append(argument)
     return shell_command(["yd", "usage", *shown], windows)
 

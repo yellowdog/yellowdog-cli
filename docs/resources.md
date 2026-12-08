@@ -28,6 +28,8 @@
    * [Compute Requirement Templates](#compute-requirement-templates)
          * [Details](#details-7)
    * [Image Families](#image-families)
+      * [Image Groups and Images on Their Own](#image-groups-and-images-on-their-own)
+         * [Image Group and Image Details](#image-group-and-image-details)
          * [Details](#details-8)
    * [Configured Worker Pools](#configured-worker-pools)
          * [Details](#details-9)
@@ -42,13 +44,14 @@
    * [Applications](#applications)
          * [Details](#details-12)
       * [Granting Keyring Access](#granting-keyring-access)
+         * [Keyring Access Details](#keyring-access-details)
       * [Creating and Regenerating Application Keys](#creating-and-regenerating-application-keys)
    * [Users](#users)
          * [Details](#details-13)
    * [Namespaces](#namespaces)
 
 <!-- Created by https://github.com/ekalinin/github-markdown-toc -->
-<!-- Added by: pwt, at: Mon Nov 23 15:12:05 GMT 2026 -->
+<!-- Added by: pwt, at: Tue Dec  8 10:59:52 GMT 2026 -->
 
 <!--te-->
 
@@ -187,7 +190,7 @@ yd resource plan --fail-on-changes resources/*.jsonnet
 - A **Configured Worker Pool** or an **Allowance** is always `New`, since neither is ever updated. A Configured Worker Pool whose name a Worker Pool in its namespace already holds, even one shut down, fails, as the real run does, since the Platform refuses it. With `--match-allowances-by-description`/`-M`, an Allowance's line lists the Allowances it would replace.
 - A **String** or **Numeric Attribute Definition** is compared property by property. A property the definition holds and the specification leaves out is shown as cleared, since the real run sends it unset and the Platform then clears it.
 - A **Group** is compared by its `description`, and, when the specification gives `roles`, by the roles added and removed in each scope.
-- An **Application** is compared by its `description` and, when the specification gives `groups`, by the Groups it joins and leaves. With `--regenerate-app-keys`, its line says the key would be regenerated, never showing a key.
+- An **Application** is compared by its `description` and, when the specification gives `groups` or `keyrings`, by the Groups it joins and leaves and the Keyrings it is granted and loses. With `--regenerate-app-keys`, its line says the key would be regenerated, never showing a key.
 - A **User** is compared by the Groups it joins and leaves, when the specification gives `groups`. A User not found fails, as the real run does.
 - A **Namespace** is `Unchanged` when it exists, and a **Namespace Policy** is compared by its `autoscalingMaxNodes`.
 - A **Credential** is `New` when its Keyring holds none of its name, and otherwise `Unknown`. Its line names its Keyring: `Credential 'aws' in Keyring 'cloud-credentials'`.
@@ -260,6 +263,7 @@ Every specification used with `yd resource create` and `yd resource remove` also
 - `"ComputeSourceTemplate"`
 - `"ComputeRequirementTemplate"`
 - `"MachineImageFamily"`
+- `"MachineImageGroup"`, `"MachineImage"` (see [Image Groups and Images on Their Own](#image-groups-and-images-on-their-own))
 - `"ConfiguredWorkerPool"`
 - `"Allowance"`
 - `"StringAttributeDefinition"`
@@ -442,13 +446,13 @@ generate-keyrings | yd resource create -
 
 **Rules for `--type` and `--set`.** A property is given once. The type is given with `--type` alone, not as `--set resource=...`. A resource given this way is checked against the schema, processed, reported and recorded exactly as one in a file is, and can be given with files too.
 
-**Naming a resource to remove.** A namespaced resource (a Compute Source or Requirement Template, an Image Family, a Configured Worker Pool) is named `namespace/name`, or by its name alone in the configured namespace. With no namespace configured, as with `-n ''`, a name alone is refused rather than looked for in every namespace. A Credential is named `keyring/credential`, and a Namespace Policy by its namespace.
+**Naming a resource to remove.** A namespaced resource (a Compute Source or Requirement Template, an Image Family, a Configured Worker Pool) is named `namespace/name`, or by its name alone in the configured namespace. With no namespace configured, as with `-n ''`, a name alone is refused rather than looked for in every namespace. A Credential is named `keyring/credential`, and a Namespace Policy by its namespace. An Image Group is named `namespace/family/group` and an Image `namespace/family/group/image`, either without its namespace in the configured one.
 
 **Resources removed by ID or by name only.** An Allowance has no name, so is removed by its ID, or with `--set description=...` and `--match-allowances-by-description`. A Namespace, Namespace Policy, Attribute Definition or Credential has no ID that removes it, so is removed by name. Users are not removed by the CLI.
 
 **Several names and IDs.** Names and IDs can be mixed, and each is removed once. An argument of the wrong kind, such as another type's ID, is refused before anything is removed. One that fails does not stop the rest.
 
-**Showing by name.** `yd resource show` finds every type with a name this way, for example `--type Keyring render-keys`, `--type NamespacePolicy render-dev` or `--type Credential render-keys/aws-creds`. An Allowance is shown by its ID.
+**Showing by name.** `yd resource show` finds every type with a name this way, for example `--type Keyring render-keys`, `--type NamespacePolicy render-dev`, `--type Credential render-keys/aws-creds` or `--type MachineImageGroup render-prod/windows-render-agent/v5_0_17`. An Allowance is shown by its ID.
 
 ## Preprocessing Resource Specifications
 
@@ -689,9 +693,53 @@ An Image Family holds Image Groups, which hold Images:
 
 When an Image Family is updated, its Image Groups and Images are matched to the existing ones by name, so each Image within a Group needs a name of its own.
 
+### Image Groups and Images on Their Own
+
+An Image Group or an Image can have a specification of its own, naming its family (and group) rather than being nested in it. This adds a new Image to an existing group without restating the family:
+
+```json
+{
+  "resource": "MachineImage",
+  "namespace": "image-processing",
+  "imageFamilyName": "windows-render-agent",
+  "imageGroupName": "v5_0_16",
+  "name": "win-2022-yd-agent-5_0_16-eu-west-3",
+  "osType": "WINDOWS",
+  "provider": "AWS",
+  "providerImageId": "ami-0cb09e7f49c1eb023",
+  "regions": ["eu-west-3"]
+}
+```
+
+An Image Group's specification names its family by `imageFamilyName` beside its `namespace`, and may nest its `images`:
+
+```json
+{
+  "resource": "MachineImageGroup",
+  "namespace": "image-processing",
+  "imageFamilyName": "windows-render-agent",
+  "name": "v5_0_17",
+  "osType": "WINDOWS"
+}
+```
+
+`yd resource create`, `yd resource plan` and `yd resource remove` take them as they take any resource. To manage a family's groups this way, leave `imageGroups` out of the family's specification, and `images` out of a group whose Images have specifications of their own.
+
+#### Image Group and Image Details
+
+**The parent must exist.** An Image Group whose family does not exist, or an Image whose group does not, fails with exit code 6, unless an earlier specification in the same run creates it.
+
+**Declared once.** An Image Group or Image declared by two specifications in one run, nested in its family or group and on its own, or on its own twice, or listed twice by one specification, is refused before anything is changed: each would make the members match its own list and remove the other's. So is one on its own whose family (or group), in the same run, lists its `imageGroups` (or `images`) without it, which would remove it. Across separate runs this cannot be checked, so leave the member list out of the specification that does not manage them.
+
+**Names.** They are reported, and named for `yd resource remove --type` and `yd resource show --type`, by their paths: `image-processing/windows-render-agent/v5_0_17` and `image-processing/windows-render-agent/v5_0_16/win-2022-yd-agent-5_0_16-eu-west-3`. The Images an Image Group's own specification nests are reported by their paths too.
+
+**Removal order.** Removing a directory of specifications removes Images first, then Image Groups, then families.
+
 #### Details
 
 **Renaming removes.** If the name of an Image Group or an Image is changed in the specification, the existing one with the previous name is removed from the Platform, after confirmation (which `--yes` skips), because it is no longer in the specification. To keep it, leave it in the specification and add new ones alongside.
+
+**A list left out is left alone.** Without `imageGroups`, an update leaves the family's Image Groups as they are; with it, they are made to match it, so `"imageGroups": []` removes them all. A group's `images` works the same way. `yd resource plan` compares them the same way.
 
 ## Configured Worker Pools
 
@@ -913,7 +961,7 @@ An Application can be given a list of Groups to belong to, each named by its nam
 
 ### Granting Keyring Access
 
-An optional `keyrings` list grants the Application access to Keyrings, named by their names.
+An optional `keyrings` list gives the Application access to Keyrings, named by their names, as `groups` gives its Groups.
 
 ```json
 {
@@ -923,15 +971,38 @@ An optional `keyrings` list grants the Application access to Keyrings, named by 
 }
 ```
 
-When an Application is **created**, the grant uses the API key the Platform returns at creation, and needs no further options.
+Without `keyrings`, an existing Application's Keyring access is left as it is. With it, access is made to match it: Keyrings not yet granted are granted, and those no longer listed are revoked, so `"keyrings": []` revokes all of its access.
 
-When an Application is **updated**, the grant needs the Application's API key, which the Platform returns only when the key is created. So an update with a `keyrings` list is refused unless `--regenerate-app-keys` is given, and the newly generated key is then used for the grant:
+When an Application is **created**, the grants use the API key the Platform returns at creation, and need no further options.
+
+When an existing Application is **granted** a Keyring, the grant needs the Application's API key, which the Platform returns only when the key is created. So an update with a Keyring to grant is refused unless `--regenerate-app-keys` is given, and the newly generated key is then used for the grant:
 
 ```shell
 yd resource create --regenerate-app-keys render-pipeline.json
 ```
 
-A grant that fails (because the Keyring does not exist, for example) fails the Application, after the other Keyrings have been tried.
+If you already hold the Application's current key, give it as `apiKey` instead, and the grant uses it, leaving the key in place. Its values usually come from variables, so the secret need not be written in the file:
+
+```json
+{
+    "resource": "Application",
+    "name": "render-pipeline",
+    "keyrings": ["render-keys", "test-keys"],
+    "apiKey": {"id": "{{render_key_id}}", "secret": "{{render_key_secret}}"}
+}
+```
+
+Revoking access, or listing Keyrings already granted, needs no key.
+
+#### Keyring Access Details
+
+**Every Keyring named must exist** (or be created earlier in the same run), or the Application fails before anything is changed. A grant or revocation that fails fails the Application, after the others have been tried.
+
+**Finding the current access** reads every Keyring, one request each, since a Keyring lists the Applications and Users with access to it; this is done only when `keyrings` is given.
+
+**An Application that created a Keyring** has access to it from the start, so leaving that Keyring out of its own `keyrings` list revokes its access.
+
+**A supplied `apiKey`** must be the Application's current key: the Platform refuses any other, and the Application fails, saying so. It is refused with `--regenerate-app-keys`, and for an Application that does not exist yet. Its secret is never shown: a dry run shows it as `<REDACTED>`, and no record or `--debug` trace holds it. It is not sent to the Platform with the Application.
 
 ### Creating and Regenerating Application Keys
 

@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 from requests import Response
 from requests.exceptions import HTTPError
-from yellowdog_client.model import ApiKey, Application
+from yellowdog_client.model import ApiKey, Application, Keyring, KeyringAccessor
 
 import yellowdog_cli.utils.results as results_module
 from tests.resource_plan_platform import (  # noqa: F401 (the fixture)
@@ -26,6 +26,7 @@ from tests.resource_plan_platform import (  # noqa: F401 (the fixture)
 from yellowdog_cli.utils import output_settings, resource_creation, resource_plan
 from yellowdog_cli.utils.entity_names import (
     RN_APPLICATION,
+    RN_KEYRING,
     RN_REQUIREMENT_TEMPLATE,
     RN_SOURCE_TEMPLATE,
 )
@@ -472,8 +473,41 @@ def _hold_application(platform: FakePlatform) -> Application:
     )
 
 
-def test_an_application_with_keyrings_is_never_skipped(platform, asked):
+def _hold_keyring(platform: FakePlatform, name: str, *granted: Application) -> None:
+    platform.holding(
+        RN_KEYRING,
+        Keyring(
+            name=name,
+            description="keys",
+            credentials=[],
+            accessors=[
+                KeyringAccessor(
+                    accessorId=app.id, accessorType="Application", accessorName=app.name
+                )
+                for app in granted
+            ],
+        ),
+    )
+
+
+def test_an_application_with_keyrings_already_granted_is_unchanged(platform, asked):
+    _hold_keyring(platform, "aws-keyring", _hold_application(platform))
+    _create(
+        platform,
+        {
+            "resource": "Application",
+            "name": "render-app",
+            "description": "Renders",
+            "keyrings": ["aws-keyring"],
+        },
+    )
+    assert [r["action"] for r in _records()] == ["unchanged"]
+    assert asked == []
+
+
+def test_an_application_with_a_keyring_to_grant_needs_its_key(platform, asked):
     _hold_application(platform)
+    _hold_keyring(platform, "aws-keyring")
     specification = {
         "resource": "Application",
         "name": "render-app",

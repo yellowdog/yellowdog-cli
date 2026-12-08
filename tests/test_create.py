@@ -500,10 +500,221 @@ def test_an_application_with_no_groups_leaves_them_all(existing_application):
     )
 
 
+def _application(accessor_id: str = "aid") -> SimpleNamespace:
+    return SimpleNamespace(
+        accessorType="Application", accessorId=accessor_id, accessorName="a"
+    )
+
+
+def _held_keyrings(env, accessors: dict[str, list]) -> None:
+    """
+    The Keyrings the Platform holds, by name, with their accessors.
+    """
+    keyrings = env.client.keyring_client
+    keyrings.find_all_keyrings.return_value = [
+        SimpleNamespace(id=f"kid-{name}", name=name) for name in accessors
+    ]
+    keyrings.get_keyring.side_effect = lambda kid: SimpleNamespace(
+        id=kid,
+        name=kid.removeprefix("kid-"),
+        accessors=accessors[kid.removeprefix("kid-")],
+    )
+
+
+def _revoked(env) -> list[str]:
+    return [
+        c.args[0]
+        for c in env.client.keyring_client.revoke_application_access_to_keyring.call_args_list
+    ]
+
+
+def _granted(env) -> list[str]:
+    return [
+        c.args[0]
+        for c in env.client.keyring_client.grant_application_access_to_keyring.call_args_list
+    ]
+
+
+def test_an_application_without_keyrings_leaves_its_access_alone(existing_application):
+    yd_create.create_application(_ctx(), {"name": "a"})
+    keyrings = existing_application.client.keyring_client
+    keyrings.find_all_keyrings.assert_not_called()
+    keyrings.revoke_application_access_to_keyring.assert_not_called()
+
+
+def test_a_keyring_left_out_is_revoked_needing_no_key(existing_application):
+    _held_keyrings(existing_application, {"a": [_application()], "b": [_application()]})
+    yd_create.create_application(_ctx(), {"name": "a", "keyrings": ["a"]})
+    assert _revoked(existing_application) == ["b"]
+    assert _granted(existing_application) == []
+    assert existing_application.records[-1]["keyringsRevoked"] == ["b"]
+
+
+def test_empty_keyrings_revokes_them_all(existing_application):
+    _held_keyrings(existing_application, {"a": [_application()], "b": [_application()]})
+    yd_create.create_application(_ctx(), {"name": "a", "keyrings": []})
+    assert sorted(_revoked(existing_application)) == ["a", "b"]
+
+
+def test_keyrings_already_granted_need_no_key(existing_application):
+    _held_keyrings(existing_application, {"a": [_application()], "b": []})
+    yd_create.create_application(_ctx(), {"name": "a", "keyrings": ["a"]})
+    assert _granted(existing_application) == [] and _revoked(existing_application) == []
+    assert "keyringsGranted" not in existing_application.records[-1]
+
+
 def test_keyrings_for_an_existing_application_need_its_key(existing_application):
+    _held_keyrings(existing_application, {"kr": []})
     with pytest.raises(ValueError, match="--regenerate-app-keys"):
         yd_create.create_application(_ctx(), {"name": "a", "keyrings": ["kr"]})
     existing_application.client.account_client.update_application.assert_not_called()
+
+
+def test_with_its_key_only_the_keyrings_not_yet_granted_are_granted(
+    existing_application,
+):
+    existing_application.args.regenerate_app_keys = True
+    existing_application.client.account_client.regenerate_application_api_key.return_value = SimpleNamespace(
+        id="key", secret="secret"
+    )
+    _held_keyrings(existing_application, {"a": [_application()], "c": []})
+    yd_create.create_application(_ctx(), {"name": "a", "keyrings": ["a", "c"]})
+    assert _granted(existing_application) == ["c"]
+    assert existing_application.records[-1]["keyringsGranted"] == ["c"]
+
+
+_SUPPLIED_KEY = {"id": "key-id", "secret": "key-secret"}
+
+
+def test_a_supplied_key_grants_without_regenerating(existing_application):
+    _held_keyrings(existing_application, {"a": [_application()], "c": []})
+    yd_create.create_application(
+        _ctx(), {"name": "a", "keyrings": ["a", "c"], "apiKey": dict(_SUPPLIED_KEY)}
+    )
+    keyrings = existing_application.client.keyring_client
+    (name, app_id, key), _ = keyrings.grant_application_access_to_keyring.call_args
+    assert (name, app_id, key.id, key.secret) == ("c", "aid", "key-id", "key-secret")
+    existing_application.client.account_client.regenerate_application_api_key.assert_not_called()
+    assert "key-secret" not in str(existing_application.records)
+
+
+def test_a_supplied_key_is_not_sent_with_the_application(env, monkeypatch):
+    monkeypatch.setattr(yd_create, "get_application_id_by_name", lambda *a: "aid")
+    sent: list[dict] = []
+    monkeypatch.setattr(
+        yd_create, "_get_model_object", lambda _type, spec, **k: sent.append(dict(spec))
+    )
+    env.client.account_client.update_application.return_value = SimpleNamespace(
+        id="aid", name="a"
+    )
+    yd_create.create_application(_ctx(), {"name": "a", "apiKey": dict(_SUPPLIED_KEY)})
+    assert sent == [{"name": "a"}]
+
+
+def test_a_supplied_key_and_regenerating_are_refused_together(existing_application):
+    existing_application.args.regenerate_app_keys = True
+    with pytest.raises(ValueError, match="'apiKey' and '--regenerate-app-keys'"):
+        yd_create.create_application(
+            _ctx(), {"name": "a", "apiKey": dict(_SUPPLIED_KEY)}
+        )
+    existing_application.client.account_client.update_application.assert_not_called()
+
+
+def test_a_supplied_key_for_a_new_application_is_refused(env, monkeypatch):
+    monkeypatch.setattr(yd_create, "get_application_id_by_name", lambda *a: None)
+    with pytest.raises(ValueError, match="does not exist yet"):
+        yd_create.create_application(
+            _ctx(), {"name": "a", "apiKey": dict(_SUPPLIED_KEY)}
+        )
+    env.client.account_client.add_application.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "api_key", ["key-id", {"id": "key-id"}, {"id": "key-id", "secret": 7}]
+)
+def test_a_malformed_supplied_key_is_refused(existing_application, api_key):
+    with pytest.raises(ValueError, match="'apiKey' takes an 'id' and a 'secret'"):
+        yd_create.create_application(_ctx(), {"name": "a", "apiKey": api_key})
+
+
+def test_a_supplied_key_the_platform_refuses_says_so(existing_application):
+    _held_keyrings(existing_application, {"c": []})
+    keyrings = existing_application.client.keyring_client
+    keyrings.grant_application_access_to_keyring.side_effect = _http_error(403)
+    with pytest.raises(
+        RuntimeError, match="not the Application's current key"
+    ) as raised:
+        yd_create.create_application(
+            _ctx(), {"name": "a", "keyrings": ["c"], "apiKey": dict(_SUPPLIED_KEY)}
+        )
+    assert classify(raised.value) == ExitCode.PERMISSION
+    assert "key-secret" not in str(raised.value)
+
+
+@pytest.mark.parametrize("json_output", [False, True])
+def test_a_supplied_keys_secret_is_redacted_in_a_dry_run(env, monkeypatch, json_output):
+    shown: list[object] = []
+    monkeypatch.setattr(yd_create, "print_json", shown.append)
+    monkeypatch.setattr(yd_create, "record", shown.append)
+    env.args.json_output = json_output
+    resource = {"name": "a", "apiKey": dict(_SUPPLIED_KEY)}
+    yd_create._show_dry_run_specification("Application", resource)
+    assert "key-secret" not in str(shown)
+    assert "key-id" in str(shown) and "<REDACTED>" in str(shown)
+    assert resource["apiKey"]["secret"] == "key-secret"  # the original untouched
+
+
+def test_the_record_lists_only_the_grants_and_revocations_made(existing_application):
+    _held_keyrings(
+        existing_application,
+        {"a": [_application()], "b": [_application()], "c": [], "d": []},
+    )
+    keyrings = existing_application.client.keyring_client
+    keyrings.revoke_application_access_to_keyring.side_effect = [None, _http_error(503)]
+    keyrings.grant_application_access_to_keyring.side_effect = [None, _http_error(503)]
+    with pytest.raises(RuntimeError):
+        yd_create.create_application(
+            _ctx(), {"name": "a", "keyrings": ["c", "d"], "apiKey": dict(_SUPPLIED_KEY)}
+        )
+    updated = [r for r in existing_application.records if r["action"] == "updated"]
+    assert updated[0]["keyringsRevoked"] == ["a"]
+    assert updated[0]["keyringsGranted"] == ["c"]
+
+
+def test_a_wrong_supplied_key_gets_no_permission_advice(existing_application, capsys):
+    from yellowdog_cli.utils import failure_advice
+
+    failure_advice.reset_advice()
+    _held_keyrings(existing_application, {"c": []})
+    keyrings = existing_application.client.keyring_client
+    keyrings.grant_application_access_to_keyring.side_effect = _http_error(403)
+    with pytest.raises(RuntimeError) as raised:
+        yd_create.create_application(
+            _ctx(), {"name": "a", "keyrings": ["c"], "apiKey": dict(_SUPPLIED_KEY)}
+        )
+    capsys.readouterr()
+    failure_advice.advise(raised.value)
+    shown = capsys.readouterr()
+    assert "required permissions" not in shown.out + shown.err
+
+
+def test_a_missing_keyring_fails_the_application_before_any_change(
+    existing_application,
+):
+    _held_keyrings(existing_application, {"a": [_application()], "b": [_application()]})
+    with pytest.raises(NotFoundError, match="Keyring 'nope' not found"):
+        yd_create.create_application(_ctx(), {"name": "a", "keyrings": ["nope"]})
+    existing_application.client.account_client.update_application.assert_not_called()
+    assert _revoked(existing_application) == []
+
+
+def test_only_the_applications_own_access_counts(existing_application):
+    user = SimpleNamespace(accessorType="User", accessorId="aid", accessorName="a")
+    _held_keyrings(
+        existing_application, {"a": [_application("other-app")], "b": [user]}
+    )
+    yd_create.create_application(_ctx(), {"name": "a", "keyrings": []})
+    assert _revoked(existing_application) == []
 
 
 def test_a_keyring_grant_that_fails_fails_the_application(env, monkeypatch):
@@ -513,6 +724,7 @@ def test_a_keyring_grant_that_fails_fails_the_application(env, monkeypatch):
         application=SimpleNamespace(id="aid", name="a"),
         apiKey=SimpleNamespace(id="key", secret="secret"),
     )
+    _held_keyrings(env, {"kr1": [], "kr2": []})
     env.client.keyring_client.grant_application_access_to_keyring.side_effect = [
         None,
         _http_error(404),
@@ -841,6 +1053,233 @@ def test_an_image_group_not_found_is_added(env, monkeypatch):
         _ctx(), "ns", SimpleNamespace(name="f"), SimpleNamespace(name="g", images=[])
     )
     env.client.images_client.add_image_group.assert_called_once()
+
+
+def _existing_family(env, groups):
+    """
+    An Image Family 'ns/f' that exists, holding 'groups'.
+    """
+    images = env.client.images_client
+    images.get_image_family_by_name.return_value = SimpleNamespace(
+        id="fam", name="f", imageGroups=groups
+    )
+    return images
+
+
+def _update_family(extra: dict) -> None:
+    yd_create.create_image_family(
+        _ctx(), {"name": "f", "namespace": "ns", "osType": "LINUX", **extra}
+    )
+
+
+def test_an_update_without_image_groups_leaves_the_groups_alone(env):
+    images = _existing_family(env, [SimpleNamespace(id="g1", name="g1")])
+    _update_family({})
+    images.delete_image_group.assert_not_called()
+    assert [r["action"] for r in env.records] == ["updated"]
+
+
+def test_an_update_with_empty_image_groups_removes_every_group(env):
+    group = SimpleNamespace(id="g1", name="g1")
+    images = _existing_family(env, [group])
+    _update_family({"imageGroups": []})
+    images.delete_image_group.assert_called_once_with(group)
+    assert [(r["resource"], r["action"]) for r in env.records] == [
+        ("MachineImageFamily", "updated"),
+        ("MachineImageGroup", "removed"),
+    ]
+
+
+def _existing_group(env, images_held):
+    """
+    An Image Group 'g' of 'ns/f' that exists, holding 'images_held'.
+    """
+    images = env.client.images_client
+    images.get_image_group_by_name.return_value = SimpleNamespace(
+        id="g", name="g", images=images_held
+    )
+    return images
+
+
+def test_a_group_without_images_leaves_its_images_alone(env):
+    images = _existing_group(env, [SimpleNamespace(id="i1", name="i1")])
+    yd_create._create_image_group(
+        _ctx(), "ns", SimpleNamespace(name="f"), SimpleNamespace(name="g", images=None)
+    )
+    images.delete_image.assert_not_called()
+
+
+def test_a_group_with_empty_images_removes_them(env):
+    image = SimpleNamespace(id="i1", name="i1")
+    images = _existing_group(env, [image])
+    yd_create._create_image_group(
+        _ctx(), "ns", SimpleNamespace(name="f"), SimpleNamespace(name="g", images=[])
+    )
+    images.delete_image.assert_called_once_with(image)
+
+
+# An Image Group or Image from a specification of its own
+
+
+def _split_group(**extra) -> dict:
+    return {
+        "namespace": "ns",
+        "imageFamilyName": "f",
+        "name": "g",
+        "osType": "LINUX",
+        **extra,
+    }
+
+
+def _split_image(**extra) -> dict:
+    return {
+        "namespace": "ns",
+        "imageFamilyName": "f",
+        "imageGroupName": "g",
+        "name": "i",
+        "osType": "LINUX",
+        "provider": "AWS",
+        "providerImageId": "ami-0123456789abcdef0",
+        **extra,
+    }
+
+
+def _actions(env) -> list[tuple]:
+    return [(r["resource"], r["name"], r["action"]) for r in env.records]
+
+
+def test_an_image_group_on_its_own_is_added_to_its_family(env):
+    images = env.client.images_client
+    family = SimpleNamespace(id="fam", name="f")
+    images.get_image_family_by_name.return_value = family
+    images.get_image_group_by_name.side_effect = _http_error(404)
+    images.add_image_group.return_value = SimpleNamespace(id="g", name="g", images=[])
+    yd_create.create_image_group_resource(_ctx(), _split_group())
+    images.get_image_family_by_name.assert_called_once_with(
+        namespace="ns", family_name="f"
+    )
+    added_to, group = images.add_image_group.call_args.args
+    assert added_to is family and group.name == "g"
+    assert _actions(env) == [("MachineImageGroup", "ns/f/g", "created")]
+
+
+def test_an_image_group_on_its_own_that_exists_is_updated_its_images_alone(env):
+    images = env.client.images_client
+    images.get_image_family_by_name.return_value = SimpleNamespace(id="fam", name="f")
+    images.get_image_group_by_name.return_value = SimpleNamespace(
+        id="g", name="g", images=[SimpleNamespace(id="i1", name="i1")]
+    )
+    yd_create.create_image_group_resource(_ctx(), _split_group())
+    assert images.update_image_group.call_args.args[0].id == "g"
+    images.delete_image.assert_not_called()
+    assert _actions(env) == [("MachineImageGroup", "ns/f/g", "updated")]
+
+
+def test_an_image_group_whose_family_is_missing_is_not_found(env):
+    images = env.client.images_client
+    images.get_image_family_by_name.side_effect = _http_error(404)
+    with pytest.raises(NotFoundError, match="Machine Image Family 'ns/f' not found"):
+        yd_create.create_image_group_resource(_ctx(), _split_group())
+    images.add_image_group.assert_not_called()
+
+
+def test_images_in_a_new_group_on_its_own_are_named_by_their_paths(env):
+    images = env.client.images_client
+    images.get_image_family_by_name.return_value = SimpleNamespace(id="fam", name="f")
+    images.get_image_group_by_name.side_effect = _http_error(404)
+    images.add_image_group.return_value = SimpleNamespace(
+        id="g", name="g", images=[SimpleNamespace(id="i1", name="i1")]
+    )
+    yd_create.create_image_group_resource(_ctx(), _split_group())
+    assert _actions(env) == [
+        ("MachineImageGroup", "ns/f/g", "created"),
+        ("MachineImage", "ns/f/g/i1", "created"),
+    ]
+
+
+def test_images_in_an_existing_group_on_its_own_are_named_by_their_paths(
+    env, monkeypatch
+):
+    asked: list[str] = []
+    monkeypatch.setattr(yd_create, "confirmed", lambda q: asked.append(q) or True)
+    images = env.client.images_client
+    images.get_image_family_by_name.return_value = SimpleNamespace(id="fam", name="f")
+    images.get_image_group_by_name.return_value = SimpleNamespace(
+        id="g",
+        name="g",
+        images=[
+            SimpleNamespace(id="i1", name="i1"),
+            SimpleNamespace(id="old", name="old"),
+        ],
+    )
+    images.update_image.side_effect = lambda image: image
+    image = {
+        "name": "i1",
+        "osType": "LINUX",
+        "provider": "AWS",
+        "providerImageId": "ami-0123456789abcdef0",
+    }
+    yd_create.create_image_group_resource(_ctx(), _split_group(images=[image]))
+    assert "Remove existing Image 'ns/f/g/old'?" in asked
+    assert "Update existing Machine Image 'ns/f/g/i1'?" in asked
+    assert _actions(env) == [
+        ("MachineImageGroup", "ns/f/g", "updated"),
+        ("MachineImage", "ns/f/g/old", "removed"),
+        ("MachineImage", "ns/f/g/i1", "updated"),
+    ]
+
+
+def test_images_in_a_family_keep_their_bare_names(env):
+    images = _existing_group(env, [SimpleNamespace(id="old", name="old")])
+    yd_create._create_image_group(
+        _ctx(), "ns", SimpleNamespace(name="f"), SimpleNamespace(name="g", images=[])
+    )
+    images.delete_image.assert_called_once()
+    assert ("MachineImage", "old", "removed") in _actions(env)
+
+
+def test_an_image_on_its_own_is_added_to_its_group(env):
+    images = env.client.images_client
+    group = SimpleNamespace(id="g", name="g", images=[])
+    images.get_image_group_by_name.return_value = group
+    images.add_image.return_value = SimpleNamespace(id="i", name="i")
+    yd_create.create_image_resource(_ctx(), _split_image())
+    images.get_image_group_by_name.assert_called_once_with(
+        namespace="ns", family_name="f", group_name="g"
+    )
+    added_to, image = images.add_image.call_args.args
+    assert added_to is group and image.name == "i"
+    assert _actions(env) == [("MachineImage", "ns/f/g/i", "created")]
+
+
+def test_an_image_on_its_own_that_exists_is_updated_by_its_id(env):
+    images = env.client.images_client
+    images.get_image_group_by_name.return_value = SimpleNamespace(
+        id="g", name="g", images=[SimpleNamespace(id="i1", name="i")]
+    )
+    images.update_image.side_effect = lambda image: image
+    yd_create.create_image_resource(_ctx(), _split_image())
+    assert images.update_image.call_args.args[0].id == "i1"
+    images.add_image.assert_not_called()
+    assert _actions(env) == [("MachineImage", "ns/f/g/i", "updated")]
+
+
+def test_an_image_whose_family_is_missing_names_the_family(env):
+    images = env.client.images_client
+    images.get_image_group_by_name.side_effect = _http_error(404)
+    images.get_image_family_by_name.side_effect = _http_error(404)
+    with pytest.raises(NotFoundError, match="Machine Image Family 'ns/f' not found"):
+        yd_create.create_image_resource(_ctx(), _split_image())
+    images.add_image.assert_not_called()
+
+
+def test_an_image_whose_group_is_missing_names_the_group(env):
+    images = env.client.images_client
+    images.get_image_group_by_name.side_effect = _http_error(404)
+    images.get_image_family_by_name.return_value = SimpleNamespace(id="fam", name="f")
+    with pytest.raises(NotFoundError, match="Machine Image Group 'ns/f/g' not found"):
+        yd_create.create_image_resource(_ctx(), _split_image())
+    images.add_image.assert_not_called()
 
 
 def test_an_image_the_platform_refuses_keeps_its_cause(env):

@@ -26,7 +26,9 @@ from yellowdog_cli.utils.entity_names import (
     RN_CREDENTIAL,
     RN_EXTERNAL_USER,
     RN_GROUP,
+    RN_IMAGE,
     RN_IMAGE_FAMILY,
+    RN_IMAGE_GROUP,
     RN_INTERNAL_USER,
     RN_KEYRING,
     RN_NAMESPACE,
@@ -78,8 +80,18 @@ from yellowdog_cli.utils.printing import (
     print_yd_object,
     report_output_file,
 )
-from yellowdog_cli.utils.property_names import PROP_GROUPS, PROP_KEYRING_NAME
-from yellowdog_cli.utils.resource_targets import SHOWN_WITHOUT_ID
+from yellowdog_cli.utils.property_names import (
+    PROP_GROUPS,
+    PROP_IMAGE_FAMILY_NAME,
+    PROP_IMAGE_GROUP_NAME,
+    PROP_KEYRING_NAME,
+    PROP_NAME,
+    PROP_NAMESPACE,
+)
+from yellowdog_cli.utils.resource_targets import (
+    SHOWN_WITHOUT_ID,
+    specification_for_name,
+)
 from yellowdog_cli.utils.wrapper import main_wrapper
 from yellowdog_cli.utils.ydid_utils import (
     TYPE_COMPREQ,
@@ -309,6 +321,33 @@ def _shown_without_id(
     raise ValueError(f"a {resource_type} cannot be shown without an ID")
 
 
+def _image_id_for_path(ctx: RunContext, resource_type: str, path: str) -> str | None:
+    """
+    The ID of the Image Group or Image a path names,
+    '[namespace/]family/group[/image]' (the configured namespace without
+    one), as 'yd resource remove --type' reads it, or None; an Image is
+    found in its group by name, there being no lookup of one by name.
+    """
+    named = specification_for_name(resource_type, path, ctx.config.namespace)
+    group_name = named.get(PROP_IMAGE_GROUP_NAME, named[PROP_NAME])
+    try:
+        group = ctx.client.images_client.get_image_group_by_name(
+            namespace=named[PROP_NAMESPACE],
+            family_name=named[PROP_IMAGE_FAMILY_NAME],
+            group_name=group_name,
+        )
+    except Exception as e:
+        if is_http_not_found(e):
+            return None
+        raise
+    if resource_type == RN_IMAGE_GROUP:
+        return group.id
+    return next(
+        (image.id for image in group.images or [] if image.name == named[PROP_NAME]),
+        None,
+    )
+
+
 def _id_for_name(ctx: RunContext, resource_type: str, name: str) -> str | None:
     """
     The ID of the resource of the type with the name, found as the commands
@@ -342,6 +381,8 @@ def _id_for_name(ctx: RunContext, resource_type: str, name: str) -> str | None:
                 if is_http_not_found(e):
                     return None
                 raise
+        case _ if resource_type in (RN_IMAGE_GROUP, RN_IMAGE):
+            return _image_id_for_path(ctx, resource_type, name)
         case _ if resource_type in (RN_INTERNAL_USER, RN_EXTERNAL_USER):
             user = get_user_by_name_or_id(client, name)
             return None if user is None else user.id

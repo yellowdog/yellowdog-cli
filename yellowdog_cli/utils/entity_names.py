@@ -13,13 +13,15 @@ RESOURCE_PROPERTY_NAME = "resource"
 RN_ADD_APPLICATION_REQUEST = "AddApplicationRequest"
 RN_ALLOWANCE = "Allowance"
 RN_APPLICATION = "Application"
+# The accessor type a Keyring gives an Application granted access to it
+KEYRING_ACCESSOR_APPLICATION = "Application"
 RN_CONFIGURED_POOL = "ConfiguredWorkerPool"
 RN_CREDENTIAL = "Credential"
 RN_EXTERNAL_USER = "ExternalUser"
 RN_GROUP = "Group"
-RN_IMAGE = "MachineImage"  # Not a specification resource; reported by yd-create
+RN_IMAGE = "MachineImage"
 RN_IMAGE_FAMILY = "MachineImageFamily"
-RN_IMAGE_GROUP = "MachineImageGroup"  # Likewise
+RN_IMAGE_GROUP = "MachineImageGroup"
 RN_INTERNAL_USER = "InternalUser"
 RN_KEYRING = "Keyring"
 RN_NAMESPACE = "Namespace"

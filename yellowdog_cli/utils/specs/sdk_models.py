@@ -49,6 +49,8 @@ MODEL_FOR_RESOURCE: dict[str, str | None] = {
     "ComputeSourceTemplate": DYNAMIC,  # source's own 'source.type', plus the wrapper
     "ComputeRequirementTemplate": DYNAMIC,  # from the spec's own 'type'
     "MachineImageFamily": "MachineImageFamily",
+    "MachineImageGroup": "MachineImageGroup",
+    "MachineImage": "MachineImage",
     "Credential": DYNAMIC,  # from the spec's 'credential.type'
     "StringAttributeDefinition": "StringAttributeDefinition",  # field-name check only; see module docstring
     "NumericAttributeDefinition": "NumericAttributeDefinition",  # ditto
@@ -300,6 +302,8 @@ RESOURCE_TYPES: tuple[str, ...] = (
     "Keyring",
     "Credential",
     "MachineImageFamily",
+    "MachineImageGroup",
+    "MachineImage",
     "ConfiguredWorkerPool",
     "Allowance",
     "StringAttributeDefinition",

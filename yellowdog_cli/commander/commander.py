@@ -282,8 +282,12 @@ class YellowDogApp(WorkPanel, ComputePanel, ResultsPanel):
         self.dry_run_worker_pool.checkStateChanged.connect(
             self._dry_run_worker_pool_set
         )
-        self.dark_mode.checkStateChanged.connect(self._dark_mode_action)
+        # Set before it is connected, then applied once: a box that starts as
+        # it is set emits nothing, and unticked under a dark system's
+        # appearance would leave the window to the system's
         self.dark_mode.setChecked(initial_dark_mode())
+        self.dark_mode.checkStateChanged.connect(self._dark_mode_action)
+        self._dark_mode_action(self.dark_mode.checkState())
         # 'clicked', not 'checkStateChanged': only the user's own choice is
         # remembered, not the system's appearance it starts from
         self.dark_mode.clicked.connect(self._remember_dark_mode)

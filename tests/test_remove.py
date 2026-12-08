@@ -560,6 +560,78 @@ def test_an_image_family_not_found_is_skipped_with_a_warning(env, monkeypatch):
     assert env.asked == []  # Nothing to confirm
 
 
+_GROUP = {"namespace": "ns", "imageFamilyName": "f", "name": "g"}
+_IMAGE = {"namespace": "ns", "imageFamilyName": "f", "imageGroupName": "g", "name": "i"}
+
+
+def test_an_image_group_on_its_own_is_removed(env):
+    group = SimpleNamespace(id="ydid:imggrp:1", name="g")
+    images = env.client.images_client
+    images.get_image_group_by_name.return_value = group
+    yd_remove.remove_image_group(_ctx(), dict(_GROUP))
+    images.get_image_group_by_name.assert_called_once_with(
+        namespace="ns", family_name="f", group_name="g"
+    )
+    images.delete_image_group.assert_called_once_with(group)
+    assert env.asked == ["Remove Machine Image Group 'ns/f/g'?"]
+    assert [(r["resource"], r["name"], r["action"]) for r in env.records] == [
+        ("MachineImageGroup", "ns/f/g", "removed")
+    ]
+
+
+def test_an_image_group_not_found_is_skipped_with_a_warning(env, monkeypatch):
+    warnings: list[str] = []
+    monkeypatch.setattr(yd_remove, "print_warning", warnings.append)
+    env.client.images_client.get_image_group_by_name.side_effect = _http_error(404)
+    yd_remove.remove_image_group(_ctx(), dict(_GROUP))
+    assert warnings == ["Cannot find Machine Image Group 'ns/f/g'"]
+    assert [(r["name"], r["action"]) for r in env.records] == [("ns/f/g", "skipped")]
+    env.client.images_client.delete_image_group.assert_not_called()
+
+
+def test_an_image_on_its_own_is_removed_found_in_its_group(env):
+    image = SimpleNamespace(id="ydid:image:1", name="i")
+    images = env.client.images_client
+    images.get_image_group_by_name.return_value = SimpleNamespace(
+        id="g", name="g", images=[SimpleNamespace(id="other", name="j"), image]
+    )
+    yd_remove.remove_image(_ctx(), dict(_IMAGE))
+    images.delete_image.assert_called_once_with(image)
+    assert [(r["resource"], r["name"], r["action"]) for r in env.records] == [
+        ("MachineImage", "ns/f/g/i", "removed")
+    ]
+
+
+@pytest.mark.parametrize("group_found", [False, True])
+def test_an_image_not_found_is_skipped_with_a_warning(env, monkeypatch, group_found):
+    warnings: list[str] = []
+    monkeypatch.setattr(yd_remove, "print_warning", warnings.append)
+    images = env.client.images_client
+    if group_found:
+        images.get_image_group_by_name.return_value = SimpleNamespace(
+            id="g", name="g", images=[]
+        )
+    else:
+        images.get_image_group_by_name.side_effect = _http_error(404)
+    yd_remove.remove_image(_ctx(), dict(_IMAGE))
+    assert warnings == ["Cannot find Machine Image 'ns/f/g/i'"]
+    assert [(r["name"], r["action"]) for r in env.records] == [("ns/f/g/i", "skipped")]
+    images.delete_image.assert_not_called()
+
+
+def test_images_then_groups_then_families_are_removed_in_that_order():
+    ctx = _ctx()
+    family = {"resource": "MachineImageFamily", "namespace": "ns", "name": "f"}
+    group = {"resource": "MachineImageGroup", **_GROUP}
+    image = {"resource": "MachineImage", **_IMAGE}
+    ordered = sorted(
+        [family, group, image],
+        key=lambda item: yd_remove._removal_rank(ctx, item),
+        reverse=True,
+    )
+    assert ordered == [image, group, family]
+
+
 def test_an_image_family_lookup_failing_other_than_404_is_raised(env):
     env.client.images_client.get_image_family_by_name.side_effect = _http_error(401)
     with pytest.raises(HTTPError):

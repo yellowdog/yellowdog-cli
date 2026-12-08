@@ -7,7 +7,7 @@ import sys
 from os import getcwd
 from os.path import abspath, dirname
 from sys import exit
-from typing import Any
+from typing import Any, cast
 
 from yellowdog_cli.utils.entity_names import (
     RN_ALLOWANCE,
@@ -16,7 +16,9 @@ from yellowdog_cli.utils.entity_names import (
     RN_CREDENTIAL,
     RN_EXTERNAL_USER,
     RN_GROUP,
+    RN_IMAGE,
     RN_IMAGE_FAMILY,
+    RN_IMAGE_GROUP,
     RN_INTERNAL_USER,
     RN_KEYRING,
     RN_NAMESPACE,
@@ -33,11 +35,17 @@ from yellowdog_cli.utils.file_substitution import (
     load_toml_file_with_variable_substitutions,
 )
 from yellowdog_cli.utils.load_config import parse_property_value
+from yellowdog_cli.utils.output_style import REDACTED_VALUE
 from yellowdog_cli.utils.printing import counted, plural, print_info, print_warning
 from yellowdog_cli.utils.property_names import (
+    PROP_API_KEY,
     PROP_CREDENTIAL,
     PROP_DESCRIPTION,
     PROP_ID,
+    PROP_IMAGE_FAMILY_NAME,
+    PROP_IMAGE_GROUP_NAME,
+    PROP_IMAGE_GROUPS,
+    PROP_IMAGES,
     PROP_NAME,
     PROP_NAMESPACE,
     PROP_RESOURCE,
@@ -79,6 +87,8 @@ RESOURCE_CREATION_ORDER: tuple[str, ...] = (
     RN_KEYRING,
     RN_CREDENTIAL,
     RN_IMAGE_FAMILY,
+    RN_IMAGE_GROUP,
+    RN_IMAGE,
     RN_STRING_ATTRIBUTE_DEFINITION,
     RN_NUMERIC_ATTRIBUTE_DEFINITION,
     RN_SOURCE_TEMPLATE,
@@ -134,6 +144,7 @@ def load_resource_specifications(
                 resource_spec,
                 exit_on_dry_run=False,
                 dry_run=bool(args.jsonnet_dry_run),
+                shown=api_key_secrets_redacted,
             )
         elif args.jsonnet_dry_run:
             print_warning(
@@ -205,6 +216,7 @@ def load_resource_specifications(
     if len(sources) > 1:
         print_info(f"Including {len(resources)} resources in total")
 
+    _check_declared_once(resources)
     return _resequence_resources(
         resources,
         creation_or_update=creation_or_update,
@@ -249,6 +261,164 @@ _JSON_TYPE_NAMES = {
     list: "a list",
     type(None): "null",
 }
+
+
+def _image_declarations(resource: dict) -> list[tuple[str, str, str]]:
+    """
+    The Image Groups and Images a specification declares, as (type, path,
+    by what): a family's nested groups and their Images, a group on its own
+    and its Images, an Image on its own. Names that are not text are left
+    to the creator to refuse.
+    """
+    resource_type = resource.get(PROP_RESOURCE)
+    namespace = resource.get(PROP_NAMESPACE)
+
+    def _path(*parts: object) -> str | None:
+        if not all(isinstance(part, str) for part in (namespace, *parts)):
+            return None
+        return NAMESPACE_PREFIX_SEPARATOR.join(cast(list[str], [namespace, *parts]))
+
+    def _group(family: object, group: object, by: str) -> list:
+        if not isinstance(group, dict):
+            return []
+        declared = [(RN_IMAGE_GROUP, _path(family, group.get(PROP_NAME)), by)]
+        for image in group.get(PROP_IMAGES) or []:
+            if isinstance(image, dict):
+                path = _path(family, group.get(PROP_NAME), image.get(PROP_NAME))
+                declared.append((RN_IMAGE, path, by))
+        return declared
+
+    if resource_type == RN_IMAGE_FAMILY:
+        by = f"Machine Image Family '{_path(resource.get(PROP_NAME))}'"
+        family = resource.get(PROP_NAME)
+        declared = [
+            each
+            for group in resource.get(PROP_IMAGE_GROUPS) or []
+            for each in _group(family, group, by)
+        ]
+    elif resource_type == RN_IMAGE_GROUP:
+        declared = _group(
+            resource.get(PROP_IMAGE_FAMILY_NAME), resource, "a group of its own"
+        )
+    elif resource_type == RN_IMAGE:
+        path = _path(
+            resource.get(PROP_IMAGE_FAMILY_NAME),
+            resource.get(PROP_IMAGE_GROUP_NAME),
+            resource.get(PROP_NAME),
+        )
+        declared = [(RN_IMAGE, path, "an Image of its own")]
+    else:
+        return []
+    return [(kind, path, by) for kind, path, by in declared if path is not None]
+
+
+def _member_lists(resource: dict) -> list[tuple[str, str, str]]:
+    """
+    The member lists a specification gives, as (member type, parent path,
+    by what): a family's 'imageGroups', and the 'images' of a group nested
+    in it or on its own, each where present, since only a list present is
+    made to match.
+    """
+    resource_type = resource.get(PROP_RESOURCE)
+    namespace = resource.get(PROP_NAMESPACE)
+
+    def _path(*parts: object) -> str | None:
+        if not all(isinstance(part, str) for part in (namespace, *parts)):
+            return None
+        return NAMESPACE_PREFIX_SEPARATOR.join(cast(list[str], [namespace, *parts]))
+
+    def _images(family: object, group: object, by: str) -> list:
+        if not isinstance(group, dict) or group.get(PROP_IMAGES) is None:
+            return []
+        return [(RN_IMAGE, _path(family, group.get(PROP_NAME)), by)]
+
+    if resource_type == RN_IMAGE_FAMILY:
+        family = resource.get(PROP_NAME)
+        by = f"Machine Image Family '{_path(family)}'"
+        groups = resource.get(PROP_IMAGE_GROUPS)
+        lists = [] if groups is None else [(RN_IMAGE_GROUP, _path(family), by)]
+        for group in groups or []:
+            lists += _images(family, group, by)
+    elif resource_type == RN_IMAGE_GROUP:
+        lists = _images(
+            resource.get(PROP_IMAGE_FAMILY_NAME), resource, "a group of its own"
+        )
+    else:
+        return []
+    return [(kind, path, by) for kind, path, by in lists if path is not None]
+
+
+def _check_declared_once(resources: list[dict]) -> None:
+    """
+    Refuse an Image Group or Image declared twice (nested in a family or a
+    group, or on its own), by two specifications or listed twice by one,
+    naming it and what declares it, before anything is changed: each would
+    make its members match its own list, and remove what the other
+    declares.
+    """
+    seen: dict[tuple[str, str], tuple[int, str]] = {}
+    for position, resource in enumerate(resources):
+        for resource_type, path, by in _image_declarations(resource):
+            key = (resource_type, path)
+            if key in seen:
+                first_position, first = seen[key]
+                kind = (
+                    "Machine Image Group"
+                    if resource_type == RN_IMAGE_GROUP
+                    else "Machine Image"
+                )
+                declared = (
+                    f"by {by}"
+                    if first_position == position
+                    else f"by {first} and by {by}"
+                )
+                raise ValueError(
+                    f"{kind} '{path}' is declared twice {declared}; declare it once"
+                )
+            seen[key] = (position, by)
+    # One on its own whose parent lists its members in the same run: the
+    # parent's update would remove it, its list not naming it (one it names
+    # is declared twice, above)
+    lists = {
+        (kind, path): by
+        for resource in resources
+        for kind, path, by in _member_lists(resource)
+    }
+    for resource in resources:
+        resource_type = resource.get(PROP_RESOURCE)
+        if resource_type not in (RN_IMAGE_GROUP, RN_IMAGE):
+            continue
+        for kind, path, _ in _image_declarations(resource):
+            if kind != resource_type:
+                continue
+            parent = path.rpartition(NAMESPACE_PREFIX_SEPARATOR)[0]
+            by = lists.get((kind, parent))
+            if by is not None:
+                kind_name = (
+                    "Machine Image Group" if kind == RN_IMAGE_GROUP else "Machine Image"
+                )
+                members = "imageGroups" if kind == RN_IMAGE_GROUP else "images"
+                raise ValueError(
+                    f"{kind_name} '{path}' is declared on its own, but {by} lists"
+                    f" its '{members}' without it, and would remove it; leave"
+                    f" '{members}' out of the one, or declare it there"
+                )
+
+
+def api_key_secrets_redacted(specifications: Any) -> Any:
+    """
+    Specifications (one, or a list) as shown, never holding a supplied
+    key's secret: an 'apiKey' secret (an Application's) as REDACTED_VALUE,
+    in a copy, the specifications themselves untouched.
+    """
+    if isinstance(specifications, list):
+        return [api_key_secrets_redacted(each) for each in specifications]
+    if not isinstance(specifications, dict):
+        return specifications
+    api_key = specifications.get(PROP_API_KEY)
+    if not isinstance(api_key, dict) or "secret" not in api_key:
+        return specifications
+    return {**specifications, PROP_API_KEY: {**api_key, "secret": REDACTED_VALUE}}
 
 
 def _check_specifications(resources: object, resource_spec: str) -> None:
@@ -338,6 +508,14 @@ def resource_display_name(resource_type: str | None, resource: dict) -> str | No
         return _qualified(_get(resource.get(PROP_SOURCE), PROP_NAME))
     if resource_type in (RN_REQUIREMENT_TEMPLATE, RN_IMAGE_FAMILY, RN_CONFIGURED_POOL):
         return _qualified(_get(resource, PROP_NAME))
+    if resource_type in (RN_IMAGE_GROUP, RN_IMAGE):
+        parents = (PROP_IMAGE_FAMILY_NAME,) + (
+            (PROP_IMAGE_GROUP_NAME,) if resource_type == RN_IMAGE else ()
+        )
+        parts = [_get(resource, key) for key in (*parents, PROP_NAME)]
+        if any(part is None for part in parts):
+            return _get(resource, PROP_NAME)
+        return _qualified(NAMESPACE_PREFIX_SEPARATOR.join(cast(list[str], parts)))
     if resource_type == RN_CREDENTIAL:
         return _get(resource.get(PROP_CREDENTIAL), PROP_NAME)
     if resource_type == RN_NAMESPACE_POLICY:

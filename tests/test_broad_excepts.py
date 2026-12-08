@@ -183,6 +183,10 @@ ALLOWED: dict[str, str] = {
         "Collected, the other grants tried, then raised from the first failure,"
         " whose code classify() follows"
     ),
+    "yellowdog_cli/utils/resource_creation.py::_revoke_keyrings#0": (
+        "Collected, the other revocations tried, then raised from the first"
+        " failure, whose code classify() follows"
+    ),
     "yellowdog_cli/utils/resource_creation.py::create_namespace#0": (
         "Tolerates only a ConflictException (the namespace exists), recorded as"
         " skipped; anything else is raised from it"

@@ -206,7 +206,7 @@ class TestValues:
 
     def test_a_resource_type_with_nothing_typed_is_offered_as_written(self):
         offered = _values(["yd", "resource", "create", "--type"])
-        assert "ComputeSourceTemplate" in offered and len(offered) == 15
+        assert "ComputeSourceTemplate" in offered and len(offered) == 17
 
     def test_a_resource_type_after_an_equals(self):
         assert _values(["yd", "resource", "create"], "--type=keyr") == [

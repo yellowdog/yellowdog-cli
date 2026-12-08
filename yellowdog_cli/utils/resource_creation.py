@@ -50,6 +50,7 @@ from yellowdog_client.model.exceptions import InvalidRequestException
 from yellowdog_cli.utils.context import RunContext
 from yellowdog_cli.utils.direct_http import post, put
 from yellowdog_cli.utils.entity_names import (
+    KEYRING_ACCESSOR_APPLICATION,
     RN_ADD_APPLICATION_REQUEST,
     RN_ALLOWANCE,
     RN_APPLICATION,
@@ -95,12 +96,15 @@ from yellowdog_cli.utils.entity_utils import (
 )
 from yellowdog_cli.utils.exit_codes import (
     SESSION_FAILURES,
+    ExitCode,
     NotFoundError,
     classify,
 )
+from yellowdog_cli.utils.failure_advice import FailureExplained
 from yellowdog_cli.utils.interactive import confirmed
 from yellowdog_cli.utils.load_resources import (
     RESOURCE_SOURCE_DIR,
+    api_key_secrets_redacted,
 )
 from yellowdog_cli.utils.misc_utils import is_http_not_found, shown_expiry
 from yellowdog_cli.utils.output_style import REDACTED_VALUE
@@ -116,6 +120,7 @@ from yellowdog_cli.utils.printing import (
     user_data_as_shown,
 )
 from yellowdog_cli.utils.property_names import (
+    PROP_API_KEY,
     PROP_AUTOSCALING_MAX_NODES,
     PROP_CREDENTIAL,
     PROP_CST_ID,
@@ -127,6 +132,8 @@ from yellowdog_cli.utils.property_names import (
     PROP_GROUPS,
     PROP_ID,
     PROP_IMAGE,
+    PROP_IMAGE_FAMILY_NAME,
+    PROP_IMAGE_GROUP_NAME,
     PROP_IMAGE_ID,
     PROP_IMAGES_ID,
     PROP_KEYRING_NAME,
@@ -383,6 +390,10 @@ def _create_resource(
         create_credential(ctx, resource)
     elif resource_type == RN_IMAGE_FAMILY:
         create_image_family(ctx, resource)
+    elif resource_type == RN_IMAGE_GROUP:
+        create_image_group_resource(ctx, resource)
+    elif resource_type == RN_IMAGE:
+        create_image_resource(ctx, resource)
     elif resource_type == RN_CONFIGURED_POOL:
         create_configured_worker_pool(ctx, resource)
     elif resource_type == RN_ALLOWANCE:
@@ -415,6 +426,7 @@ def _show_dry_run_specification(resource_type: str, resource: dict) -> None:
     The record puts back the 'resource' the loop popped, first, so a mixed
     file's array stays typed; the printed form is unchanged.
     """
+    resource = api_key_secrets_redacted(resource)
     if _OPTIONS.json_output:
         record({PROP_RESOURCE: resource_type, **resource})
     else:
@@ -892,11 +904,12 @@ def create_image_family(ctx: RunContext, resource):
     record_resource(RN_IMAGE_FAMILY, fq_name, image_family.id, "updated")
     print_quiet_result(image_family.id)
 
-    # This is an update, so Image Groups have been ignored
-    image_groups: list[MachineImageGroup] = image_family.imageGroups or []
-
-    # Delete Image Groups that have been removed from
-    # the new resource specification
+    # The update leaves the Image Groups alone. Without 'imageGroups' they
+    # are left as they are; with it, they are made to match it, so '[]'
+    # removes them all, as a Group's 'roles' are
+    if image_family.imageGroups is None:
+        return
+    image_groups: list[MachineImageGroup] = image_family.imageGroups
     updated_image_group_names = [image_group.name for image_group in image_groups]
     for existing_image_group in existing_image_family.imageGroups or []:
         if existing_image_group.name not in updated_image_group_names:
@@ -916,15 +929,131 @@ def create_image_family(ctx: RunContext, resource):
         _create_image_group(ctx, namespace, image_family, image_group)
 
 
+def _image_parents(resource: dict, keys: tuple[str, ...]) -> tuple[str, ...]:
+    """
+    An Image Group's or Image's namespace and its parents' names, as named
+    by 'keys', popped from its specification so that its SDK model is
+    built from the rest.
+    """
+    try:
+        return tuple(resource.pop(key) for key in (PROP_NAMESPACE, *keys))
+    except KeyError as e:
+        raise missing_property(e) from e
+
+
+def prepare_image_group(
+    resource: dict,
+) -> tuple[str, str, str, MachineImageGroup]:
+    """
+    An Image Group from a specification of its own: its namespace, its
+    family's name, its path ('namespace/family/group') and the group, as
+    'yd resource create' sends it. Pops the parent keys from 'resource'.
+    """
+    namespace, family_name = _image_parents(resource, (PROP_IMAGE_FAMILY_NAME,))
+    group = _get_model_object("MachineImageGroup", resource)
+    path = NAMESPACE_PREFIX_SEPARATOR.join((namespace, family_name, group.name))
+    return namespace, family_name, path, group
+
+
+def prepare_image(
+    resource: dict,
+) -> tuple[str, str, str, str, MachineImage]:
+    """
+    An Image from a specification of its own: its namespace, its family's
+    and group's names, its path ('namespace/family/group/image') and the
+    Image, as 'yd resource create' sends it. Pops the parent keys from
+    'resource'.
+    """
+    namespace, family_name, group_name = _image_parents(
+        resource, (PROP_IMAGE_FAMILY_NAME, PROP_IMAGE_GROUP_NAME)
+    )
+    image = _get_model_object("MachineImage", resource)
+    path = NAMESPACE_PREFIX_SEPARATOR.join(
+        (namespace, family_name, group_name, image.name)
+    )
+    return namespace, family_name, group_name, path, image
+
+
+def existing_image_family(ctx: RunContext, namespace: str, family_name: str):
+    """
+    The Image Family an Image Group or Image names, which must exist
+    (NotFoundError).
+    """
+    try:
+        return ctx.client.images_client.get_image_family_by_name(
+            namespace=namespace, family_name=family_name
+        )
+    except HTTPError as e:
+        if not is_http_not_found(e):
+            raise
+        raise NotFoundError(
+            f"Machine Image Family '{namespace}{NAMESPACE_PREFIX_SEPARATOR}"
+            f"{family_name}' not found"
+        ) from e
+
+
+def existing_image_group(
+    ctx: RunContext, namespace: str, family_name: str, group_name: str
+) -> MachineImageGroup:
+    """
+    The Image Group an Image names, which must exist (NotFoundError, naming
+    its family where that is what is missing).
+    """
+    try:
+        return ctx.client.images_client.get_image_group_by_name(
+            namespace=namespace, family_name=family_name, group_name=group_name
+        )
+    except HTTPError as e:
+        if not is_http_not_found(e):
+            raise
+        existing_image_family(ctx, namespace, family_name)
+        path = NAMESPACE_PREFIX_SEPARATOR.join((namespace, family_name, group_name))
+        raise NotFoundError(f"Machine Image Group '{path}' not found") from e
+
+
+def create_image_group_resource(ctx: RunContext, resource: dict) -> None:
+    """
+    Create or update an Image Group from a specification of its own, in a
+    family that exists.
+    """
+    namespace, family_name, path, group = prepare_image_group(resource)
+    family = existing_image_family(ctx, namespace, family_name)
+    _create_image_group(ctx, namespace, family, group, shown=path)
+
+
+def create_image_resource(ctx: RunContext, resource: dict) -> None:
+    """
+    Create or update an Image from a specification of its own, in a group
+    that exists; an existing Image is found in its group by name, there
+    being no lookup of an Image by name.
+    """
+    namespace, family_name, group_name, path, image = prepare_image(resource)
+    group = existing_image_group(ctx, namespace, family_name, group_name)
+    image.id = next(
+        (held.id for held in group.images or [] if held.name == image.name), None
+    )
+    _create_image(ctx, image, group, shown=path)
+
+
 def _create_image_group(
     ctx: RunContext,
     namespace: str,
     image_family: MachineImageFamily,
     image_group: MachineImageGroup,
+    shown: str | None = None,
 ):
     """
-    Create or update a Machine Image Group.
+    Create or update a Machine Image Group, reported as 'shown' (its path,
+    for a group from a specification of its own), else by its name; its
+    Images by their paths under 'shown' where it is given, else by their
+    names.
     """
+
+    path = shown
+
+    def _image_shown(name: str) -> str:
+        return f"{path}{NAMESPACE_PREFIX_SEPARATOR}{name}" if path else name
+
     # Check for existing Image Group
     try:
         existing_image_group: MachineImageGroup | None = (
@@ -944,38 +1073,36 @@ def _create_image_group(
             image_family, image_group
         )
         clear_image_caches()
-        print_info(f"Created Machine Image Group '{image_group.name}'")
-        _record_image_group_created(image_group)
+        print_info(f"Created Machine Image Group '{shown or image_group.name}'")
+        _record_image_group_created(image_group, shown)
         print_quiet_result(image_group.id)
         return
 
-    if not confirmed(f"Update existing Machine Image Group '{image_group.name}'?"):
-        record_resource(
-            RN_IMAGE_GROUP, image_group.name, existing_image_group.id, "skipped"
-        )
+    shown = shown or image_group.name
+    if not confirmed(f"Update existing Machine Image Group '{shown}'?"):
+        record_resource(RN_IMAGE_GROUP, shown, existing_image_group.id, "skipped")
         return
     image_group.id = existing_image_group.id
     ctx.client.images_client.update_image_group(image_group)
     clear_image_caches()
-    print_info(f"Updated existing Machine Image Group '{image_group.name}'")
-    record_resource(RN_IMAGE_GROUP, image_group.name, image_group.id, "updated")
+    print_info(f"Updated existing Machine Image Group '{shown}'")
+    record_resource(RN_IMAGE_GROUP, shown, image_group.id, "updated")
     print_quiet_result(image_group.id)
 
-    # This is an update, so Images have been ignored
-    images: list[MachineImage] = image_group.images or []
-
-    # Delete Images that have been removed from
-    # the new resource specification
+    # The update leaves the Images alone. Without 'images' they are left as
+    # they are; with it, they are made to match it, so '[]' removes them all
+    if image_group.images is None:
+        return
+    images: list[MachineImage] = image_group.images
     updated_image_names = [image.name for image in images]
     for existing_image in existing_image_group.images or []:
         if existing_image.name not in updated_image_names:
-            if confirmed(f"Remove existing Image '{existing_image.name}'?"):
+            removed = _image_shown(existing_image.name)
+            if confirmed(f"Remove existing Image '{removed}'?"):
                 ctx.client.images_client.delete_image(existing_image)
                 clear_image_caches()
-                print_info(f"Deleted Image '{existing_image.name}'")
-                record_resource(
-                    RN_IMAGE, existing_image.name, existing_image.id, "removed"
-                )
+                print_info(f"Deleted Image '{removed}'")
+                record_resource(RN_IMAGE, removed, existing_image.id, "removed")
 
     # Update Images
     existing_image_ids = {
@@ -984,40 +1111,56 @@ def _create_image_group(
     }
     for image in images:
         image.id = existing_image_ids.get(image.name)
-        _create_image(ctx, image, image_group)
+        _create_image(ctx, image, image_group, _image_shown(image.name))
 
 
-def _create_image(ctx: RunContext, image: MachineImage, image_group: MachineImageGroup):
+def _create_image(
+    ctx: RunContext,
+    image: MachineImage,
+    image_group: MachineImageGroup,
+    shown: str | None = None,
+):
     """
-    Create or update a Machine Image.
+    Create or update a Machine Image, reported as 'shown' (its path, for
+    an Image from a specification of its own), else by its name.
     """
+    shown = shown or image.name
     try:
         if image.id is not None:  # Existing Image
-            if not confirmed(f"Update existing Machine Image '{image.name}'?"):
-                record_resource(RN_IMAGE, image.name, image.id, "skipped")
+            if not confirmed(f"Update existing Machine Image '{shown}'?"):
+                record_resource(RN_IMAGE, shown, image.id, "skipped")
                 return
             image = ctx.client.images_client.update_image(image)
             clear_image_caches()
-            print_info(f"Updated existing Machine Image '{image.name}'")
-            record_resource(RN_IMAGE, image.name, image.id, "updated")
+            print_info(f"Updated existing Machine Image '{shown}'")
+            record_resource(RN_IMAGE, shown, image.id, "updated")
         else:  # New Image
             image = ctx.client.images_client.add_image(image_group, image)
             clear_image_caches()
-            print_info(f"Created Machine Image '{image.name}'")
-            record_resource(RN_IMAGE, image.name, image.id, "created")
+            print_info(f"Created Machine Image '{shown}'")
+            record_resource(RN_IMAGE, shown, image.id, "created")
     except InvalidRequestException as e:
         raise RuntimeError(f"Unable to create/update Image '{image.name}': {e}") from e
 
     print_quiet_result(image.id)
 
 
-def _record_image_group_created(image_group: MachineImageGroup) -> None:
+def _record_image_group_created(
+    image_group: MachineImageGroup, shown: str | None = None
+) -> None:
     """
-    Record a newly created Image Group, and the Images created with it.
+    Record a newly created Image Group, as 'shown' or by its name, and the
+    Images created with it, by their paths under 'shown' where it is given,
+    else by their names.
     """
-    record_resource(RN_IMAGE_GROUP, image_group.name, image_group.id, "created")
+    record_resource(
+        RN_IMAGE_GROUP, shown or image_group.name, image_group.id, "created"
+    )
     for image in image_group.images or []:
-        record_resource(RN_IMAGE, image.name, image.id, "created")
+        name = (
+            f"{shown}{NAMESPACE_PREFIX_SEPARATOR}{image.name}" if shown else image.name
+        )
+        record_resource(RN_IMAGE, name, image.id, "created")
 
 
 def create_configured_worker_pool(ctx: RunContext, resource: dict):
@@ -1682,13 +1825,15 @@ def prepare_application(
     ctx: RunContext,
     resource: dict,
     planned: set[tuple[str, str]] | None = None,
-) -> tuple[str, dict, set[str] | None, list[str]]:
+) -> tuple[str, dict, set[str] | None, list[str] | None, ApiKey | None]:
     """
     An Application specification resolved as the real run sends it,
-    touching nothing: its name, the specification less its 'groups' and
-    'keyrings', the IDs of its Groups (None without 'groups'; a Group
-    'planned' has, not yet existing, as its name), and the names of the
-    Keyrings it is to be granted.
+    touching nothing: its name, the specification less its 'groups',
+    'keyrings' and 'apiKey', the IDs of its Groups (None without 'groups';
+    a Group 'planned' has, not yet existing, as its name), the names of the
+    Keyrings it is to have access to (None without 'keyrings'), each found
+    to exist, or 'planned', and the key 'apiKey' supplies (None without
+    it), with which an existing Application is granted Keyrings.
     """
     try:
         name = resource[PROP_NAME]
@@ -1696,40 +1841,134 @@ def prepare_application(
         raise missing_property(e) from e
 
     groups: list[str] | None = resource.pop(PROP_GROUPS, None)
-    keyrings: list[str] = resource.pop(PROP_KEYRINGS, None) or []
-    # Every Group is resolved before anything is changed
+    keyrings: list[str] | None = resource.pop(PROP_KEYRINGS, None)
+    supplied = _supplied_key(resource.pop(PROP_API_KEY, None))
+    # Every Group and Keyring is resolved before anything is changed
     new_group_ids = None if groups is None else _group_ids(ctx, groups, planned)
-    return name, resource, new_group_ids, keyrings
+    if keyrings:
+        _check_keyrings_exist(ctx, keyrings, planned)
+    return name, resource, new_group_ids, keyrings, supplied
 
 
-def check_keyring_grants(name: str, keyrings: list[str]) -> None:
+def _supplied_key(value: object) -> ApiKey | None:
     """
-    Refuse Keyring grants to the existing Application 'name' without
-    '--regenerate-app-keys'.
+    The Application's key an 'apiKey' property gives, {"id": ..., "secret":
+    ...}, or None without one. Its secret is never put in a message.
     """
-    if keyrings and not _OPTIONS.regenerate_app_keys:
+    if value is None:
+        return None
+    if not (
+        isinstance(value, dict)
+        and isinstance(value.get("id"), str)
+        and isinstance(value.get("secret"), str)
+    ):
+        raise ValueError(
+            f"'{PROP_API_KEY}' takes an 'id' and a 'secret', each a string"
+        )
+    return ApiKey(value["id"], value["secret"])
+
+
+def _check_keyrings_exist(
+    ctx: RunContext, keyrings: list[str], planned: set[tuple[str, str]] | None
+) -> None:
+    """
+    Fail on the first Keyring named that does not exist, and that 'planned'
+    does not hold.
+    """
+    held = {summary.name for summary in ctx.client.keyring_client.find_all_keyrings()}
+    for keyring in keyrings:
+        if keyring not in held and (RN_KEYRING, keyring) not in (planned or set()):
+            raise NotFoundError(f"Keyring '{keyring}' not found")
+
+
+def application_keyring_names(ctx: RunContext, app_id: str) -> set[str]:
+    """
+    The names of the Keyrings the Application 'app_id' has access to: every
+    Keyring read in full, those whose accessors include it (an Application
+    accessor of its ID; Users are accessors too).
+    """
+    names: set[str] = set()
+    for summary in ctx.client.keyring_client.find_all_keyrings():
+        keyring = ctx.client.keyring_client.get_keyring(cast(str, summary.id))
+        if any(
+            accessor.accessorType == KEYRING_ACCESSOR_APPLICATION
+            and accessor.accessorId == app_id
+            for accessor in keyring.accessors or []
+        ):
+            names.add(cast(str, keyring.name))
+    return names
+
+
+def keyring_changes(
+    ctx: RunContext, app_id: str, keyrings: list[str]
+) -> tuple[list[str], list[str]]:
+    """
+    The Keyrings an existing Application is to be granted, in the order
+    given, and those it is to lose, in name order, for its access to match
+    'keyrings'.
+    """
+    current = application_keyring_names(ctx, app_id)
+    return (
+        [keyring for keyring in keyrings if keyring not in current],
+        sorted(current - set(keyrings)),
+    )
+
+
+def check_no_key_for_new_application(name: str, supplied: ApiKey | None) -> None:
+    """
+    Refuse an 'apiKey' for an Application that does not exist yet, which
+    it cannot be the key of.
+    """
+    if supplied is not None:
+        raise ValueError(
+            f"Application '{name}' does not exist yet, so '{PROP_API_KEY}'"
+            " cannot be its key; leave it out"
+        )
+
+
+def check_keyring_grants(
+    name: str, keyrings: list[str], supplied: ApiKey | None = None
+) -> None:
+    """
+    Refuse Keyring grants to the existing Application 'name' without its
+    key: '--regenerate-app-keys', or the one 'apiKey' supplies, but never
+    both.
+    """
+    if supplied is not None and _OPTIONS.regenerate_app_keys:
+        raise ValueError(
+            f"Application '{name}': '{PROP_API_KEY}' and '--regenerate-app-keys'"
+            " cannot be given together; give one"
+        )
+    if keyrings and supplied is None and not _OPTIONS.regenerate_app_keys:
         # A grant needs the key, which the Platform returns only when the
         # application is created or its key regenerated
         raise ValueError(
             f"Application '{name}' exists: granting it access to Keyring(s)"
-            " needs its API key; re-run with '--regenerate-app-keys'"
+            f" needs its API key; give it as '{PROP_API_KEY}', or re-run with"
+            " '--regenerate-app-keys'"
         )
 
 
 def create_application(ctx: RunContext, resource: dict):
     """
     Create or update an application, the groups it belongs to (by their
-    names or IDs) and the Keyrings it may access. Without 'groups' an
-    existing application's groups are left as they are; with 'groups' they
-    are made to match it, so '[]' removes them all.
+    names or IDs) and the Keyrings it may access. Without 'groups' (or
+    'keyrings') an existing application's groups (or Keyring access) are
+    left as they are; with it they are made to match it, so '[]' removes
+    them all.
     """
-    name, resource, new_group_ids, keyrings = prepare_application(ctx, resource)
+    name, resource, new_group_ids, keyrings, supplied = prepare_application(
+        ctx, resource
+    )
 
     app_id = get_application_id_by_name(ctx.client, name)
     if app_id is None:
+        check_no_key_for_new_application(name, supplied)
         _add_application(ctx, resource, name, new_group_ids, keyrings)
     else:
-        _update_application(ctx, resource, name, app_id, new_group_ids, keyrings)
+        _update_application(
+            ctx, resource, name, app_id, new_group_ids, keyrings, supplied
+        )
 
 
 def _add_application(
@@ -1737,7 +1976,7 @@ def _add_application(
     resource: dict,
     name: str,
     new_group_ids: set[str] | None,
-    keyrings: list[str],
+    keyrings: list[str] | None,
 ):
     """
     Add a new application, its groups and its Keyring grants.
@@ -1764,9 +2003,11 @@ def _add_application(
                 "Application created, but no API key was returned with which"
                 " to grant it access to its Keyring(s)"
             )
-        _grant_keyrings(
+        _, failure = _grant_keyrings(
             ctx, keyrings, cast(str, app.id), app_response.apiKey, "created"
         )
+        if failure is not None:
+            raise failure
 
 
 def _update_application(
@@ -1775,13 +2016,20 @@ def _update_application(
     name: str,
     app_id: str,
     new_group_ids: set[str] | None,
-    keyrings: list[str],
+    keyrings: list[str] | None,
+    supplied: ApiKey | None = None,
 ):
     """
     Update an existing application, including its groups, its key (with
-    '--regenerate-app-keys') and its Keyring grants.
+    '--regenerate-app-keys') and its Keyring access: those not yet granted
+    granted (which needs its key, regenerated or 'supplied'), those not
+    listed revoked.
     """
-    check_keyring_grants(name, keyrings)
+    check_keyring_grants(name, [], supplied)
+    granted, revoked = (
+        keyring_changes(ctx, app_id, keyrings) if keyrings is not None else ([], [])
+    )
+    check_keyring_grants(name, granted, supplied)
     if not confirmed(f"Update Application '{name}' ({app_id})?"):
         record_resource(RN_APPLICATION, name, app_id, "skipped")
         return
@@ -1800,22 +2048,83 @@ def _update_application(
         clear_application_caches()
         if api_key is not None:
             _show_key_and_secret(api_key)
-    record_resource(RN_APPLICATION, name, app.id, "updated", **_key_and_secret(api_key))
-    print_quiet_result(app.id)
     if _OPTIONS.regenerate_app_keys and api_key is None:
+        record_resource(RN_APPLICATION, name, app.id, "updated")
+        print_quiet_result(app.id)
         raise RuntimeError("Application updated, but no new API key was returned")
 
-    if keyrings:
-        _grant_keyrings(ctx, keyrings, app_id, cast(ApiKey, api_key), "updated")
+    # The access changed before the record, which says what was done
+    revoked_done, revoke_failure = _revoke_keyrings(ctx, revoked, app_id)
+    granted_done, grant_failure = (
+        _grant_keyrings(
+            ctx,
+            granted,
+            app_id,
+            cast(ApiKey, api_key or supplied),
+            "updated",
+            supplied=supplied is not None,
+        )
+        if granted
+        else ([], None)
+    )
+    access: dict[str, Any] = {
+        **({"keyringsGranted": granted_done} if granted_done else {}),
+        **({"keyringsRevoked": revoked_done} if revoked_done else {}),
+    }
+    record_resource(
+        RN_APPLICATION, name, app.id, "updated", **_key_and_secret(api_key), **access
+    )
+    print_quiet_result(app.id)
+    for failure in (revoke_failure, grant_failure):
+        if failure is not None:
+            raise failure
+
+
+def _revoke_keyrings(
+    ctx: RunContext, keyrings: list[str], app_id: str
+) -> tuple[list[str], Exception | None]:
+    """
+    Revoke the application's access to Keyrings, each tried: the Keyrings
+    revoked, and the failure to raise (from the first), None if none.
+    """
+    done: list[str] = []
+    failures: list[tuple[str, Exception]] = []
+    for keyring_name in keyrings:
+        try:
+            ctx.client.keyring_client.revoke_application_access_to_keyring(
+                keyring_name, app_id
+            )
+            print_info(f"Revoked Application access to Keyring '{keyring_name}'")
+            done.append(keyring_name)
+        except Exception as e:
+            failures.append((keyring_name, e))
+    if not failures:
+        return done, None
+    keyring_names = ", ".join(f"'{k}'" for k, _ in failures)
+    failure = RuntimeError(
+        f"Application updated, but access to"
+        f" {plural('Keyring', len(failures))} {keyring_names}"
+        f" could not be revoked: {failures[0][1]}"
+    )
+    failure.__cause__ = failures[0][1]
+    return done, failure
 
 
 def _grant_keyrings(
-    ctx: RunContext, keyrings: list[str], app_id: str, api_key: ApiKey, outcome: str
-):
+    ctx: RunContext,
+    keyrings: list[str],
+    app_id: str,
+    api_key: ApiKey,
+    outcome: str,
+    supplied: bool = False,
+) -> tuple[list[str], Exception | None]:
     """
-    Grant the application access to its Keyrings; a grant that fails fails
-    the resource, after the others have been tried.
+    Grant the application access to its Keyrings, each tried: the Keyrings
+    granted, and the failure to raise (from the first), None if none. A key
+    'supplied' by 'apiKey' that the Platform refuses (403) is said to be
+    the wrong one, a failure explained (no permission advice).
     """
+    done: list[str] = []
     failures: list[tuple[str, Exception]] = []
     for keyring_name in keyrings:
         try:
@@ -1823,15 +2132,26 @@ def _grant_keyrings(
                 keyring_name, app_id, api_key
             )
             print_info(f"Granted Application access to Keyring '{keyring_name}'")
+            done.append(keyring_name)
         except Exception as e:
             failures.append((keyring_name, e))
-    if failures:
-        keyring_names = ", ".join(f"'{k}'" for k, _ in failures)
-        raise RuntimeError(
-            f"Application {outcome}, but access to"
-            f" {plural('Keyring', len(failures))} {keyring_names}"
-            f" could not be granted: {failures[0][1]}"
-        ) from failures[0][1]
+    if not failures:
+        return done, None
+    keyring_names = ", ".join(f"'{k}'" for k, _ in failures)
+    wrong_key = supplied and classify(failures[0][1]) == ExitCode.PERMISSION
+    failure = (FailureExplained if wrong_key else RuntimeError)(
+        f"Application {outcome}, but access to"
+        f" {plural('Keyring', len(failures))} {keyring_names}"
+        f" could not be granted"
+        + (
+            f"; the '{PROP_API_KEY}' given is not the Application's current key"
+            if wrong_key
+            else ""
+        )
+        + f": {failures[0][1]}"
+    )
+    failure.__cause__ = failures[0][1]
+    return done, failure
 
 
 def _update_application_groups(

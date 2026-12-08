@@ -94,6 +94,28 @@ def test_dark_mode_as_last_chosen(made, commander_dialog_settings: QSettings):
     assert made().dark_mode.isChecked()
 
 
+@pytest.mark.parametrize("chosen", [False, True])
+def test_the_appearance_chosen_last_is_applied_whatever_the_systems(
+    made, commander_dialog_settings, monkeypatch, chosen
+):
+    # Unticked under a dark system's appearance (or ticked under a light one)
+    # leaves the box as it starts: the appearance is still applied, not left
+    # to the system's
+    from yellowdog_cli.commander import commander
+
+    applied: list[bool] = []
+    real = commander.apply_application_appearance
+    monkeypatch.setattr(
+        commander,
+        "apply_application_appearance",
+        lambda dark: (applied.append(dark), real(dark)),
+    )
+    commander_dialog_settings.setValue(SETTING_DARK_MODE, chosen)
+    window = made()
+    assert window.dark_mode.isChecked() is chosen
+    assert applied == [chosen]
+
+
 def test_choosing_dark_mode_is_remembered(made, commander_dialog_settings):
     window = made()
     window.dark_mode.click()

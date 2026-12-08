@@ -2,6 +2,23 @@
 
 The user-visible changes in each release of the YellowDog CLI, the newest first. Releases up to v13.1.0 are not recorded here.
 
+## 15.31.0 — 2026-12-08
+
+### Upgrading
+
+These changes alter what an existing script or configuration will see:
+
+- **An Application specification's `keyrings` list is made to match**, as its `groups` list is: Keyrings no longer listed have the Application's access revoked, and `"keyrings": []` revokes it all, where a list only ever granted. Without `keyrings`, access is left as it is. Only a Keyring not yet granted needs `--regenerate-app-keys`, so re-applying an Application whose access already matches no longer fails without it, and is left unchanged.
+- **An Image Family specification without `imageGroups` leaves the family's Image Groups alone on update**, as an Image Group without `images` leaves its Images, where every existing group (or Image) was offered for removal. `"imageGroups": []` (or `"images": []`) still removes them all.
+
+### Other changes
+
+- **An Application specification can give its current key as `apiKey`** (`{"id": ..., "secret": ...}`, usually from variables), with which an existing Application is granted Keyrings without `--regenerate-app-keys`, so its key stays as it is. The secret is shown as `<REDACTED>` in a dry run, and never recorded, traced or sent.
+- **YellowDog SDK 16.5.0 is now the minimum.**
+- **Image Groups and Images can have specifications of their own** (`"resource": "MachineImageGroup"`, `"MachineImage"`), naming their family (and group) by `imageFamilyName` (and `imageGroupName`), so a new Image can be added to an existing group without restating its family. `yd resource create`, `plan` and `remove` take them, and `yd resource remove --type` and `yd resource show --type` name them by their paths (`namespace/family/group[/image]`). One declared twice in one run, nested and on its own, or listed twice by one specification, is refused before anything is changed.
+- Commander: **Dark Mode** unticked as last chosen keeps the window light when the system's appearance is dark, where the window followed the system while the box stayed unticked.
+- Commander: where the configuration file is your own (`~/.config/yellowdog/config.toml`), the Usage Explorer's command line names it by its full path, so a copied line finds it from any directory, where `-c config.toml` found it only in `~/.config/yellowdog`. On Windows, your own file is recognised whatever the case of its path, by Commander and by `yd doctor`.
+
 ## 15.30.0 — 2026-12-07
 
 ### Upgrading

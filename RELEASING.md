@@ -18,7 +18,7 @@ feature/xyz   ───────────────●──────
 
 ## Release Notes
 
-The release notes are kept in `CHANGELOG.md`, written as the changes land rather than on the day: a user-visible change adds its line under `## Unreleased`, in the same commit as the change. `## Unreleased` belongs to work in progress, on `next-version` and the branches merged into it, and never reaches `main`: at release, its heading is replaced by `## X.Y.Z — YYYY-MM-DD`, which is what is merged to `main`, and once `main` is pushed a fresh, empty `## Unreleased` is committed to `next-version` for the next release's notes. That version's notes are the release tag's message, and are pasted into the release ticket. `release.sh` does all of this, and refuses to release with nothing under `## Unreleased`.
+The release notes are kept in `CHANGELOG.md`, written as the changes land rather than on the day: a user-visible change adds its line under `## Unreleased`, in the same commit as the change. `## Unreleased` belongs to work in progress, on `next-version` and the branches merged into it, and never reaches `main`: at release, its heading is replaced by `## X.Y.Z — YYYY-MM-DD`, which is what is merged to `main`, and once `main` is pushed, `next-version` is fast-forwarded to it and a fresh, empty `## Unreleased` is committed to `next-version` for the next release's notes. That version's notes are the release tag's message, and are pasted into the release ticket. `release.sh` does all of this, and refuses to release with nothing under `## Unreleased`.
 
 ## Quick Release (Automated)
 
@@ -104,11 +104,14 @@ make docs_publish_image   # yellowdogco/cli-docs:X.Y.Z
 
 Requires Docker, and a login to Docker Hub allowed to push to `yellowdogco`. Then tell the operations team that documentation image `X.Y.Z` is available.
 
-### 9. Return to `next-version`, and open `## Unreleased` there
+### 9. Return to `next-version`, bring it level with `main`, and open `## Unreleased` there
 
 ```shell
 git checkout next-version
+git merge --ff-only main
 ```
+
+The fast-forward gives `next-version` the release's merge commit, so it is never behind `main`; it always succeeds, since `main` is `next-version` plus that merge, and makes no commit of its own.
 
 Add an empty `## Unreleased` heading to `CHANGELOG.md` above the version just released, then:
 
