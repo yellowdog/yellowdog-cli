@@ -25,7 +25,7 @@
       * [Details](#details-8)
 
 <!-- Created by https://github.com/ekalinin/github-markdown-toc -->
-<!-- Added by: pwt, at: Mon Nov 23 15:12:05 GMT 2026 -->
+<!-- Added by: pwt, at: Tue Dec  8 13:35:24 GMT 2026 -->
 
 <!--te-->
 
@@ -189,6 +189,7 @@ The names `namespace`, `tag`, `key`, `secret` and `url` are reserved for the [de
 
 1. **On the command line**, with `--variable` or `-v`: `yd workrequirement submit -v project_code=pr-213a -v run_id=1234` defines `{{project_code}}` and `{{run_id}}`, substituted by `pr-213a` and `1234`.
 2. **In a `YD_VAR_` environment variable**: `YD_VAR_project_code="pr-213a"` defines `{{project_code}}`, substituted by `pr-213a`. On Windows, environment variable names are case-insensitive and converted to upper case, so choose upper-case variable names only.
+   A secret can be fetched from a secrets store into one as the command runs, so it is never written in a file: see [Secrets from a Secrets Store](configuration.md#secrets-from-a-secrets-store).
 3. **In any other environment variable**, read with the `env:` prefix: `{{env:RENDER_QUALITY}}`. A type tag goes before the prefix, as in `{{num:env:THREADS}}`. A default, used when the environment variable is not set, goes after the name: `{{env:RENDER_QUALITY:=high}}`.
 4. **In the TOML configuration file**, in a `variables` table in the `[common]` section, e.g. `variables = {project_code = "pr-213a", run_id = "1234"}`, or in this form:
 
