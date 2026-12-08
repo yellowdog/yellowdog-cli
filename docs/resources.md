@@ -13,45 +13,47 @@
       * [Renaming a Resource](#renaming-a-resource)
          * [Rename Details](#rename-details)
       * [Resource Matching](#resource-matching)
+   * [The CLI or the Terraform Provider](#the-cli-or-the-terraform-provider)
+         * [Details](#details-4)
    * [Resource Specification Definitions](#resource-specification-definitions)
    * [Exporting Resources as Specifications](#exporting-resources-as-specifications)
-         * [Details](#details-4)
+         * [Details](#details-5)
       * [Usage Scenario: Moving or Copying Resources to a New Namespace](#usage-scenario-moving-or-copying-resources-to-a-new-namespace)
       * [Taking Resources One at a Time with yd list or yd show](#taking-resources-one-at-a-time-with-yd-list-or-yd-show)
    * [Specifying a Resource on the Command Line](#specifying-a-resource-on-the-command-line)
-         * [Details](#details-5)
+         * [Details](#details-6)
    * [Preprocessing Resource Specifications](#preprocessing-resource-specifications)
    * [Keyrings](#keyrings)
    * [Credentials](#credentials)
    * [Compute Source Templates](#compute-source-templates)
-         * [Details](#details-6)
-   * [Compute Requirement Templates](#compute-requirement-templates)
          * [Details](#details-7)
+   * [Compute Requirement Templates](#compute-requirement-templates)
+         * [Details](#details-8)
    * [Image Families](#image-families)
       * [Image Groups and Images on Their Own](#image-groups-and-images-on-their-own)
          * [Image Group and Image Details](#image-group-and-image-details)
-         * [Details](#details-8)
-   * [Configured Worker Pools](#configured-worker-pools)
          * [Details](#details-9)
-   * [Allowances](#allowances)
+   * [Configured Worker Pools](#configured-worker-pools)
          * [Details](#details-10)
+   * [Allowances](#allowances)
+         * [Details](#details-11)
    * [Attribute Definitions](#attribute-definitions)
       * [String Attribute Definitions](#string-attribute-definitions)
       * [Numeric Attribute Definitions](#numeric-attribute-definitions)
    * [Namespace Policies](#namespace-policies)
    * [Groups](#groups)
-         * [Details](#details-11)
-   * [Applications](#applications)
          * [Details](#details-12)
+   * [Applications](#applications)
+         * [Details](#details-13)
       * [Granting Keyring Access](#granting-keyring-access)
          * [Keyring Access Details](#keyring-access-details)
       * [Creating and Regenerating Application Keys](#creating-and-regenerating-application-keys)
    * [Users](#users)
-         * [Details](#details-13)
+         * [Details](#details-14)
    * [Namespaces](#namespaces)
 
 <!-- Created by https://github.com/ekalinin/github-markdown-toc -->
-<!-- Added by: pwt, at: Tue Dec  8 10:59:52 GMT 2026 -->
+<!-- Added by: pwt, at: Tue Dec  8 13:53:59 GMT 2026 -->
 
 <!--te-->
 
@@ -249,6 +251,34 @@ Change the name in the resource's specification file too: given the old name, `y
 Resources match on **resource names** and (where applicable) **resource namespaces** rather than on YellowDog IDs. This allows the `yd resource create` and `yd resource remove` commands to be stateless: there is no need to keep a local record of the YellowDog IDs of the resources created.
 
 However, this means that **caution is required** when updating or removing resources, since matching uses **only** the **namespace/name** of the resource, never its `ydid`, Allowances aside (see [Allowances](#allowances)). A resource with a given name could have been removed and replaced in the Platform by some other means, and the resource specification would still match it.
+
+## The CLI or the Terraform Provider
+
+YellowDog resources can also be managed with the YellowDog Terraform provider. The two work differently: Terraform records what it manages in its state, while the CLI looks each resource up on the Platform by name every time it runs. A common split is Terraform for long-lived infrastructure, such as cloud networking, IAM, templates and Keyrings, and the CLI for the work that runs on it, quick changes and audits.
+
+**Choose the CLI when:**
+
+- **You want no state to manage.** There is no state file to store, lock or share: anyone with a key and the specification files can run it.
+- **The work is operational too.** The same tool creates templates, then provisions Worker Pools, submits and follows Work Requirements, resubmits Tasks and reports usage.
+- **You are adopting what already exists.** `yd resource export` writes existing resources as specifications, and `yd resource plan` shows what a run would change.
+- **You are scripting or iterating:** CI jobs, demos and quick fixes, with Jsonnet, variable substitution and `--json` output with exit codes.
+
+**Choose Terraform when:**
+
+- **You want resources deleted by omission.** Terraform's state records what it created, so a resource removed from the configuration is deleted, and drift is detected. The CLI removes a resource only when asked, with `yd resource remove`.
+- **YellowDog is one part of a larger stack.** One plan can create cloud networking and IAM roles and the YellowDog templates that use them, passing values between providers.
+- **You want Terraform's workflow:** plan review in pull requests, modules, workspaces per environment, state locking for teams and policy checks.
+- **You tear down whole environments,** which `terraform destroy` does in dependency order.
+
+See the provider's documentation for the resource types it covers.
+
+#### Details
+
+**Manage each resource with one tool.** A resource managed by both is changed back and forth: Terraform reports the CLI's changes as drift and reverts them, and the CLI makes the member lists it manages (an Application's `groups` and `keyrings`, an Image Family's `imageGroups`) match its own specifications. Keep a resource Terraform owns out of the CLI's specification files.
+
+**Identity differs.** The CLI identifies a resource by its name, so renaming one in a specification replaces it, bar the types [`yd resource rename`](#renaming-a-resource) handles. Terraform identifies a resource by its address in the configuration, mapped to the Platform's ID in its state.
+
+**Secrets.** Terraform's state holds the values it manages, including secrets, so it needs protecting. The CLI keeps nothing between runs; its secrets come from files, variables or a secrets store as each command runs (see [Secrets from a Secrets Store](configuration.md#secrets-from-a-secrets-store)).
 
 ## Resource Specification Definitions
 
