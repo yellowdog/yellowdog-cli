@@ -323,7 +323,7 @@ yd resource export compute-requirement-templates --name 'render-*' --with-depend
 
 **What is left out.** Nothing the Platform assigns is written, an ID included. A property at the value the Platform gives it when a specification leaves it out is left out too, so the file holds what someone chose.
 
-**Applications' Keyring access.** An Application is written with its Groups but without its Keyring access, with a warning naming it. Granting access to an existing Application needs `yd resource create --regenerate-app-keys`, so add `keyrings` to its specification by hand when that is what you want.
+**Applications' Keyring access.** The Application running the export is written with its `keyrings`, the Keyrings it has access to, so creating it from the export again changes nothing and needs no key. Any other Application is written without `keyrings`, which leaves its access as it is, and one warning counts them: a Keyring is invisible to an Application without access to it, so only the Keyrings both can access could be seen. `keyrings` is left out too where Keyrings may not be read.
 
 **Credentials.** The Platform returns a Credential's name, description and type, but none of its other fields.
 
@@ -337,7 +337,7 @@ yd resource export credentials --name render-keys -o credentials.json
 yd resource create credentials.json -v render_keys_aws_creds_accesskeyid=AKIAIOSFODNN7EXAMPLE -v render_keys_aws_creds_secretaccesskey=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
 ```
 
-**Dependencies.** `--with-dependencies` follows a Compute Requirement Template's Compute Source Templates and Image Families, a Compute Source Template's Image Family, an Allowance's template, a Credential's Keyring, and an Application's or a User's Groups, transitively, each resource once. Without it, references stay names that `yd resource create` looks up on the Platform.
+**Dependencies.** `--with-dependencies` follows a Compute Requirement Template's Compute Source Templates and Image Families, a Compute Source Template's Image Family, an Allowance's template, a Credential's Keyring, the exporting Application's Keyrings, and an Application's or a User's Groups, transitively, each resource once. Without it, references stay names that `yd resource create` looks up on the Platform.
 
 **The round trip.** `yd resource plan` of an export, against the account it came from, shows every resource `Unchanged`, with three exceptions: a Credential is `Unknown`, its secrets not being comparable; an Allowance is `New`, Allowances never being updated; and a Configured Worker Pool fails, since the Platform refuses a pool whose name is taken.
 
@@ -995,6 +995,8 @@ If you already hold the Application's current key, give it as `apiKey` instead, 
 Revoking access, or listing Keyrings already granted, needs no key.
 
 #### Keyring Access Details
+
+**Keyrings are seen as the CLI's own Application sees them.** A Keyring is invisible to an Application without access to it, so `keyrings` is reconciled within the Keyrings the Application running the CLI can access: one it cannot see is never revoked, and naming one fails as not found.
 
 **Every Keyring named must exist** (or be created earlier in the same run), or the Application fails before anything is changed. A grant or revocation that fails fails the Application, after the others have been tried.
 

@@ -40,6 +40,7 @@ from yellowdog_cli.utils.entity_names import (
     RN_STRING_ATTRIBUTE_DEFINITION,
 )
 from yellowdog_cli.utils.entity_utils import (
+    get_application_details,
     get_application_group_summaries,
     get_application_id_by_name,
     get_application_keyrings,
@@ -657,6 +658,14 @@ def _application(ctx: RunContext, ydid: str) -> list[ShowItem]:
         added[PROP_KEYRINGS] = [
             keyring.name for keyring in get_application_keyrings(ctx.client, ydid)
         ]
+        # A Keyring is invisible to an Application without access to it, so
+        # another Application's are only those this one can access too
+        own = get_application_details(ctx.client)
+        if own.id != ydid:
+            print_warning(
+                f"Application '{application.name}': only the Keyrings Application"
+                f" '{own.name}' can also access are shown"
+            )
     except Exception as e:
         if classify(e) != ExitCode.PERMISSION:
             raise

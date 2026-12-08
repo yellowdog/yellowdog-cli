@@ -1453,7 +1453,7 @@ How each type is written:
 
 - **Groups** are written with their roles, each role and the namespaces of its scope by name.
 - **Applications and Users** are written with their Groups by name, a User by its `username` (Internal Users) or `name` (External Users).
-- **An Application's Keyring access** is not written, so the specification leaves its access as it is. A warning names each Application that has any.
+- **An Application's Keyring access** is written as its `keyrings`, which `--with-dependencies` follows, for the Application running the export alone. Another Application's is left out, since only the Keyrings both can access could be seen, and one warning counts those left out.
 - **Attribute Definitions.** Only the account's own Attribute Definitions, named `user.…`, are exported, the Platform's own being read-only.
 - **`--name`** matches a Namespace Policy's namespace, by which it is named, an Allowance's description, a Credential's Keyring's name and a User's `name`.
 - **Credentials' secrets.** Each Credential's required fields other than its name and description are written as variables, since the Platform does not return them: `{{<keyring>_<credential>_<field>}}`. They are numbered where two Credentials' would share a name, which a warning lists, and are supplied with `-v` or `YD_VAR_*` to `yd resource create`.
@@ -2186,7 +2186,7 @@ Key options:
 - `--hide-user-data` — show each `userData` value (in Compute Source Templates, Compute Requirement Templates, Compute Requirements and Compute Sources) as a summary of its size rather than the script in full, as for `yd list`, `--output-file` included
 - `--substitute-ids`/`-U`, `--strip-ids`, `--output-file <file>` — as for `yd list`, a `.jsonnet` file included; see [Taking Resources One at a Time with `yd list` or `yd show`](resources.md#taking-resources-one-at-a-time-with-yd-list-or-yd-show). `--substitute-ids` is refused unless at least one of the IDs is a Compute Source Template's, a Compute Requirement Template's or an Allowance's
 
-A User is always shown with `groups`, the names of the Groups it belongs to, as an Application is and as `yd list users --details` shows them. An Application is also shown with `keyrings`, the names of the Keyrings it has access to, as its specification takes them; they are left out, with a warning, where Keyrings may not be read, and finding them reads every Keyring.
+A User is always shown with `groups`, the names of the Groups it belongs to, as an Application is and as `yd list users --details` shows them. An Application is also shown with `keyrings`, the names of the Keyrings it has access to, as its specification takes them; they are left out, with a warning, where Keyrings may not be read, and finding them reads every Keyring. For an Application other than the one running the command, only the Keyrings both can access are shown, since a Keyring is invisible to an Application without access to it, and a warning says so.
 
 `--show-source-report` and `--show-exhaustion` also apply to a Provisioned Worker Pool's ID, reporting on its Compute Requirement after the pool; a Configured Worker Pool, which has no Compute Requirement, is shown with a warning and no reports. Each is refused unless at least one of the IDs is a Compute Requirement's or a Worker Pool's.
 

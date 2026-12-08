@@ -1878,7 +1878,10 @@ def _check_keyrings_exist(
     held = {summary.name for summary in ctx.client.keyring_client.find_all_keyrings()}
     for keyring in keyrings:
         if keyring not in held and (RN_KEYRING, keyring) not in (planned or set()):
-            raise NotFoundError(f"Keyring '{keyring}' not found")
+            # A Keyring is invisible to an Application without access to it
+            raise NotFoundError(
+                f"Keyring '{keyring}' not found, or not available to this Application"
+            )
 
 
 def application_keyring_names(ctx: RunContext, app_id: str) -> set[str]:

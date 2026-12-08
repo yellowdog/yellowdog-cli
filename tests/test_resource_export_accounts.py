@@ -405,13 +405,14 @@ def test_a_group_role_scoped_to_a_namespace_is_written_by_name(platform):
 
 def test_an_application_round_trips_as_unchanged(platform):
     renderers, viewers = _group(platform, "renderers"), _group(platform, "viewers")
-    _application(platform, "render-app", viewers, renderers)
+    _as_self(platform, _application(platform, "render-app", viewers, renderers))
     (exported,) = _export(platform, ET_APPLICATIONS)
     assert exported.specification == {
         "resource": RN_APPLICATION,
         "name": "render-app",
         "description": "renders",
         "groups": ["renderers", "viewers"],
+        "keyrings": [],
     }
     assert exported.notes == ()
     assert _planned(platform, exported.specification) == "unchanged"
@@ -427,39 +428,105 @@ def test_an_application_references_its_groups(platform):
     )
 
 
-def test_an_application_with_keyring_access_is_noted_and_written_without_it(
-    platform,
-):
-    app = _application(platform, "render-app")
+def _granted(platform: FakePlatform, name: str, *apps: Application) -> None:
+    """
+    A held Keyring, to which each of 'apps' has access.
+    """
     platform.holding(
         RN_KEYRING,
         Keyring(
-            name="aws-keyring",
-            description="AWS",
-            accessors=[KeyringAccessor(accessorId=app.id, accessorType="APPLICATION")],
+            name=name,
+            description="keys",
+            accessors=[
+                KeyringAccessor(accessorId=app.id, accessorType="APPLICATION")
+                for app in apps
+            ],
         ),
     )
-    (exported,) = _export(platform, ET_APPLICATIONS)
-    assert "keyrings" not in exported.specification
-    assert exported.notes == (
-        "Application 'render-app': its Keyring access is not exported",
+
+
+def _as_self(platform: FakePlatform, app: Application) -> None:
+    """
+    Make 'app' the Application the CLI runs as.
+    """
+    platform.client.application_client.get_application_details.return_value = (
+        SimpleNamespace(id=app.id, name=app.name)
     )
-    # Written without its grant, it round-trips without '--regenerate-app-keys'
+
+
+def test_its_own_application_is_written_with_its_keyring_access(platform):
+    app = _application(platform, "render-app")
+    _as_self(platform, app)
+    _granted(platform, "gcp-keyring", app)
+    _granted(platform, "aws-keyring", app)
+    _granted(platform, "other-keyring")
+    (exported,) = _export(platform, ET_APPLICATIONS)
+    assert exported.specification["keyrings"] == ["aws-keyring", "gcp-keyring"]
+    assert exported.notes == ()
+    assert Reference(ET_KEYRINGS, "aws-keyring") in exported.references
+    # Its access already matching, it round-trips needing no key
     assert _planned(platform, exported.specification) == "unchanged"
 
 
-def test_keyring_access_that_cannot_be_read_is_not_noted(platform):
+def test_another_application_is_written_without_its_keyring_access(platform):
+    _as_self(platform, _application(platform, "exporter"))
+    other = _application(platform, "render-app")
+    _granted(platform, "aws-keyring", other)
+    exported = {e.specification["name"]: e for e in _export(platform, ET_APPLICATIONS)}
+    assert "keyrings" not in exported["render-app"].specification
+    assert exported["render-app"].notes == ()
+    assert exported["render-app"].keyrings_unseen_by == "exporter"
+    assert exported["exporter"].keyrings_unseen_by is None
+
+
+def test_other_applications_left_without_keyrings_are_one_warning(platform):
+    _as_self(platform, _application(platform, "exporter"))
     _application(platform, "render-app")
+    _application(platform, "view-app")
+    warnings: list[str] = []
+    specifications, _ = export_specifications(
+        _ctx(platform), ExportOptions(types=(ET_APPLICATIONS,)), warn=warnings.append
+    )
+    assert len(specifications) == 3
+    assert warnings == [
+        "Keyring access is not exported for 2 Applications other than"
+        " 'exporter': a Keyring is invisible to an Application without access"
+        " to it, so only those both can access could be seen"
+    ]
+
+
+def test_keyring_access_that_cannot_be_read_is_noted_and_left_out(platform):
+    _as_self(platform, _application(platform, "render-app"))
     platform.client.keyring_client.find_all_keyrings.side_effect = _forbidden()
     (exported,) = _export(platform, ET_APPLICATIONS)
-    assert exported.notes == ()
+    assert "keyrings" not in exported.specification
+    assert exported.notes == (
+        "Application 'render-app': its Keyring access could not be read,"
+        " so is not exported",
+    )
+
+
+def test_an_application_exports_its_keyrings_as_dependencies(platform):
+    app = _application(platform, "render-app")
+    _as_self(platform, app)
+    _granted(platform, "aws-keyring", app)
+    _granted(platform, "unrelated")
+    specifications, _ = export_specifications(
+        _ctx(platform),
+        ExportOptions(types=(ET_APPLICATIONS,), with_dependencies=True),
+        warn=lambda message: pytest.fail(message),
+    )
+    assert [(s["resource"], s["name"]) for s in specifications] == [
+        (RN_KEYRING, "aws-keyring"),
+        (RN_APPLICATION, "render-app"),
+    ]
 
 
 def test_an_application_exports_its_groups_as_dependencies(platform):
     viewer = _role(platform, "work-viewer")
     _group(platform, "renderers", _group_role(viewer))
     _group(platform, "unrelated")
-    _application(platform, "render-app", platform.held[RN_GROUP][0])
+    _as_self(platform, _application(platform, "render-app", platform.held[RN_GROUP][0]))
     specifications, _ = export_specifications(
         _ctx(platform),
         ExportOptions(types=(ET_APPLICATIONS,), with_dependencies=True),
@@ -476,7 +543,7 @@ def test_a_group_dependency_named_with_a_slash_is_found_whole(platform):
     An account-wide name holding a '/' is a name, not 'namespace/name'.
     """
     _group(platform, "ops/admin")
-    _application(platform, "render-app", platform.held[RN_GROUP][0])
+    _as_self(platform, _application(platform, "render-app", platform.held[RN_GROUP][0]))
     specifications, records = export_specifications(
         _ctx(platform),
         ExportOptions(types=(ET_APPLICATIONS,), with_dependencies=True),

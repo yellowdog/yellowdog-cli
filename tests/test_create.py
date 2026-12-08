@@ -702,7 +702,10 @@ def test_a_missing_keyring_fails_the_application_before_any_change(
     existing_application,
 ):
     _held_keyrings(existing_application, {"a": [_application()], "b": [_application()]})
-    with pytest.raises(NotFoundError, match="Keyring 'nope' not found"):
+    with pytest.raises(
+        NotFoundError,
+        match="Keyring 'nope' not found, or not available to this Application",
+    ):
         yd_create.create_application(_ctx(), {"name": "a", "keyrings": ["nope"]})
     existing_application.client.account_client.update_application.assert_not_called()
     assert _revoked(existing_application) == []

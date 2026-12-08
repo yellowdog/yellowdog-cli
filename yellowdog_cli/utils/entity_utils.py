@@ -1503,12 +1503,34 @@ def get_application_keyrings(
     client: PlatformClient, application_id: str
 ) -> list[Keyring]:
     """
-    The Keyrings the Application can use, sorted by name: those whose
-    accessors include it. A Keyring's summary carries no accessors, so each is
-    fetched in full, KEYRING_FETCH_WORKERS at a time; its credentials come
+    The Keyrings the Application can use, sorted by name: those of
+    readable_keyrings() whose accessors include it.
+    """
+    keyrings = readable_keyrings(client)
+    usable = sorted(
+        (
+            keyring
+            for keyring in keyrings
+            if any(
+                accessor.accessorId == application_id
+                for accessor in keyring.accessors or []
+            )
+        ),
+        key=lambda keyring: keyring.name or "",
+    )
+    _LOG.debug(
+        "Read %d Keyring(s); the Application can use %d", len(keyrings), len(usable)
+    )
+    return usable
+
+
+def readable_keyrings(client: PlatformClient) -> list[Keyring]:
+    """
+    Every Keyring, in full: a Keyring's summary carries no accessors, so
+    each is fetched, KEYRING_FETCH_WORKERS at a time; its credentials come
     with it, their secrets withheld by the Platform. A Keyring gone, or not
-    readable, between the listing and its fetch is one the Application
-    cannot use; any other failure, the listing's included, is raised.
+    readable, between the listing and its fetch is left out; any other
+    failure, the listing's included, is raised.
     """
 
     def fetched(summary: KeyringSummary) -> Keyring | None:
@@ -1522,22 +1544,7 @@ def get_application_keyrings(
 
     summaries = client.keyring_client.find_all_keyrings()
     with ThreadPoolExecutor(max_workers=KEYRING_FETCH_WORKERS) as pool:
-        keyrings = [k for k in pool.map(fetched, summaries) if k is not None]
-    usable = sorted(
-        (
-            keyring
-            for keyring in keyrings
-            if any(
-                accessor.accessorId == application_id
-                for accessor in keyring.accessors or []
-            )
-        ),
-        key=lambda keyring: keyring.name or "",
-    )
-    _LOG.debug(
-        "Read %d Keyring(s); the Application can use %d", len(summaries), len(usable)
-    )
-    return usable
+        return [k for k in pool.map(fetched, summaries) if k is not None]
 
 
 def keyring_credential_names(keyring: Keyring) -> list[str]:
