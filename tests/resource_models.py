@@ -209,6 +209,12 @@ def build_models(resource: dict) -> list[tuple[object, dict]]:
         application_model = _get_model_object("AddApplicationRequest", dict(properties))
         return [(application_model, properties)]
 
+    if resource_type in ("MachineImageGroup", "MachineImage"):
+        # The parents a group or Image on its own names, which
+        # prepare_image_group() and prepare_image() pop as this does
+        for key in ("namespace", "imageFamilyName", "imageGroupName"):
+            properties.pop(key, None)
+
     class_name = MODEL_FOR_RESOURCE[resource_type]
     if class_name is None:
         return []

@@ -37,6 +37,9 @@ ENTITY_TYPE_FOR_RESOURCE = {
     "Keyring": "keyrings",
     "NamespacePolicy": "namespace-policies",
     "MachineImageFamily": "image-families",
+    # Listed with their families, which their files declare too
+    "MachineImageGroup": "image-families",
+    "MachineImage": "image-families",
     "ComputeSourceTemplate": "compute-source-templates",
     "ComputeRequirementTemplate": "compute-requirement-templates",
     "Allowance": "allowances",
@@ -276,6 +279,35 @@ def _spec_for(specs: list[dict], returned: dict) -> dict | None:
     return None
 
 
+def _image_members(
+    returned_by_key: dict[tuple[str, str], dict],
+) -> dict[tuple[str, str], dict]:
+    """
+    Every Image Group and Image of the Image Families returned, as an entity
+    of its own carrying the parents a specification of its own names them by
+    ('namespace', 'imageFamilyName', 'imageGroupName'), so that it is matched
+    to that specification and its parents are compared too. Keyed by the
+    family's key and the member's path.
+    """
+    members: dict[tuple[str, str], dict] = {}
+    for (entity, key), family in returned_by_key.items():
+        if entity != ENTITY_TYPE_FOR_RESOURCE["MachineImageFamily"]:
+            continue
+        parents = {
+            "namespace": family.get("namespace"),
+            "imageFamilyName": family.get("name"),
+        }
+        for group in family.get("imageGroups") or []:
+            members[(entity, f"{key}/{group.get('name')}")] = {**parents, **group}
+            for image in group.get("images") or []:
+                members[(entity, f"{key}/{group.get('name')}/{image.get('name')}")] = {
+                    **parents,
+                    "imageGroupName": group.get("name"),
+                    **image,
+                }
+    return members
+
+
 def _expected_creation_failures(corpus_file, run_id: str) -> set[tuple[str, str]]:
     """
     The identity (see _identity()) of every specification in this file that
@@ -466,9 +498,14 @@ def test_resource_lifecycle(corpus_file, live_namespace, run_id, cleanup, tmp_pa
         for key in keys
     }
 
+    # An Image Group or Image of its own is found in its family, which is
+    # listed; compared as its own specification, with its parents' names
+    members = _image_members(returned_by_key)
     sent_identities = {i for spec in specs if (i := _identity(spec)) is not None}
     created_identities = {
-        i for entity in returned_by_key.values() if (i := _identity(entity)) is not None
+        i
+        for entity in [*returned_by_key.values(), *members.values()]
+        if (i := _identity(entity)) is not None
     }
     missing_identities = sent_identities - created_identities
     expected_failures = _expected_creation_failures(corpus_file, run_id)
@@ -484,8 +521,9 @@ def test_resource_lifecycle(corpus_file, live_namespace, run_id, cleanup, tmp_pa
         )
 
     problems: list[str] = []
-    for (entity, key), returned in returned_by_key.items():
-        _record_read_gate_evidence(entity, returned)
+    for (entity, key), returned in [*returned_by_key.items(), *members.items()]:
+        if (entity, key) in returned_by_key:
+            _record_read_gate_evidence(entity, returned)
         spec = _spec_for(specs, returned)
         if spec is not None:
             problems += [

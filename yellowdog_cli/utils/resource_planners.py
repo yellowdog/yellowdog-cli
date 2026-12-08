@@ -21,7 +21,9 @@ from yellowdog_cli.utils.entity_names import (
     RN_CREDENTIAL,
     RN_EXTERNAL_USER,
     RN_GROUP,
+    RN_IMAGE,
     RN_IMAGE_FAMILY,
+    RN_IMAGE_GROUP,
     RN_INTERNAL_USER,
     RN_KEYRING,
     RN_NAMESPACE,
@@ -69,6 +71,8 @@ from yellowdog_cli.utils.resource_creation import (
     allowance_to_replace,
     attribute_definition_endpoint,
     check_keyring_grants,
+    existing_image_family,
+    existing_image_group,
     prepare_allowance,
     prepare_application,
     prepare_attribute_definition,
@@ -76,7 +80,9 @@ from yellowdog_cli.utils.resource_creation import (
     prepare_compute_source_template,
     prepare_credential,
     prepare_group,
+    prepare_image,
     prepare_image_family,
+    prepare_image_group,
     prepare_keyring,
     prepare_user,
     run_options,
@@ -186,14 +192,39 @@ def _with_member_lists(family: dict) -> dict:
     return {**family, PROP_IMAGE_GROUPS: groups}
 
 
-def _member_by_name(change: Change) -> Change:
+def _unmanaged_dropped(existing: dict, specified: dict) -> dict:
+    """
+    The comparable() existing family less the members its specification
+    leaves alone: every Image Group where the specification has no
+    'imageGroups', and a group's Images where its group has no 'images',
+    as 'yd resource create' leaves them.
+    """
+    if PROP_IMAGE_GROUPS not in specified:
+        return {
+            key: value for key, value in existing.items() if key != PROP_IMAGE_GROUPS
+        }
+    unmanaged = {
+        group[PROP_NAME]
+        for group in specified[PROP_IMAGE_GROUPS] or []
+        if PROP_IMAGES not in group
+    }
+    groups = [
+        {key: value for key, value in group.items() if key != PROP_IMAGES}
+        if group.get(PROP_NAME) in unmanaged
+        else group
+        for group in existing.get(PROP_IMAGE_GROUPS) or []
+    ]
+    return {**existing, PROP_IMAGE_GROUPS: groups}
+
+
+def _member_by_name(change: Change, members: frozenset[str] = _IMAGE_MEMBERS) -> Change:
     """
     An Image Group or Image added or removed, as its name alone: the
     member is created or removed whole, so its name says which. Any other
     change is left as it is.
     """
     if change.kind not in ("added", "removed") or (
-        path_pattern(change.path) not in _IMAGE_MEMBERS
+        path_pattern(change.path) not in members
     ):
         return change
     before, after = (
@@ -213,7 +244,8 @@ def plan_image_family(
     A Machine Image Family, found by its namespace and name, compared whole:
     its own properties, its Image Groups matched by name and, within each,
     its Images matched by name, as 'yd resource create' matches them. A
-    group or image added or removed is shown by its name.
+    group or image added or removed is shown by its name; a list the
+    specification leaves out is left alone (_unmanaged_dropped()).
     """
     name, family = prepare_image_family(ctx, resource)
     try:
@@ -224,12 +256,13 @@ def plan_image_family(
         if not is_http_not_found(e):
             raise
         return PlanEntry(RN_IMAGE_FAMILY, name, None, "create")
+    specified = comparable(family)
     changes = tuple(
         _member_by_name(change)
         for change in resource_differences(
             RN_IMAGE_FAMILY,
-            _with_member_lists(comparable(existing)),
-            _with_member_lists(comparable(family)),
+            _with_member_lists(_unmanaged_dropped(comparable(existing), specified)),
+            _with_member_lists(specified),
             by_name=_IMAGE_MEMBERS,
         )
     )
@@ -243,6 +276,95 @@ def plan_image_family(
 
 
 PLANNERS[RN_IMAGE_FAMILY] = plan_image_family
+
+# The list of an Image Group 'yd resource create' matches by name
+_GROUP_MEMBERS = frozenset({PROP_IMAGES})
+
+
+def plan_image_group(
+    ctx: RunContext,
+    resource: dict,
+    source_dir: str | None,
+    planned: set[tuple[str, str]],
+) -> PlanEntry:
+    """
+    A Machine Image Group from a specification of its own, in a family that
+    exists or an earlier specification creates, compared as the family's
+    plan compares its groups: its Images by name, left alone where the
+    specification has no 'images'.
+    """
+    namespace, family_name, path, group = prepare_image_group(resource)
+    try:
+        existing = ctx.client.images_client.get_image_group_by_name(
+            namespace=namespace, family_name=family_name, group_name=group.name
+        )
+    except HTTPError as e:
+        if not is_http_not_found(e):
+            raise
+        if (
+            RN_IMAGE_FAMILY,
+            f"{namespace}{NAMESPACE_PREFIX_SEPARATOR}{family_name}",
+        ) not in planned:
+            existing_image_family(ctx, namespace, family_name)
+        return PlanEntry(RN_IMAGE_GROUP, path, None, "create")
+    specified = comparable(group)
+    held = comparable(existing)
+    if PROP_IMAGES not in specified:
+        held.pop(PROP_IMAGES, None)
+    changes = tuple(
+        _member_by_name(change, _GROUP_MEMBERS)
+        for change in resource_differences(
+            RN_IMAGE_GROUP,
+            {**held, PROP_IMAGES: held.get(PROP_IMAGES) or []},
+            {**specified, PROP_IMAGES: specified.get(PROP_IMAGES) or []},
+            by_name=_GROUP_MEMBERS,
+        )
+    )
+    return PlanEntry(
+        RN_IMAGE_GROUP, path, existing.id, "update" if changes else "unchanged", changes
+    )
+
+
+PLANNERS[RN_IMAGE_GROUP] = plan_image_group
+
+
+def plan_image(
+    ctx: RunContext,
+    resource: dict,
+    source_dir: str | None,
+    planned: set[tuple[str, str]],
+) -> PlanEntry:
+    """
+    A Machine Image from a specification of its own, in a group that exists
+    or an earlier specification creates (the group on its own, or a family
+    created with its groups), found in its group by name.
+    """
+    namespace, family_name, group_name, path, image = prepare_image(resource)
+    family_path = f"{namespace}{NAMESPACE_PREFIX_SEPARATOR}{family_name}"
+    group_path = f"{family_path}{NAMESPACE_PREFIX_SEPARATOR}{group_name}"
+    try:
+        group = existing_image_group(ctx, namespace, family_name, group_name)
+    except NotFoundError:
+        if (RN_IMAGE_GROUP, group_path) in planned or (
+            RN_IMAGE_FAMILY,
+            family_path,
+        ) in planned:
+            return PlanEntry(RN_IMAGE, path, None, "create")
+        raise
+    existing = next(
+        (held for held in group.images or [] if held.name == image.name), None
+    )
+    if existing is None:
+        return PlanEntry(RN_IMAGE, path, None, "create")
+    changes = tuple(
+        resource_differences(RN_IMAGE, comparable(existing), comparable(image))
+    )
+    return PlanEntry(
+        RN_IMAGE, path, existing.id, "update" if changes else "unchanged", changes
+    )
+
+
+PLANNERS[RN_IMAGE] = plan_image
 
 
 def plan_keyring(

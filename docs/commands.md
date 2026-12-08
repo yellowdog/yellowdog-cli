@@ -98,7 +98,7 @@
    * [Deprecated Commands](#deprecated-commands)
 
 <!-- Created by https://github.com/ekalinin/github-markdown-toc -->
-<!-- Added by: pwt, at: Thu Nov 26 10:54:14 GMT 2026 -->
+<!-- Added by: pwt, at: Tue Dec  8 10:09:34 GMT 2026 -->
 
 <!--te-->
 
@@ -2149,7 +2149,7 @@ yd show [options] <yellowdog-id> [<yellowdog-id> ...]
 yd show [options] --type <resource-type> <name-or-id> [<name-or-id> ...]
 ```
 
-With `--type`, a resource can be given by its name instead: Keyrings, Groups and Applications by name; Compute Source and Requirement Templates, Image Families and Configured Worker Pools as `namespace/name`, or by name in the configured namespace; and Users (`--type InternalUser` or `ExternalUser`) by name or username. `yd resource show --type Keyring team-keys` shows the Keyring named `team-keys` as its ID would show it.
+With `--type`, a resource can be given by its name instead: Keyrings, Groups and Applications by name; Compute Source and Requirement Templates, Image Families and Configured Worker Pools as `namespace/name`, or by name in the configured namespace; Image Groups and Images by their paths, `namespace/family/group` and `namespace/family/group/image`, without the namespace in the configured one; and Users (`--type InternalUser` or `ExternalUser`) by name or username. `yd resource show --type Keyring team-keys` shows the Keyring named `team-keys` as its ID would show it.
 
 The types with no ID are shown by name too, as `yd resource list <type> --details` shows them: a Namespace by its name, a Namespace Policy by its namespace, a String or Numeric Attribute Definition by its name, and a Credential as `keyring/credential` (its name, description and type, as its Keyring holds it).
 

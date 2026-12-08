@@ -4,6 +4,15 @@ The user-visible changes in each release of the YellowDog CLI, the newest first.
 
 ## Unreleased
 
+### Upgrading
+
+These changes alter what an existing script or configuration will see:
+
+- **An Image Family specification without `imageGroups` leaves the family's Image Groups alone on update**, as an Image Group without `images` leaves its Images, where every existing group (or Image) was offered for removal. `"imageGroups": []` (or `"images": []`) still removes them all.
+
+### Other changes
+
+- **Image Groups and Images can have specifications of their own** (`"resource": "MachineImageGroup"`, `"MachineImage"`), naming their family (and group) by `imageFamilyName` (and `imageGroupName`), so a new Image can be added to an existing group without restating its family. `yd resource create`, `plan` and `remove` take them, and `yd resource remove --type` and `yd resource show --type` name them by their paths (`namespace/family/group[/image]`). One declared twice in one run, nested and on its own, or listed twice by one specification, is refused before anything is changed.
 - Commander: **Dark Mode** unticked as last chosen keeps the window light when the system's appearance is dark, where the window followed the system while the box stayed unticked.
 - Commander: where the configuration file is your own (`~/.config/yellowdog/config.toml`), the Usage Explorer's command line names it by its full path, so a copied line finds it from any directory, where `-c config.toml` found it only in `~/.config/yellowdog`. On Windows, your own file is recognised whatever the case of its path, by Commander and by `yd doctor`.
 

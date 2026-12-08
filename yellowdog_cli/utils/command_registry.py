@@ -70,7 +70,9 @@ from yellowdog_cli.utils.entity_names import (
     RN_CREDENTIAL,
     RN_EXTERNAL_USER,
     RN_GROUP,
+    RN_IMAGE,
     RN_IMAGE_FAMILY,
+    RN_IMAGE_GROUP,
     RN_INTERNAL_USER,
     RN_KEYRING,
     RN_NAMESPACE,
@@ -1283,7 +1285,9 @@ RESOURCE_TYPE_CHOICES = (
     RN_CREDENTIAL,
     RN_EXTERNAL_USER,
     RN_GROUP,
+    RN_IMAGE,
     RN_IMAGE_FAMILY,
+    RN_IMAGE_GROUP,
     RN_INTERNAL_USER,
     RN_KEYRING,
     RN_NAMESPACE,
@@ -3047,6 +3051,11 @@ def check_show_ids(args: Namespace, parser: ArgumentParser) -> None:
             if (problem := name_problem(resource_type, target)) is not None:
                 parser.error(problem)
         elif resource_type in SHOWN_BY_NAME:
+            if resource_type in (RN_IMAGE_GROUP, RN_IMAGE) and (
+                problem := name_problem(resource_type, target)
+            ):
+                # A path of the wrong number of parts
+                parser.error(problem)
             ydid_type = SHOWN_BY_NAME[resource_type]
         else:
             parser.error(f"{article} {resource_type} has no name; give its ID")

@@ -28,6 +28,8 @@
    * [Compute Requirement Templates](#compute-requirement-templates)
          * [Details](#details-7)
    * [Image Families](#image-families)
+      * [Image Groups and Images on Their Own](#image-groups-and-images-on-their-own)
+         * [Image Group and Image Details](#image-group-and-image-details)
          * [Details](#details-8)
    * [Configured Worker Pools](#configured-worker-pools)
          * [Details](#details-9)
@@ -48,7 +50,7 @@
    * [Namespaces](#namespaces)
 
 <!-- Created by https://github.com/ekalinin/github-markdown-toc -->
-<!-- Added by: pwt, at: Mon Nov 23 15:12:05 GMT 2026 -->
+<!-- Added by: pwt, at: Tue Dec  8 10:09:37 GMT 2026 -->
 
 <!--te-->
 
@@ -260,6 +262,7 @@ Every specification used with `yd resource create` and `yd resource remove` also
 - `"ComputeSourceTemplate"`
 - `"ComputeRequirementTemplate"`
 - `"MachineImageFamily"`
+- `"MachineImageGroup"`, `"MachineImage"` (see [Image Groups and Images on Their Own](#image-groups-and-images-on-their-own))
 - `"ConfiguredWorkerPool"`
 - `"Allowance"`
 - `"StringAttributeDefinition"`
@@ -442,13 +445,13 @@ generate-keyrings | yd resource create -
 
 **Rules for `--type` and `--set`.** A property is given once. The type is given with `--type` alone, not as `--set resource=...`. A resource given this way is checked against the schema, processed, reported and recorded exactly as one in a file is, and can be given with files too.
 
-**Naming a resource to remove.** A namespaced resource (a Compute Source or Requirement Template, an Image Family, a Configured Worker Pool) is named `namespace/name`, or by its name alone in the configured namespace. With no namespace configured, as with `-n ''`, a name alone is refused rather than looked for in every namespace. A Credential is named `keyring/credential`, and a Namespace Policy by its namespace.
+**Naming a resource to remove.** A namespaced resource (a Compute Source or Requirement Template, an Image Family, a Configured Worker Pool) is named `namespace/name`, or by its name alone in the configured namespace. With no namespace configured, as with `-n ''`, a name alone is refused rather than looked for in every namespace. A Credential is named `keyring/credential`, and a Namespace Policy by its namespace. An Image Group is named `namespace/family/group` and an Image `namespace/family/group/image`, either without its namespace in the configured one.
 
 **Resources removed by ID or by name only.** An Allowance has no name, so is removed by its ID, or with `--set description=...` and `--match-allowances-by-description`. A Namespace, Namespace Policy, Attribute Definition or Credential has no ID that removes it, so is removed by name. Users are not removed by the CLI.
 
 **Several names and IDs.** Names and IDs can be mixed, and each is removed once. An argument of the wrong kind, such as another type's ID, is refused before anything is removed. One that fails does not stop the rest.
 
-**Showing by name.** `yd resource show` finds every type with a name this way, for example `--type Keyring render-keys`, `--type NamespacePolicy render-dev` or `--type Credential render-keys/aws-creds`. An Allowance is shown by its ID.
+**Showing by name.** `yd resource show` finds every type with a name this way, for example `--type Keyring render-keys`, `--type NamespacePolicy render-dev`, `--type Credential render-keys/aws-creds` or `--type MachineImageGroup render-prod/windows-render-agent/v5_0_17`. An Allowance is shown by its ID.
 
 ## Preprocessing Resource Specifications
 
@@ -689,9 +692,53 @@ An Image Family holds Image Groups, which hold Images:
 
 When an Image Family is updated, its Image Groups and Images are matched to the existing ones by name, so each Image within a Group needs a name of its own.
 
+### Image Groups and Images on Their Own
+
+An Image Group or an Image can have a specification of its own, naming its family (and group) rather than being nested in it. This adds a new Image to an existing group without restating the family:
+
+```json
+{
+  "resource": "MachineImage",
+  "namespace": "image-processing",
+  "imageFamilyName": "windows-render-agent",
+  "imageGroupName": "v5_0_16",
+  "name": "win-2022-yd-agent-5_0_16-eu-west-3",
+  "osType": "WINDOWS",
+  "provider": "AWS",
+  "providerImageId": "ami-0cb09e7f49c1eb023",
+  "regions": ["eu-west-3"]
+}
+```
+
+An Image Group's specification names its family by `imageFamilyName` beside its `namespace`, and may nest its `images`:
+
+```json
+{
+  "resource": "MachineImageGroup",
+  "namespace": "image-processing",
+  "imageFamilyName": "windows-render-agent",
+  "name": "v5_0_17",
+  "osType": "WINDOWS"
+}
+```
+
+`yd resource create`, `yd resource plan` and `yd resource remove` take them as they take any resource. To manage a family's groups this way, leave `imageGroups` out of the family's specification, and `images` out of a group whose Images have specifications of their own.
+
+#### Image Group and Image Details
+
+**The parent must exist.** An Image Group whose family does not exist, or an Image whose group does not, fails with exit code 6, unless an earlier specification in the same run creates it.
+
+**Declared once.** An Image Group or Image declared by two specifications in one run, nested in its family or group and on its own, or on its own twice, or listed twice by one specification, is refused before anything is changed: each would make the members match its own list and remove the other's. So is one on its own whose family (or group), in the same run, lists its `imageGroups` (or `images`) without it, which would remove it. Across separate runs this cannot be checked, so leave the member list out of the specification that does not manage them.
+
+**Names.** They are reported, and named for `yd resource remove --type` and `yd resource show --type`, by their paths: `image-processing/windows-render-agent/v5_0_17` and `image-processing/windows-render-agent/v5_0_16/win-2022-yd-agent-5_0_16-eu-west-3`. The Images an Image Group's own specification nests are reported by their paths too.
+
+**Removal order.** Removing a directory of specifications removes Images first, then Image Groups, then families.
+
 #### Details
 
 **Renaming removes.** If the name of an Image Group or an Image is changed in the specification, the existing one with the previous name is removed from the Platform, after confirmation (which `--yes` skips), because it is no longer in the specification. To keep it, leave it in the specification and add new ones alongside.
+
+**A list left out is left alone.** Without `imageGroups`, an update leaves the family's Image Groups as they are; with it, they are made to match it, so `"imageGroups": []` removes them all. A group's `images` works the same way. `yd resource plan` compares them the same way.
 
 ## Configured Worker Pools
 

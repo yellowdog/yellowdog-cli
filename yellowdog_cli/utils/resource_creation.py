@@ -127,6 +127,8 @@ from yellowdog_cli.utils.property_names import (
     PROP_GROUPS,
     PROP_ID,
     PROP_IMAGE,
+    PROP_IMAGE_FAMILY_NAME,
+    PROP_IMAGE_GROUP_NAME,
     PROP_IMAGE_ID,
     PROP_IMAGES_ID,
     PROP_KEYRING_NAME,
@@ -383,6 +385,10 @@ def _create_resource(
         create_credential(ctx, resource)
     elif resource_type == RN_IMAGE_FAMILY:
         create_image_family(ctx, resource)
+    elif resource_type == RN_IMAGE_GROUP:
+        create_image_group_resource(ctx, resource)
+    elif resource_type == RN_IMAGE:
+        create_image_resource(ctx, resource)
     elif resource_type == RN_CONFIGURED_POOL:
         create_configured_worker_pool(ctx, resource)
     elif resource_type == RN_ALLOWANCE:
@@ -892,11 +898,12 @@ def create_image_family(ctx: RunContext, resource):
     record_resource(RN_IMAGE_FAMILY, fq_name, image_family.id, "updated")
     print_quiet_result(image_family.id)
 
-    # This is an update, so Image Groups have been ignored
-    image_groups: list[MachineImageGroup] = image_family.imageGroups or []
-
-    # Delete Image Groups that have been removed from
-    # the new resource specification
+    # The update leaves the Image Groups alone. Without 'imageGroups' they
+    # are left as they are; with it, they are made to match it, so '[]'
+    # removes them all, as a Group's 'roles' are
+    if image_family.imageGroups is None:
+        return
+    image_groups: list[MachineImageGroup] = image_family.imageGroups
     updated_image_group_names = [image_group.name for image_group in image_groups]
     for existing_image_group in existing_image_family.imageGroups or []:
         if existing_image_group.name not in updated_image_group_names:
@@ -916,15 +923,131 @@ def create_image_family(ctx: RunContext, resource):
         _create_image_group(ctx, namespace, image_family, image_group)
 
 
+def _image_parents(resource: dict, keys: tuple[str, ...]) -> tuple[str, ...]:
+    """
+    An Image Group's or Image's namespace and its parents' names, as named
+    by 'keys', popped from its specification so that its SDK model is
+    built from the rest.
+    """
+    try:
+        return tuple(resource.pop(key) for key in (PROP_NAMESPACE, *keys))
+    except KeyError as e:
+        raise missing_property(e) from e
+
+
+def prepare_image_group(
+    resource: dict,
+) -> tuple[str, str, str, MachineImageGroup]:
+    """
+    An Image Group from a specification of its own: its namespace, its
+    family's name, its path ('namespace/family/group') and the group, as
+    'yd resource create' sends it. Pops the parent keys from 'resource'.
+    """
+    namespace, family_name = _image_parents(resource, (PROP_IMAGE_FAMILY_NAME,))
+    group = _get_model_object("MachineImageGroup", resource)
+    path = NAMESPACE_PREFIX_SEPARATOR.join((namespace, family_name, group.name))
+    return namespace, family_name, path, group
+
+
+def prepare_image(
+    resource: dict,
+) -> tuple[str, str, str, str, MachineImage]:
+    """
+    An Image from a specification of its own: its namespace, its family's
+    and group's names, its path ('namespace/family/group/image') and the
+    Image, as 'yd resource create' sends it. Pops the parent keys from
+    'resource'.
+    """
+    namespace, family_name, group_name = _image_parents(
+        resource, (PROP_IMAGE_FAMILY_NAME, PROP_IMAGE_GROUP_NAME)
+    )
+    image = _get_model_object("MachineImage", resource)
+    path = NAMESPACE_PREFIX_SEPARATOR.join(
+        (namespace, family_name, group_name, image.name)
+    )
+    return namespace, family_name, group_name, path, image
+
+
+def existing_image_family(ctx: RunContext, namespace: str, family_name: str):
+    """
+    The Image Family an Image Group or Image names, which must exist
+    (NotFoundError).
+    """
+    try:
+        return ctx.client.images_client.get_image_family_by_name(
+            namespace=namespace, family_name=family_name
+        )
+    except HTTPError as e:
+        if not is_http_not_found(e):
+            raise
+        raise NotFoundError(
+            f"Machine Image Family '{namespace}{NAMESPACE_PREFIX_SEPARATOR}"
+            f"{family_name}' not found"
+        ) from e
+
+
+def existing_image_group(
+    ctx: RunContext, namespace: str, family_name: str, group_name: str
+) -> MachineImageGroup:
+    """
+    The Image Group an Image names, which must exist (NotFoundError, naming
+    its family where that is what is missing).
+    """
+    try:
+        return ctx.client.images_client.get_image_group_by_name(
+            namespace=namespace, family_name=family_name, group_name=group_name
+        )
+    except HTTPError as e:
+        if not is_http_not_found(e):
+            raise
+        existing_image_family(ctx, namespace, family_name)
+        path = NAMESPACE_PREFIX_SEPARATOR.join((namespace, family_name, group_name))
+        raise NotFoundError(f"Machine Image Group '{path}' not found") from e
+
+
+def create_image_group_resource(ctx: RunContext, resource: dict) -> None:
+    """
+    Create or update an Image Group from a specification of its own, in a
+    family that exists.
+    """
+    namespace, family_name, path, group = prepare_image_group(resource)
+    family = existing_image_family(ctx, namespace, family_name)
+    _create_image_group(ctx, namespace, family, group, shown=path)
+
+
+def create_image_resource(ctx: RunContext, resource: dict) -> None:
+    """
+    Create or update an Image from a specification of its own, in a group
+    that exists; an existing Image is found in its group by name, there
+    being no lookup of an Image by name.
+    """
+    namespace, family_name, group_name, path, image = prepare_image(resource)
+    group = existing_image_group(ctx, namespace, family_name, group_name)
+    image.id = next(
+        (held.id for held in group.images or [] if held.name == image.name), None
+    )
+    _create_image(ctx, image, group, shown=path)
+
+
 def _create_image_group(
     ctx: RunContext,
     namespace: str,
     image_family: MachineImageFamily,
     image_group: MachineImageGroup,
+    shown: str | None = None,
 ):
     """
-    Create or update a Machine Image Group.
+    Create or update a Machine Image Group, reported as 'shown' (its path,
+    for a group from a specification of its own), else by its name; its
+    Images by their paths under 'shown' where it is given, else by their
+    names.
     """
+
+    path = shown
+
+    def _image_shown(name: str) -> str:
+        return f"{path}{NAMESPACE_PREFIX_SEPARATOR}{name}" if path else name
+
     # Check for existing Image Group
     try:
         existing_image_group: MachineImageGroup | None = (
@@ -944,38 +1067,36 @@ def _create_image_group(
             image_family, image_group
         )
         clear_image_caches()
-        print_info(f"Created Machine Image Group '{image_group.name}'")
-        _record_image_group_created(image_group)
+        print_info(f"Created Machine Image Group '{shown or image_group.name}'")
+        _record_image_group_created(image_group, shown)
         print_quiet_result(image_group.id)
         return
 
-    if not confirmed(f"Update existing Machine Image Group '{image_group.name}'?"):
-        record_resource(
-            RN_IMAGE_GROUP, image_group.name, existing_image_group.id, "skipped"
-        )
+    shown = shown or image_group.name
+    if not confirmed(f"Update existing Machine Image Group '{shown}'?"):
+        record_resource(RN_IMAGE_GROUP, shown, existing_image_group.id, "skipped")
         return
     image_group.id = existing_image_group.id
     ctx.client.images_client.update_image_group(image_group)
     clear_image_caches()
-    print_info(f"Updated existing Machine Image Group '{image_group.name}'")
-    record_resource(RN_IMAGE_GROUP, image_group.name, image_group.id, "updated")
+    print_info(f"Updated existing Machine Image Group '{shown}'")
+    record_resource(RN_IMAGE_GROUP, shown, image_group.id, "updated")
     print_quiet_result(image_group.id)
 
-    # This is an update, so Images have been ignored
-    images: list[MachineImage] = image_group.images or []
-
-    # Delete Images that have been removed from
-    # the new resource specification
+    # The update leaves the Images alone. Without 'images' they are left as
+    # they are; with it, they are made to match it, so '[]' removes them all
+    if image_group.images is None:
+        return
+    images: list[MachineImage] = image_group.images
     updated_image_names = [image.name for image in images]
     for existing_image in existing_image_group.images or []:
         if existing_image.name not in updated_image_names:
-            if confirmed(f"Remove existing Image '{existing_image.name}'?"):
+            removed = _image_shown(existing_image.name)
+            if confirmed(f"Remove existing Image '{removed}'?"):
                 ctx.client.images_client.delete_image(existing_image)
                 clear_image_caches()
-                print_info(f"Deleted Image '{existing_image.name}'")
-                record_resource(
-                    RN_IMAGE, existing_image.name, existing_image.id, "removed"
-                )
+                print_info(f"Deleted Image '{removed}'")
+                record_resource(RN_IMAGE, removed, existing_image.id, "removed")
 
     # Update Images
     existing_image_ids = {
@@ -984,40 +1105,56 @@ def _create_image_group(
     }
     for image in images:
         image.id = existing_image_ids.get(image.name)
-        _create_image(ctx, image, image_group)
+        _create_image(ctx, image, image_group, _image_shown(image.name))
 
 
-def _create_image(ctx: RunContext, image: MachineImage, image_group: MachineImageGroup):
+def _create_image(
+    ctx: RunContext,
+    image: MachineImage,
+    image_group: MachineImageGroup,
+    shown: str | None = None,
+):
     """
-    Create or update a Machine Image.
+    Create or update a Machine Image, reported as 'shown' (its path, for
+    an Image from a specification of its own), else by its name.
     """
+    shown = shown or image.name
     try:
         if image.id is not None:  # Existing Image
-            if not confirmed(f"Update existing Machine Image '{image.name}'?"):
-                record_resource(RN_IMAGE, image.name, image.id, "skipped")
+            if not confirmed(f"Update existing Machine Image '{shown}'?"):
+                record_resource(RN_IMAGE, shown, image.id, "skipped")
                 return
             image = ctx.client.images_client.update_image(image)
             clear_image_caches()
-            print_info(f"Updated existing Machine Image '{image.name}'")
-            record_resource(RN_IMAGE, image.name, image.id, "updated")
+            print_info(f"Updated existing Machine Image '{shown}'")
+            record_resource(RN_IMAGE, shown, image.id, "updated")
         else:  # New Image
             image = ctx.client.images_client.add_image(image_group, image)
             clear_image_caches()
-            print_info(f"Created Machine Image '{image.name}'")
-            record_resource(RN_IMAGE, image.name, image.id, "created")
+            print_info(f"Created Machine Image '{shown}'")
+            record_resource(RN_IMAGE, shown, image.id, "created")
     except InvalidRequestException as e:
         raise RuntimeError(f"Unable to create/update Image '{image.name}': {e}") from e
 
     print_quiet_result(image.id)
 
 
-def _record_image_group_created(image_group: MachineImageGroup) -> None:
+def _record_image_group_created(
+    image_group: MachineImageGroup, shown: str | None = None
+) -> None:
     """
-    Record a newly created Image Group, and the Images created with it.
+    Record a newly created Image Group, as 'shown' or by its name, and the
+    Images created with it, by their paths under 'shown' where it is given,
+    else by their names.
     """
-    record_resource(RN_IMAGE_GROUP, image_group.name, image_group.id, "created")
+    record_resource(
+        RN_IMAGE_GROUP, shown or image_group.name, image_group.id, "created"
+    )
     for image in image_group.images or []:
-        record_resource(RN_IMAGE, image.name, image.id, "created")
+        name = (
+            f"{shown}{NAMESPACE_PREFIX_SEPARATOR}{image.name}" if shown else image.name
+        )
+        record_resource(RN_IMAGE, name, image.id, "created")
 
 
 def create_configured_worker_pool(ctx: RunContext, resource: dict):

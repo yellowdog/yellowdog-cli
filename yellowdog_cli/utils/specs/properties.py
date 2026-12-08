@@ -368,6 +368,16 @@ _GROUP_ROLE: dict[str, Any] = {
     },
 }
 
+_IMAGE_NAMESPACE = Property(
+    "namespace", STR, description="the namespace of the Image Family", required=True
+)
+_IMAGE_FAMILY_NAME = Property(
+    "imageFamilyName",
+    STR,
+    description="the Image Family the Image Group belongs to, by name",
+    required=True,
+)
+
 # The CLI-only keys each resource type takes beside its SDK model's
 RESOURCE_SHELL: dict[str, tuple[Property, ...]] = {
     "Credential": (
@@ -431,6 +441,19 @@ RESOURCE_SHELL: dict[str, tuple[Property, ...]] = {
         Property("groups", STRS, description="the Groups to add the user to, by name"),
     ),
     "ComputeRequirementTemplate": (_USER_DATA_FILE, _USER_DATA_FILES),
+    # An Image Group or Image on its own names its parents, which its SDK
+    # model does not carry; the namespace is its family's
+    "MachineImageGroup": (_IMAGE_NAMESPACE, _IMAGE_FAMILY_NAME),
+    "MachineImage": (
+        _IMAGE_NAMESPACE,
+        _IMAGE_FAMILY_NAME,
+        Property(
+            "imageGroupName",
+            STR,
+            description="the Image Group the Image belongs to, by name",
+            required=True,
+        ),
+    ),
     # Not the new Allowance's ID, which the Platform assigns: the YDID of the
     # one it replaces (yd-create), or the one to remove (yd-remove)
     "Allowance": (

@@ -899,6 +899,54 @@ class TestByName:
             namespace="ns", family_name="fam"
         )
 
+    def test_an_image_group_is_found_by_its_path(self):
+        client = MagicMock()
+        client.images_client.get_image_group_by_name.return_value = SimpleNamespace(
+            id="ydid:imggrp:000000:" + UUID
+        )
+        ctx = RunContext(
+            args=_args(), config=SimpleNamespace(namespace="ns"), client=client
+        )
+        assert show_module._id_for_name(ctx, "MachineImageGroup", "fam/g") == (
+            "ydid:imggrp:000000:" + UUID
+        )
+        client.images_client.get_image_group_by_name.assert_called_once_with(
+            namespace="ns", family_name="fam", group_name="g"
+        )
+
+    def test_an_image_is_found_in_its_group_by_its_path(self):
+        client = MagicMock()
+        client.images_client.get_image_group_by_name.return_value = SimpleNamespace(
+            images=[
+                SimpleNamespace(id="ydid:image:000000:other", name="j"),
+                SimpleNamespace(id="ydid:image:000000:" + UUID, name="i"),
+            ]
+        )
+        ctx = RunContext(
+            args=_args(), config=SimpleNamespace(namespace="ns"), client=client
+        )
+        assert show_module._id_for_name(ctx, "MachineImage", "other/fam/g/i") == (
+            "ydid:image:000000:" + UUID
+        )
+        client.images_client.get_image_group_by_name.assert_called_once_with(
+            namespace="other", family_name="fam", group_name="g"
+        )
+
+    @pytest.mark.parametrize(
+        "resource_type, name",
+        [("MachineImageGroup", "fam/g"), ("MachineImage", "fam/g/i")],
+    )
+    def test_an_image_group_or_image_not_found_is_none(self, resource_type, name):
+        client = MagicMock()
+        response = MagicMock(status_code=404)
+        client.images_client.get_image_group_by_name.side_effect = HTTPError(
+            response=response
+        )
+        ctx = RunContext(
+            args=_args(), config=SimpleNamespace(namespace="ns"), client=client
+        )
+        assert show_module._id_for_name(ctx, resource_type, name) is None
+
     def test_a_user_is_found_by_name_or_username(self, monkeypatch):
         monkeypatch.setattr(
             show_module,

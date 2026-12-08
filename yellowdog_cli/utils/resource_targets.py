@@ -22,7 +22,9 @@ from yellowdog_cli.utils.entity_names import (
     RN_CREDENTIAL,
     RN_EXTERNAL_USER,
     RN_GROUP,
+    RN_IMAGE,
     RN_IMAGE_FAMILY,
+    RN_IMAGE_GROUP,
     RN_INTERNAL_USER,
     RN_KEYRING,
     RN_NAMESPACE,
@@ -34,6 +36,8 @@ from yellowdog_cli.utils.entity_names import (
 )
 from yellowdog_cli.utils.property_names import (
     PROP_CREDENTIAL,
+    PROP_IMAGE_FAMILY_NAME,
+    PROP_IMAGE_GROUP_NAME,
     PROP_KEYRING_NAME,
     PROP_NAME,
     PROP_NAMESPACE,
@@ -94,6 +98,35 @@ def _namespace_policy(target: str, _namespace: str | None) -> dict:
     return {PROP_NAMESPACE: target}
 
 
+# The parts an Image Group's and an Image's name has beyond its namespace,
+# as the specification's keys: 'family/group', 'family/group/image'
+_IMAGE_PATHS: dict[str, tuple[str, ...]] = {
+    RN_IMAGE_GROUP: (PROP_IMAGE_FAMILY_NAME, PROP_NAME),
+    RN_IMAGE: (PROP_IMAGE_FAMILY_NAME, PROP_IMAGE_GROUP_NAME, PROP_NAME),
+}
+
+
+def _image_path(resource_type: str) -> Callable[[str, str | None], dict]:
+    """
+    How an Image Group's or Image's name, '[namespace/]family/group[/image]',
+    becomes its specification, the configured namespace for one without.
+    """
+    keys = _IMAGE_PATHS[resource_type]
+
+    def _path(target: str, namespace: str | None) -> dict:
+        parts = target.split(NAMESPACE_PREFIX_SEPARATOR)
+        if len(parts) > len(keys):
+            namespace, parts = parts[0], parts[1:]
+        if not namespace:
+            raise ValueError(
+                f"'{target}' names no namespace, and none is configured: give"
+                f" --namespace, or 'namespace/{target}'"
+            )
+        return {PROP_NAMESPACE: namespace, **dict(zip(keys, parts))}
+
+    return _path
+
+
 def _credential(target: str, _namespace: str | None) -> dict:
     keyring, _, credential = target.partition(NAMESPACE_PREFIX_SEPARATOR)
     return {PROP_KEYRING_NAME: keyring, PROP_CREDENTIAL: {PROP_NAME: credential}}
@@ -106,6 +139,9 @@ SHOWN_BY_NAME: dict[str, YDIDType] = {
     **{t: k for t, k in ID_TYPES.items() if t != RN_ALLOWANCE},
     RN_INTERNAL_USER: YDIDType.USER,
     RN_EXTERNAL_USER: YDIDType.USER,
+    # By their paths, '[namespace/]family/group[/image]'
+    RN_IMAGE_GROUP: YDIDType.IMAGE_GROUP,
+    RN_IMAGE: YDIDType.IMAGE,
 }
 
 # The types 'yd resource show --type' shows by name though they have no ID,
@@ -136,6 +172,8 @@ _BY_NAME: dict[str, Callable[[str, str | None], dict]] = {
     RN_SOURCE_TEMPLATE: _source_template,
     RN_NAMESPACE_POLICY: _namespace_policy,
     RN_CREDENTIAL: _credential,
+    RN_IMAGE_GROUP: _image_path(RN_IMAGE_GROUP),
+    RN_IMAGE: _image_path(RN_IMAGE),
 }
 NAMED_TYPES = frozenset(_BY_NAME)
 
@@ -165,4 +203,14 @@ def name_problem(resource_type: str, target: str) -> str | None:
         )
     if resource_type == RN_CREDENTIAL and NAMESPACE_PREFIX_SEPARATOR not in target:
         return f"a Credential is named as 'keyring/credential', not '{target}'"
+    if resource_type in _IMAGE_PATHS:
+        parts = target.split(NAMESPACE_PREFIX_SEPARATOR)
+        keys = len(_IMAGE_PATHS[resource_type])
+        if len(parts) not in (keys, keys + 1) or "" in parts:
+            kind, path = (
+                ("an Image Group", "family/group")
+                if resource_type == RN_IMAGE_GROUP
+                else ("an Image", "family/group/image")
+            )
+            return f"{kind} is named as '[namespace/]{path}', not '{target}'"
     return None

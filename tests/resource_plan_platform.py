@@ -45,10 +45,13 @@ from yellowdog_client.model import (
     Group,
     GroupRole,
     GroupSummary,
+    ImageOsType,
     InternalUser,
     Keyring,
     KeyringCredential,
+    MachineImageFamily,
     MachineImageFamilySummary,
+    MachineImageGroup,
     Namespace,
     NamespacePolicy,
     NamespaceRef,
@@ -318,7 +321,8 @@ class FakePlatform:
         """
         An Image Family is found by its namespace and name, or by its ID,
         with its Image Groups and their Images and its 'access', a 404 where
-        none is held; an Image Group by its ID. A search finds the families
+        none is held; an Image Group by its ID, or by its family's namespace
+        and name and its own. A search finds the families
         in its namespaces whose name holds its 'familyName', a public one
         (access PUBLIC) only when its own namespace is searched, as the
         Platform does ('includePublic' brings none into another namespace's
@@ -369,7 +373,14 @@ class FakePlatform:
                 ]
             )
 
+        def _group(namespace: str, family_name: str, group_name: str) -> Any:
+            for group in _family(namespace, family_name).imageGroups or []:
+                if group.name == group_name:
+                    return group
+            raise _not_found()
+
         images.get_image_family_by_name.side_effect = _family
+        images.get_image_group_by_name.side_effect = _group
         images.get_image_family_by_id.side_effect = _family_by_id
         images.get_image_group_by_id.side_effect = _group_by_id
         images.get_image_families.side_effect = _summaries
@@ -571,6 +582,38 @@ def _held_keyring(platform: FakePlatform, name: str, description: str | None):
     )
 
 
+def _held_image_family(platform: FakePlatform, namespace: str, name: str) -> Any:
+    """
+    The held Image Family of that namespace and name, held with no groups
+    if it is not, as an earlier file's would be.
+    """
+    for family in platform.held.get(RN_IMAGE_FAMILY, []):
+        if (family.namespace, family.name) == (namespace, name):
+            return family
+    family = platform.holding(
+        RN_IMAGE_FAMILY,
+        MachineImageFamily(
+            namespace=namespace, name=name, osType=ImageOsType.LINUX, imageGroups=[]
+        ),
+    )
+    _with_server_values(family)
+    return family
+
+
+def _held_image_group(family: Any, name: str) -> Any:
+    """
+    The family's held Image Group of that name, held with no Images if it
+    is not.
+    """
+    for group in family.imageGroups or []:
+        if group.name == name:
+            return group
+    group = MachineImageGroup(name=name, osType=ImageOsType.LINUX, images=[])
+    _with_server_values(group)
+    family.imageGroups = [*(family.imageGroups or []), group]
+    return group
+
+
 def hold(platform: FakePlatform, specification: dict) -> None:
     """
     Hold what 'yd resource create' would make of 'specification', prepared
@@ -594,6 +637,25 @@ def hold(platform: FakePlatform, specification: dict) -> None:
         case "MachineImageFamily":
             _, model = resource_creation.prepare_image_family(ctx, resource)
             _with_server_values(platform.holding(RN_IMAGE_FAMILY, model))
+        case "MachineImageGroup":
+            namespace, family_name, _, group = resource_creation.prepare_image_group(
+                resource
+            )
+            family = _held_image_family(platform, namespace, family_name)
+            _with_server_values(group)
+            family.imageGroups = [
+                *(held for held in family.imageGroups or [] if held.name != group.name),
+                group,
+            ]
+        case "MachineImage":
+            namespace, family_name, group_name, _, image = (
+                resource_creation.prepare_image(resource)
+            )
+            group = _held_image_group(
+                _held_image_family(platform, namespace, family_name), group_name
+            )
+            _with_server_values(image)
+            group.images = [*(group.images or []), image]
         case "Keyring":
             _held_keyring(platform, resource["name"], resource.get("description"))
         case "Credential":

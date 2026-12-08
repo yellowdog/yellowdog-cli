@@ -843,6 +843,233 @@ def test_an_image_group_not_found_is_added(env, monkeypatch):
     env.client.images_client.add_image_group.assert_called_once()
 
 
+def _existing_family(env, groups):
+    """
+    An Image Family 'ns/f' that exists, holding 'groups'.
+    """
+    images = env.client.images_client
+    images.get_image_family_by_name.return_value = SimpleNamespace(
+        id="fam", name="f", imageGroups=groups
+    )
+    return images
+
+
+def _update_family(extra: dict) -> None:
+    yd_create.create_image_family(
+        _ctx(), {"name": "f", "namespace": "ns", "osType": "LINUX", **extra}
+    )
+
+
+def test_an_update_without_image_groups_leaves_the_groups_alone(env):
+    images = _existing_family(env, [SimpleNamespace(id="g1", name="g1")])
+    _update_family({})
+    images.delete_image_group.assert_not_called()
+    assert [r["action"] for r in env.records] == ["updated"]
+
+
+def test_an_update_with_empty_image_groups_removes_every_group(env):
+    group = SimpleNamespace(id="g1", name="g1")
+    images = _existing_family(env, [group])
+    _update_family({"imageGroups": []})
+    images.delete_image_group.assert_called_once_with(group)
+    assert [(r["resource"], r["action"]) for r in env.records] == [
+        ("MachineImageFamily", "updated"),
+        ("MachineImageGroup", "removed"),
+    ]
+
+
+def _existing_group(env, images_held):
+    """
+    An Image Group 'g' of 'ns/f' that exists, holding 'images_held'.
+    """
+    images = env.client.images_client
+    images.get_image_group_by_name.return_value = SimpleNamespace(
+        id="g", name="g", images=images_held
+    )
+    return images
+
+
+def test_a_group_without_images_leaves_its_images_alone(env):
+    images = _existing_group(env, [SimpleNamespace(id="i1", name="i1")])
+    yd_create._create_image_group(
+        _ctx(), "ns", SimpleNamespace(name="f"), SimpleNamespace(name="g", images=None)
+    )
+    images.delete_image.assert_not_called()
+
+
+def test_a_group_with_empty_images_removes_them(env):
+    image = SimpleNamespace(id="i1", name="i1")
+    images = _existing_group(env, [image])
+    yd_create._create_image_group(
+        _ctx(), "ns", SimpleNamespace(name="f"), SimpleNamespace(name="g", images=[])
+    )
+    images.delete_image.assert_called_once_with(image)
+
+
+# An Image Group or Image from a specification of its own
+
+
+def _split_group(**extra) -> dict:
+    return {
+        "namespace": "ns",
+        "imageFamilyName": "f",
+        "name": "g",
+        "osType": "LINUX",
+        **extra,
+    }
+
+
+def _split_image(**extra) -> dict:
+    return {
+        "namespace": "ns",
+        "imageFamilyName": "f",
+        "imageGroupName": "g",
+        "name": "i",
+        "osType": "LINUX",
+        "provider": "AWS",
+        "providerImageId": "ami-0123456789abcdef0",
+        **extra,
+    }
+
+
+def _actions(env) -> list[tuple]:
+    return [(r["resource"], r["name"], r["action"]) for r in env.records]
+
+
+def test_an_image_group_on_its_own_is_added_to_its_family(env):
+    images = env.client.images_client
+    family = SimpleNamespace(id="fam", name="f")
+    images.get_image_family_by_name.return_value = family
+    images.get_image_group_by_name.side_effect = _http_error(404)
+    images.add_image_group.return_value = SimpleNamespace(id="g", name="g", images=[])
+    yd_create.create_image_group_resource(_ctx(), _split_group())
+    images.get_image_family_by_name.assert_called_once_with(
+        namespace="ns", family_name="f"
+    )
+    added_to, group = images.add_image_group.call_args.args
+    assert added_to is family and group.name == "g"
+    assert _actions(env) == [("MachineImageGroup", "ns/f/g", "created")]
+
+
+def test_an_image_group_on_its_own_that_exists_is_updated_its_images_alone(env):
+    images = env.client.images_client
+    images.get_image_family_by_name.return_value = SimpleNamespace(id="fam", name="f")
+    images.get_image_group_by_name.return_value = SimpleNamespace(
+        id="g", name="g", images=[SimpleNamespace(id="i1", name="i1")]
+    )
+    yd_create.create_image_group_resource(_ctx(), _split_group())
+    assert images.update_image_group.call_args.args[0].id == "g"
+    images.delete_image.assert_not_called()
+    assert _actions(env) == [("MachineImageGroup", "ns/f/g", "updated")]
+
+
+def test_an_image_group_whose_family_is_missing_is_not_found(env):
+    images = env.client.images_client
+    images.get_image_family_by_name.side_effect = _http_error(404)
+    with pytest.raises(NotFoundError, match="Machine Image Family 'ns/f' not found"):
+        yd_create.create_image_group_resource(_ctx(), _split_group())
+    images.add_image_group.assert_not_called()
+
+
+def test_images_in_a_new_group_on_its_own_are_named_by_their_paths(env):
+    images = env.client.images_client
+    images.get_image_family_by_name.return_value = SimpleNamespace(id="fam", name="f")
+    images.get_image_group_by_name.side_effect = _http_error(404)
+    images.add_image_group.return_value = SimpleNamespace(
+        id="g", name="g", images=[SimpleNamespace(id="i1", name="i1")]
+    )
+    yd_create.create_image_group_resource(_ctx(), _split_group())
+    assert _actions(env) == [
+        ("MachineImageGroup", "ns/f/g", "created"),
+        ("MachineImage", "ns/f/g/i1", "created"),
+    ]
+
+
+def test_images_in_an_existing_group_on_its_own_are_named_by_their_paths(
+    env, monkeypatch
+):
+    asked: list[str] = []
+    monkeypatch.setattr(yd_create, "confirmed", lambda q: asked.append(q) or True)
+    images = env.client.images_client
+    images.get_image_family_by_name.return_value = SimpleNamespace(id="fam", name="f")
+    images.get_image_group_by_name.return_value = SimpleNamespace(
+        id="g",
+        name="g",
+        images=[
+            SimpleNamespace(id="i1", name="i1"),
+            SimpleNamespace(id="old", name="old"),
+        ],
+    )
+    images.update_image.side_effect = lambda image: image
+    image = {
+        "name": "i1",
+        "osType": "LINUX",
+        "provider": "AWS",
+        "providerImageId": "ami-0123456789abcdef0",
+    }
+    yd_create.create_image_group_resource(_ctx(), _split_group(images=[image]))
+    assert "Remove existing Image 'ns/f/g/old'?" in asked
+    assert "Update existing Machine Image 'ns/f/g/i1'?" in asked
+    assert _actions(env) == [
+        ("MachineImageGroup", "ns/f/g", "updated"),
+        ("MachineImage", "ns/f/g/old", "removed"),
+        ("MachineImage", "ns/f/g/i1", "updated"),
+    ]
+
+
+def test_images_in_a_family_keep_their_bare_names(env):
+    images = _existing_group(env, [SimpleNamespace(id="old", name="old")])
+    yd_create._create_image_group(
+        _ctx(), "ns", SimpleNamespace(name="f"), SimpleNamespace(name="g", images=[])
+    )
+    images.delete_image.assert_called_once()
+    assert ("MachineImage", "old", "removed") in _actions(env)
+
+
+def test_an_image_on_its_own_is_added_to_its_group(env):
+    images = env.client.images_client
+    group = SimpleNamespace(id="g", name="g", images=[])
+    images.get_image_group_by_name.return_value = group
+    images.add_image.return_value = SimpleNamespace(id="i", name="i")
+    yd_create.create_image_resource(_ctx(), _split_image())
+    images.get_image_group_by_name.assert_called_once_with(
+        namespace="ns", family_name="f", group_name="g"
+    )
+    added_to, image = images.add_image.call_args.args
+    assert added_to is group and image.name == "i"
+    assert _actions(env) == [("MachineImage", "ns/f/g/i", "created")]
+
+
+def test_an_image_on_its_own_that_exists_is_updated_by_its_id(env):
+    images = env.client.images_client
+    images.get_image_group_by_name.return_value = SimpleNamespace(
+        id="g", name="g", images=[SimpleNamespace(id="i1", name="i")]
+    )
+    images.update_image.side_effect = lambda image: image
+    yd_create.create_image_resource(_ctx(), _split_image())
+    assert images.update_image.call_args.args[0].id == "i1"
+    images.add_image.assert_not_called()
+    assert _actions(env) == [("MachineImage", "ns/f/g/i", "updated")]
+
+
+def test_an_image_whose_family_is_missing_names_the_family(env):
+    images = env.client.images_client
+    images.get_image_group_by_name.side_effect = _http_error(404)
+    images.get_image_family_by_name.side_effect = _http_error(404)
+    with pytest.raises(NotFoundError, match="Machine Image Family 'ns/f' not found"):
+        yd_create.create_image_resource(_ctx(), _split_image())
+    images.add_image.assert_not_called()
+
+
+def test_an_image_whose_group_is_missing_names_the_group(env):
+    images = env.client.images_client
+    images.get_image_group_by_name.side_effect = _http_error(404)
+    images.get_image_family_by_name.return_value = SimpleNamespace(id="fam", name="f")
+    with pytest.raises(NotFoundError, match="Machine Image Group 'ns/f/g' not found"):
+        yd_create.create_image_resource(_ctx(), _split_image())
+    images.add_image.assert_not_called()
+
+
 def test_an_image_the_platform_refuses_keeps_its_cause(env):
     refused = yd_create.InvalidRequestException(message="bad image")
     env.client.images_client.add_image.side_effect = refused
