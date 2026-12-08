@@ -304,6 +304,34 @@ def test_another_applications_access_is_not_this_ones(platform):
     assert (entry.action, entry.changes) == ("unchanged", ())
 
 
+def test_a_supplied_key_plans_the_grant_without_regenerating(platform):
+    held = _application(platform, "app")
+    _keyring(platform, "kr")
+    entry = _plan(
+        platform,
+        RN_APPLICATION,
+        {
+            "name": "app",
+            "description": "app",
+            "keyrings": ["kr"],
+            "apiKey": {"id": "key-id", "secret": "key-secret"},
+        },
+    )
+    assert (entry.action, entry.id) == ("update", held.id)
+    assert entry.changes == (Change("keyrings", None, "kr", "added"),)
+    assert "key-secret" not in str(entry)
+
+
+def test_a_supplied_key_and_regenerating_fail_the_plan(platform, regenerating):
+    _application(platform, "app")
+    with pytest.raises(ValueError, match="cannot be given together"):
+        _plan(
+            platform,
+            RN_APPLICATION,
+            {"name": "app", "apiKey": {"id": "key-id", "secret": "key-secret"}},
+        )
+
+
 def test_a_missing_keyring_fails_the_application(platform):
     _application(platform, "app")
     with pytest.raises(NotFoundError, match="Keyring 'nope' not found"):

@@ -585,6 +585,28 @@ class TestFamilies:
         _rejects(validate, {"resource": "Nonsense", "name": "k"})
         _rejects(validate, {"resource": "Application", "name": "a", "bogus": 1})
 
+    def test_an_application_takes_a_supplied_key_of_an_id_and_a_secret(self):
+        validate = compile_schema(Family.RESOURCES)
+        validate(
+            {
+                "resource": "Application",
+                "name": "a",
+                "keyrings": ["k"],
+                "apiKey": {"id": "{{key_id}}", "secret": "{{key_secret}}"},
+            }
+        )
+        _rejects(
+            validate, {"resource": "Application", "name": "a", "apiKey": {"id": "i"}}
+        )
+        _rejects(
+            validate,
+            {
+                "resource": "Application",
+                "name": "a",
+                "apiKey": {"id": "i", "secret": "s", "x": 1},
+            },
+        )
+
     def test_null_is_accepted_where_it_stops_inheritance(self):
         # Null at a level stops the property being inherited from above
         validate = compile_schema(Family.WORK_REQUIREMENT)

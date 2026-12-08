@@ -1386,7 +1386,7 @@ Key options:
 - `--set <property=value>` — a property of that resource, the value read as JSON where it can be (a number, a list, an object, `true`, `null`) and as text otherwise; repeatable, each property once; needs `--type`
 - `--match-allowances-by-description`/`-M` — match using the `description` property when updating Allowances (an Allowance specification's `id`, which replaces that one Allowance, needs no `-M`)
 - `--show-keyring-passwords` — display the YellowDog-generated password when creating a Keyring
-- `--regenerate-app-keys` — regenerate the application key and secret when updating an Application; required to grant an existing Application access to a Keyring it does not yet have
+- `--regenerate-app-keys` — regenerate the application key and secret when updating an Application; required to grant an existing Application access to a Keyring it does not yet have, unless its specification gives its current key as `apiKey`
 - `--force-update` — update every existing resource, even one that `yd resource plan` finds unchanged
 - `--no-resequence` — process the resources strictly in the order supplied, rather than in dependency order
 - `--dry-run`/`-D` — report what would be created or updated, without applying any changes; a template named in an Allowance or Compute Requirement Template that does not exist yet is left as named, since an earlier specification in the same run may create it

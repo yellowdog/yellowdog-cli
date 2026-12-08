@@ -35,8 +35,10 @@ from yellowdog_cli.utils.file_substitution import (
     load_toml_file_with_variable_substitutions,
 )
 from yellowdog_cli.utils.load_config import parse_property_value
+from yellowdog_cli.utils.output_style import REDACTED_VALUE
 from yellowdog_cli.utils.printing import counted, plural, print_info, print_warning
 from yellowdog_cli.utils.property_names import (
+    PROP_API_KEY,
     PROP_CREDENTIAL,
     PROP_DESCRIPTION,
     PROP_ID,
@@ -142,6 +144,7 @@ def load_resource_specifications(
                 resource_spec,
                 exit_on_dry_run=False,
                 dry_run=bool(args.jsonnet_dry_run),
+                shown=api_key_secrets_redacted,
             )
         elif args.jsonnet_dry_run:
             print_warning(
@@ -400,6 +403,22 @@ def _check_declared_once(resources: list[dict]) -> None:
                     f" its '{members}' without it, and would remove it; leave"
                     f" '{members}' out of the one, or declare it there"
                 )
+
+
+def api_key_secrets_redacted(specifications: Any) -> Any:
+    """
+    Specifications (one, or a list) as shown, never holding a supplied
+    key's secret: an 'apiKey' secret (an Application's) as REDACTED_VALUE,
+    in a copy, the specifications themselves untouched.
+    """
+    if isinstance(specifications, list):
+        return [api_key_secrets_redacted(each) for each in specifications]
+    if not isinstance(specifications, dict):
+        return specifications
+    api_key = specifications.get(PROP_API_KEY)
+    if not isinstance(api_key, dict) or "secret" not in api_key:
+        return specifications
+    return {**specifications, PROP_API_KEY: {**api_key, "secret": REDACTED_VALUE}}
 
 
 def _check_specifications(resources: object, resource_spec: str) -> None:

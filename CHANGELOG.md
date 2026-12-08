@@ -13,6 +13,7 @@ These changes alter what an existing script or configuration will see:
 
 ### Other changes
 
+- **An Application specification can give its current key as `apiKey`** (`{"id": ..., "secret": ...}`, usually from variables), with which an existing Application is granted Keyrings without `--regenerate-app-keys`, so its key stays as it is. The secret is shown as `<REDACTED>` in a dry run, and never recorded, traced or sent.
 - **YellowDog SDK 16.5.0 is now the minimum.**
 - **Image Groups and Images can have specifications of their own** (`"resource": "MachineImageGroup"`, `"MachineImage"`), naming their family (and group) by `imageFamilyName` (and `imageGroupName`), so a new Image can be added to an existing group without restating its family. `yd resource create`, `plan` and `remove` take them, and `yd resource remove --type` and `yd resource show --type` name them by their paths (`namespace/family/group[/image]`). One declared twice in one run, nested and on its own, or listed twice by one specification, is refused before anything is changed.
 - Commander: **Dark Mode** unticked as last chosen keeps the window light when the system's appearance is dark, where the window followed the system while the box stayed unticked.

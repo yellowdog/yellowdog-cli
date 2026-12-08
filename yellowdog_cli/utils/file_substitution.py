@@ -13,6 +13,7 @@ import os
 import re
 import sys
 from bisect import bisect_right
+from collections.abc import Callable
 from copy import deepcopy
 from json import JSONDecodeError
 from json import dumps as json_dumps
@@ -220,12 +221,15 @@ def load_jsonnet_file_with_variable_substitutions(
     exit_on_dry_run=True,
     dry_run: bool = False,
     also_plain: bool = False,
+    shown: Callable[[Any], Any] | None = None,
 ) -> dict:
     """
     Takes a Jsonnet filename and returns a dictionary with its variable
     substitutions processed. With 'dry_run' ('--jsonnet-dry-run'), the
     result is printed (or recorded, under '--json', by a caller converting
-    several files), and the command exits if 'exit_on_dry_run'.
+    several files), as 'shown' gives it where given (a copy with any secret
+    the caller knows of withheld), and the command exits if
+    'exit_on_dry_run'.
 
     With 'also_plain', the plain '{{x}}' is substituted too, after the
     'prefix'/'postfix' form (see resolve_plain_variables_too()), and after
@@ -263,9 +267,9 @@ def load_jsonnet_file_with_variable_substitutions(
             # A caller converting several files (yd-create, yd-remove): each
             # is one element of the '--json' document, printed at exit; a
             # copy, as the caller goes on to change what it was handed
-            record(deepcopy(dict_data))
+            record(deepcopy(shown(dict_data) if shown else dict_data))
         else:
-            print_json(dict_data)
+            print_json(shown(dict_data) if shown else dict_data)
         print_dry_run("Complete")
         if exit_on_dry_run:
             sys.exit(0)

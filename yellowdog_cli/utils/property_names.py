@@ -324,6 +324,7 @@ STRING_PROPERTIES = frozenset(
 # checked against ALL_KEYS
 PROP_ACCESS_DELEGATES = "accessDelegates"
 PROP_ADMIN_GROUP = "adminGroup"
+PROP_API_KEY = "apiKey"
 PROP_AUTOSCALING_MAX_NODES = "autoscalingMaxNodes"
 PROP_CREATED_BY_ID = "createdById"
 PROP_CREATED_BY_USER_ID = "createdByUserId"

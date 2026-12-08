@@ -406,6 +406,22 @@ RESOURCE_SHELL: dict[str, tuple[Property, ...]] = {
             STRS,
             description="the Keyrings the Application may access, by name",
         ),
+        Property(
+            "apiKey",
+            {
+                "type": "object",
+                "properties": {
+                    "id": {**STR, "description": "the key's ID"},
+                    "secret": {**STR, "description": "the key's secret"},
+                },
+                "required": ["id", "secret"],
+                "additionalProperties": False,
+            },
+            description=(
+                "the existing Application's current key, with which it is"
+                " granted Keyrings in place of '--regenerate-app-keys'"
+            ),
+        ),
     ),
     "Group": (
         Property(

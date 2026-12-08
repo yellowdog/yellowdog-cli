@@ -583,6 +583,121 @@ def test_with_its_key_only_the_keyrings_not_yet_granted_are_granted(
     assert existing_application.records[-1]["keyringsGranted"] == ["c"]
 
 
+_SUPPLIED_KEY = {"id": "key-id", "secret": "key-secret"}
+
+
+def test_a_supplied_key_grants_without_regenerating(existing_application):
+    _held_keyrings(existing_application, {"a": [_application()], "c": []})
+    yd_create.create_application(
+        _ctx(), {"name": "a", "keyrings": ["a", "c"], "apiKey": dict(_SUPPLIED_KEY)}
+    )
+    keyrings = existing_application.client.keyring_client
+    (name, app_id, key), _ = keyrings.grant_application_access_to_keyring.call_args
+    assert (name, app_id, key.id, key.secret) == ("c", "aid", "key-id", "key-secret")
+    existing_application.client.account_client.regenerate_application_api_key.assert_not_called()
+    assert "key-secret" not in str(existing_application.records)
+
+
+def test_a_supplied_key_is_not_sent_with_the_application(env, monkeypatch):
+    monkeypatch.setattr(yd_create, "get_application_id_by_name", lambda *a: "aid")
+    sent: list[dict] = []
+    monkeypatch.setattr(
+        yd_create, "_get_model_object", lambda _type, spec, **k: sent.append(dict(spec))
+    )
+    env.client.account_client.update_application.return_value = SimpleNamespace(
+        id="aid", name="a"
+    )
+    yd_create.create_application(_ctx(), {"name": "a", "apiKey": dict(_SUPPLIED_KEY)})
+    assert sent == [{"name": "a"}]
+
+
+def test_a_supplied_key_and_regenerating_are_refused_together(existing_application):
+    existing_application.args.regenerate_app_keys = True
+    with pytest.raises(ValueError, match="'apiKey' and '--regenerate-app-keys'"):
+        yd_create.create_application(
+            _ctx(), {"name": "a", "apiKey": dict(_SUPPLIED_KEY)}
+        )
+    existing_application.client.account_client.update_application.assert_not_called()
+
+
+def test_a_supplied_key_for_a_new_application_is_refused(env, monkeypatch):
+    monkeypatch.setattr(yd_create, "get_application_id_by_name", lambda *a: None)
+    with pytest.raises(ValueError, match="does not exist yet"):
+        yd_create.create_application(
+            _ctx(), {"name": "a", "apiKey": dict(_SUPPLIED_KEY)}
+        )
+    env.client.account_client.add_application.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "api_key", ["key-id", {"id": "key-id"}, {"id": "key-id", "secret": 7}]
+)
+def test_a_malformed_supplied_key_is_refused(existing_application, api_key):
+    with pytest.raises(ValueError, match="'apiKey' takes an 'id' and a 'secret'"):
+        yd_create.create_application(_ctx(), {"name": "a", "apiKey": api_key})
+
+
+def test_a_supplied_key_the_platform_refuses_says_so(existing_application):
+    _held_keyrings(existing_application, {"c": []})
+    keyrings = existing_application.client.keyring_client
+    keyrings.grant_application_access_to_keyring.side_effect = _http_error(403)
+    with pytest.raises(
+        RuntimeError, match="not the Application's current key"
+    ) as raised:
+        yd_create.create_application(
+            _ctx(), {"name": "a", "keyrings": ["c"], "apiKey": dict(_SUPPLIED_KEY)}
+        )
+    assert classify(raised.value) == ExitCode.PERMISSION
+    assert "key-secret" not in str(raised.value)
+
+
+@pytest.mark.parametrize("json_output", [False, True])
+def test_a_supplied_keys_secret_is_redacted_in_a_dry_run(env, monkeypatch, json_output):
+    shown: list[object] = []
+    monkeypatch.setattr(yd_create, "print_json", shown.append)
+    monkeypatch.setattr(yd_create, "record", shown.append)
+    env.args.json_output = json_output
+    resource = {"name": "a", "apiKey": dict(_SUPPLIED_KEY)}
+    yd_create._show_dry_run_specification("Application", resource)
+    assert "key-secret" not in str(shown)
+    assert "key-id" in str(shown) and "<REDACTED>" in str(shown)
+    assert resource["apiKey"]["secret"] == "key-secret"  # the original untouched
+
+
+def test_the_record_lists_only_the_grants_and_revocations_made(existing_application):
+    _held_keyrings(
+        existing_application,
+        {"a": [_application()], "b": [_application()], "c": [], "d": []},
+    )
+    keyrings = existing_application.client.keyring_client
+    keyrings.revoke_application_access_to_keyring.side_effect = [None, _http_error(503)]
+    keyrings.grant_application_access_to_keyring.side_effect = [None, _http_error(503)]
+    with pytest.raises(RuntimeError):
+        yd_create.create_application(
+            _ctx(), {"name": "a", "keyrings": ["c", "d"], "apiKey": dict(_SUPPLIED_KEY)}
+        )
+    updated = [r for r in existing_application.records if r["action"] == "updated"]
+    assert updated[0]["keyringsRevoked"] == ["a"]
+    assert updated[0]["keyringsGranted"] == ["c"]
+
+
+def test_a_wrong_supplied_key_gets_no_permission_advice(existing_application, capsys):
+    from yellowdog_cli.utils import failure_advice
+
+    failure_advice.reset_advice()
+    _held_keyrings(existing_application, {"c": []})
+    keyrings = existing_application.client.keyring_client
+    keyrings.grant_application_access_to_keyring.side_effect = _http_error(403)
+    with pytest.raises(RuntimeError) as raised:
+        yd_create.create_application(
+            _ctx(), {"name": "a", "keyrings": ["c"], "apiKey": dict(_SUPPLIED_KEY)}
+        )
+    capsys.readouterr()
+    failure_advice.advise(raised.value)
+    shown = capsys.readouterr()
+    assert "required permissions" not in shown.out + shown.err
+
+
 def test_a_missing_keyring_fails_the_application_before_any_change(
     existing_application,
 ):

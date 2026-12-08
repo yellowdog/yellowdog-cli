@@ -26,11 +26,22 @@ _ADVICE = {
 _GIVEN: set[ExitCode] = set()
 
 
+class FailureExplained(RuntimeError):
+    """
+    A failure whose message already says what to check, which advise()
+    adds nothing to: a refusal (403) of a key the user supplied is the key,
+    not a missing permission. Raised from the refusal, so its exit code is
+    the refusal's.
+    """
+
+
 def advise(error: BaseException) -> None:
     """
     Say what to check for a refused request, the first time its cause is
     met in this run; nothing for any other failure.
     """
+    if isinstance(error, FailureExplained):
+        return
     code = classify(error)
     advice = _ADVICE.get(code)
     if advice is None or code in _GIVEN:

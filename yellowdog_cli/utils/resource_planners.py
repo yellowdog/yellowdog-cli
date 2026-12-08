@@ -71,6 +71,7 @@ from yellowdog_cli.utils.resource_creation import (
     allowance_to_replace,
     attribute_definition_endpoint,
     check_keyring_grants,
+    check_no_key_for_new_application,
     existing_image_family,
     existing_image_group,
     keyring_changes,
@@ -692,16 +693,18 @@ def plan_application(
     to an existing Application without '--regenerate-app-keys' fail it, as
     the real run does.
     """
-    name, resource, new_group_ids, keyrings = prepare_application(
+    name, resource, new_group_ids, keyrings, supplied = prepare_application(
         ctx, resource, planned
     )
     app_id = get_application_id_by_name(ctx.client, name)
     if app_id is None:
+        check_no_key_for_new_application(name, supplied)
         return PlanEntry(RN_APPLICATION, name, None, "create")
+    check_keyring_grants(name, [], supplied)
     granted, revoked = (
         keyring_changes(ctx, app_id, keyrings) if keyrings is not None else ([], [])
     )
-    check_keyring_grants(name, granted)
+    check_keyring_grants(name, granted, supplied)
 
     existing = ctx.client.account_client.get_application(app_id)
     changes = resource_differences(

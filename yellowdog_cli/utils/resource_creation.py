@@ -96,12 +96,15 @@ from yellowdog_cli.utils.entity_utils import (
 )
 from yellowdog_cli.utils.exit_codes import (
     SESSION_FAILURES,
+    ExitCode,
     NotFoundError,
     classify,
 )
+from yellowdog_cli.utils.failure_advice import FailureExplained
 from yellowdog_cli.utils.interactive import confirmed
 from yellowdog_cli.utils.load_resources import (
     RESOURCE_SOURCE_DIR,
+    api_key_secrets_redacted,
 )
 from yellowdog_cli.utils.misc_utils import is_http_not_found, shown_expiry
 from yellowdog_cli.utils.output_style import REDACTED_VALUE
@@ -117,6 +120,7 @@ from yellowdog_cli.utils.printing import (
     user_data_as_shown,
 )
 from yellowdog_cli.utils.property_names import (
+    PROP_API_KEY,
     PROP_AUTOSCALING_MAX_NODES,
     PROP_CREDENTIAL,
     PROP_CST_ID,
@@ -422,6 +426,7 @@ def _show_dry_run_specification(resource_type: str, resource: dict) -> None:
     The record puts back the 'resource' the loop popped, first, so a mixed
     file's array stays typed; the printed form is unchanged.
     """
+    resource = api_key_secrets_redacted(resource)
     if _OPTIONS.json_output:
         record({PROP_RESOURCE: resource_type, **resource})
     else:
@@ -1820,14 +1825,15 @@ def prepare_application(
     ctx: RunContext,
     resource: dict,
     planned: set[tuple[str, str]] | None = None,
-) -> tuple[str, dict, set[str] | None, list[str] | None]:
+) -> tuple[str, dict, set[str] | None, list[str] | None, ApiKey | None]:
     """
     An Application specification resolved as the real run sends it,
-    touching nothing: its name, the specification less its 'groups' and
-    'keyrings', the IDs of its Groups (None without 'groups'; a Group
-    'planned' has, not yet existing, as its name), and the names of the
+    touching nothing: its name, the specification less its 'groups',
+    'keyrings' and 'apiKey', the IDs of its Groups (None without 'groups';
+    a Group 'planned' has, not yet existing, as its name), the names of the
     Keyrings it is to have access to (None without 'keyrings'), each found
-    to exist, or 'planned'.
+    to exist, or 'planned', and the key 'apiKey' supplies (None without
+    it), with which an existing Application is granted Keyrings.
     """
     try:
         name = resource[PROP_NAME]
@@ -1836,11 +1842,30 @@ def prepare_application(
 
     groups: list[str] | None = resource.pop(PROP_GROUPS, None)
     keyrings: list[str] | None = resource.pop(PROP_KEYRINGS, None)
+    supplied = _supplied_key(resource.pop(PROP_API_KEY, None))
     # Every Group and Keyring is resolved before anything is changed
     new_group_ids = None if groups is None else _group_ids(ctx, groups, planned)
     if keyrings:
         _check_keyrings_exist(ctx, keyrings, planned)
-    return name, resource, new_group_ids, keyrings
+    return name, resource, new_group_ids, keyrings, supplied
+
+
+def _supplied_key(value: object) -> ApiKey | None:
+    """
+    The Application's key an 'apiKey' property gives, {"id": ..., "secret":
+    ...}, or None without one. Its secret is never put in a message.
+    """
+    if value is None:
+        return None
+    if not (
+        isinstance(value, dict)
+        and isinstance(value.get("id"), str)
+        and isinstance(value.get("secret"), str)
+    ):
+        raise ValueError(
+            f"'{PROP_API_KEY}' takes an 'id' and a 'secret', each a string"
+        )
+    return ApiKey(value["id"], value["secret"])
 
 
 def _check_keyrings_exist(
@@ -1889,17 +1914,38 @@ def keyring_changes(
     )
 
 
-def check_keyring_grants(name: str, keyrings: list[str]) -> None:
+def check_no_key_for_new_application(name: str, supplied: ApiKey | None) -> None:
     """
-    Refuse Keyring grants to the existing Application 'name' without
-    '--regenerate-app-keys'.
+    Refuse an 'apiKey' for an Application that does not exist yet, which
+    it cannot be the key of.
     """
-    if keyrings and not _OPTIONS.regenerate_app_keys:
+    if supplied is not None:
+        raise ValueError(
+            f"Application '{name}' does not exist yet, so '{PROP_API_KEY}'"
+            " cannot be its key; leave it out"
+        )
+
+
+def check_keyring_grants(
+    name: str, keyrings: list[str], supplied: ApiKey | None = None
+) -> None:
+    """
+    Refuse Keyring grants to the existing Application 'name' without its
+    key: '--regenerate-app-keys', or the one 'apiKey' supplies, but never
+    both.
+    """
+    if supplied is not None and _OPTIONS.regenerate_app_keys:
+        raise ValueError(
+            f"Application '{name}': '{PROP_API_KEY}' and '--regenerate-app-keys'"
+            " cannot be given together; give one"
+        )
+    if keyrings and supplied is None and not _OPTIONS.regenerate_app_keys:
         # A grant needs the key, which the Platform returns only when the
         # application is created or its key regenerated
         raise ValueError(
             f"Application '{name}' exists: granting it access to Keyring(s)"
-            " needs its API key; re-run with '--regenerate-app-keys'"
+            f" needs its API key; give it as '{PROP_API_KEY}', or re-run with"
+            " '--regenerate-app-keys'"
         )
 
 
@@ -1911,13 +1957,18 @@ def create_application(ctx: RunContext, resource: dict):
     left as they are; with it they are made to match it, so '[]' removes
     them all.
     """
-    name, resource, new_group_ids, keyrings = prepare_application(ctx, resource)
+    name, resource, new_group_ids, keyrings, supplied = prepare_application(
+        ctx, resource
+    )
 
     app_id = get_application_id_by_name(ctx.client, name)
     if app_id is None:
+        check_no_key_for_new_application(name, supplied)
         _add_application(ctx, resource, name, new_group_ids, keyrings)
     else:
-        _update_application(ctx, resource, name, app_id, new_group_ids, keyrings)
+        _update_application(
+            ctx, resource, name, app_id, new_group_ids, keyrings, supplied
+        )
 
 
 def _add_application(
@@ -1952,9 +2003,11 @@ def _add_application(
                 "Application created, but no API key was returned with which"
                 " to grant it access to its Keyring(s)"
             )
-        _grant_keyrings(
+        _, failure = _grant_keyrings(
             ctx, keyrings, cast(str, app.id), app_response.apiKey, "created"
         )
+        if failure is not None:
+            raise failure
 
 
 def _update_application(
@@ -1964,16 +2017,19 @@ def _update_application(
     app_id: str,
     new_group_ids: set[str] | None,
     keyrings: list[str] | None,
+    supplied: ApiKey | None = None,
 ):
     """
     Update an existing application, including its groups, its key (with
     '--regenerate-app-keys') and its Keyring access: those not yet granted
-    granted (which needs the new key), those not listed revoked.
+    granted (which needs its key, regenerated or 'supplied'), those not
+    listed revoked.
     """
+    check_keyring_grants(name, [], supplied)
     granted, revoked = (
         keyring_changes(ctx, app_id, keyrings) if keyrings is not None else ([], [])
     )
-    check_keyring_grants(name, granted)
+    check_keyring_grants(name, granted, supplied)
     if not confirmed(f"Update Application '{name}' ({app_id})?"):
         record_resource(RN_APPLICATION, name, app_id, "skipped")
         return
@@ -1992,27 +2048,46 @@ def _update_application(
         clear_application_caches()
         if api_key is not None:
             _show_key_and_secret(api_key)
+    if _OPTIONS.regenerate_app_keys and api_key is None:
+        record_resource(RN_APPLICATION, name, app.id, "updated")
+        print_quiet_result(app.id)
+        raise RuntimeError("Application updated, but no new API key was returned")
+
+    # The access changed before the record, which says what was done
+    revoked_done, revoke_failure = _revoke_keyrings(ctx, revoked, app_id)
+    granted_done, grant_failure = (
+        _grant_keyrings(
+            ctx,
+            granted,
+            app_id,
+            cast(ApiKey, api_key or supplied),
+            "updated",
+            supplied=supplied is not None,
+        )
+        if granted
+        else ([], None)
+    )
     access: dict[str, Any] = {
-        **({"keyringsGranted": granted} if granted else {}),
-        **({"keyringsRevoked": revoked} if revoked else {}),
+        **({"keyringsGranted": granted_done} if granted_done else {}),
+        **({"keyringsRevoked": revoked_done} if revoked_done else {}),
     }
     record_resource(
         RN_APPLICATION, name, app.id, "updated", **_key_and_secret(api_key), **access
     )
     print_quiet_result(app.id)
-    if _OPTIONS.regenerate_app_keys and api_key is None:
-        raise RuntimeError("Application updated, but no new API key was returned")
-
-    _revoke_keyrings(ctx, revoked, app_id)
-    if granted:
-        _grant_keyrings(ctx, granted, app_id, cast(ApiKey, api_key), "updated")
+    for failure in (revoke_failure, grant_failure):
+        if failure is not None:
+            raise failure
 
 
-def _revoke_keyrings(ctx: RunContext, keyrings: list[str], app_id: str):
+def _revoke_keyrings(
+    ctx: RunContext, keyrings: list[str], app_id: str
+) -> tuple[list[str], Exception | None]:
     """
-    Revoke the application's access to Keyrings; a revocation that fails
-    fails the resource, after the others have been tried.
+    Revoke the application's access to Keyrings, each tried: the Keyrings
+    revoked, and the failure to raise (from the first), None if none.
     """
+    done: list[str] = []
     failures: list[tuple[str, Exception]] = []
     for keyring_name in keyrings:
         try:
@@ -2020,24 +2095,36 @@ def _revoke_keyrings(ctx: RunContext, keyrings: list[str], app_id: str):
                 keyring_name, app_id
             )
             print_info(f"Revoked Application access to Keyring '{keyring_name}'")
+            done.append(keyring_name)
         except Exception as e:
             failures.append((keyring_name, e))
-    if failures:
-        keyring_names = ", ".join(f"'{k}'" for k, _ in failures)
-        raise RuntimeError(
-            f"Application updated, but access to"
-            f" {plural('Keyring', len(failures))} {keyring_names}"
-            f" could not be revoked: {failures[0][1]}"
-        ) from failures[0][1]
+    if not failures:
+        return done, None
+    keyring_names = ", ".join(f"'{k}'" for k, _ in failures)
+    failure = RuntimeError(
+        f"Application updated, but access to"
+        f" {plural('Keyring', len(failures))} {keyring_names}"
+        f" could not be revoked: {failures[0][1]}"
+    )
+    failure.__cause__ = failures[0][1]
+    return done, failure
 
 
 def _grant_keyrings(
-    ctx: RunContext, keyrings: list[str], app_id: str, api_key: ApiKey, outcome: str
-):
+    ctx: RunContext,
+    keyrings: list[str],
+    app_id: str,
+    api_key: ApiKey,
+    outcome: str,
+    supplied: bool = False,
+) -> tuple[list[str], Exception | None]:
     """
-    Grant the application access to its Keyrings; a grant that fails fails
-    the resource, after the others have been tried.
+    Grant the application access to its Keyrings, each tried: the Keyrings
+    granted, and the failure to raise (from the first), None if none. A key
+    'supplied' by 'apiKey' that the Platform refuses (403) is said to be
+    the wrong one, a failure explained (no permission advice).
     """
+    done: list[str] = []
     failures: list[tuple[str, Exception]] = []
     for keyring_name in keyrings:
         try:
@@ -2045,15 +2132,26 @@ def _grant_keyrings(
                 keyring_name, app_id, api_key
             )
             print_info(f"Granted Application access to Keyring '{keyring_name}'")
+            done.append(keyring_name)
         except Exception as e:
             failures.append((keyring_name, e))
-    if failures:
-        keyring_names = ", ".join(f"'{k}'" for k, _ in failures)
-        raise RuntimeError(
-            f"Application {outcome}, but access to"
-            f" {plural('Keyring', len(failures))} {keyring_names}"
-            f" could not be granted: {failures[0][1]}"
-        ) from failures[0][1]
+    if not failures:
+        return done, None
+    keyring_names = ", ".join(f"'{k}'" for k, _ in failures)
+    wrong_key = supplied and classify(failures[0][1]) == ExitCode.PERMISSION
+    failure = (FailureExplained if wrong_key else RuntimeError)(
+        f"Application {outcome}, but access to"
+        f" {plural('Keyring', len(failures))} {keyring_names}"
+        f" could not be granted"
+        + (
+            f"; the '{PROP_API_KEY}' given is not the Application's current key"
+            if wrong_key
+            else ""
+        )
+        + f": {failures[0][1]}"
+    )
+    failure.__cause__ = failures[0][1]
+    return done, failure
 
 
 def _update_application_groups(

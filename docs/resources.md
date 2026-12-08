@@ -981,6 +981,17 @@ When an existing Application is **granted** a Keyring, the grant needs the Appli
 yd resource create --regenerate-app-keys render-pipeline.json
 ```
 
+If you already hold the Application's current key, give it as `apiKey` instead, and the grant uses it, leaving the key in place. Its values usually come from variables, so the secret need not be written in the file:
+
+```json
+{
+    "resource": "Application",
+    "name": "render-pipeline",
+    "keyrings": ["render-keys", "test-keys"],
+    "apiKey": {"id": "{{render_key_id}}", "secret": "{{render_key_secret}}"}
+}
+```
+
 Revoking access, or listing Keyrings already granted, needs no key.
 
 #### Keyring Access Details
@@ -990,6 +1001,8 @@ Revoking access, or listing Keyrings already granted, needs no key.
 **Finding the current access** reads every Keyring, one request each, since a Keyring lists the Applications and Users with access to it; this is done only when `keyrings` is given.
 
 **An Application that created a Keyring** has access to it from the start, so leaving that Keyring out of its own `keyrings` list revokes its access.
+
+**A supplied `apiKey`** must be the Application's current key: the Platform refuses any other, and the Application fails, saying so. It is refused with `--regenerate-app-keys`, and for an Application that does not exist yet. Its secret is never shown: a dry run shows it as `<REDACTED>`, and no record or `--debug` trace holds it. It is not sent to the Platform with the Application.
 
 ### Creating and Regenerating Application Keys
 
