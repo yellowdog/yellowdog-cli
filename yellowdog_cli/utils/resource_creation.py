@@ -50,7 +50,6 @@ from yellowdog_client.model.exceptions import InvalidRequestException
 from yellowdog_cli.utils.context import RunContext
 from yellowdog_cli.utils.direct_http import post, put
 from yellowdog_cli.utils.entity_names import (
-    KEYRING_ACCESSOR_APPLICATION,
     RN_ADD_APPLICATION_REQUEST,
     RN_ALLOWANCE,
     RN_APPLICATION,
@@ -82,6 +81,7 @@ from yellowdog_cli.utils.entity_utils import (
     get_allowance_by_id,
     get_application_group_summaries,
     get_application_id_by_name,
+    get_application_keyrings,
     get_compute_requirement_template_id_by_name,
     get_compute_source_template_id_by_name,
     get_group_id_by_name,
@@ -1883,20 +1883,14 @@ def _check_keyrings_exist(
 
 def application_keyring_names(ctx: RunContext, app_id: str) -> set[str]:
     """
-    The names of the Keyrings the Application 'app_id' has access to: every
-    Keyring read in full, those whose accessors include it (an Application
-    accessor of its ID; Users are accessors too).
+    The names of the Keyrings the Application 'app_id' has access to
+    (entity_utils.get_application_keyrings(): those whose accessors hold its
+    ID, every Keyring read in full).
     """
-    names: set[str] = set()
-    for summary in ctx.client.keyring_client.find_all_keyrings():
-        keyring = ctx.client.keyring_client.get_keyring(cast(str, summary.id))
-        if any(
-            accessor.accessorType == KEYRING_ACCESSOR_APPLICATION
-            and accessor.accessorId == app_id
-            for accessor in keyring.accessors or []
-        ):
-            names.add(cast(str, keyring.name))
-    return names
+    return {
+        cast(str, keyring.name)
+        for keyring in get_application_keyrings(ctx.client, app_id)
+    }
 
 
 def keyring_changes(

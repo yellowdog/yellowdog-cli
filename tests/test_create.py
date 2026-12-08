@@ -709,7 +709,9 @@ def test_a_missing_keyring_fails_the_application_before_any_change(
 
 
 def test_only_the_applications_own_access_counts(existing_application):
-    user = SimpleNamespace(accessorType="User", accessorId="aid", accessorName="a")
+    user = SimpleNamespace(
+        accessorType="User", accessorId="ydid:user:000000:u", accessorName="a"
+    )
     _held_keyrings(
         existing_application, {"a": [_application("other-app")], "b": [user]}
     )

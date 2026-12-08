@@ -4,6 +4,8 @@ The user-visible changes in each release of the YellowDog CLI, the newest first.
 
 ## Unreleased
 
+- **`yd show` of an Application includes `keyrings`**, the names of the Keyrings it has access to, beside its `groups`, so the JSON is a specification `yd resource create` leaves unchanged. Where Keyrings may not be read, they are left out with a warning.
+
 ## 15.31.0 — 2026-12-08
 
 ### Upgrading
