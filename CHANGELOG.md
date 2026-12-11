@@ -13,6 +13,7 @@ These changes alter what an existing script or configuration will see:
 ### Other changes
 
 - **`yd show` of an Application includes `keyrings`**, the names of the Keyrings it has access to, beside its `groups`, so the JSON is a specification `yd resource create` leaves unchanged. For another Application, only the Keyrings the Application running the command can also access are shown, with a warning saying so. Where Keyrings may not be read, they are left out with a warning.
+- **YellowDog SDK 16.5.3 is now the minimum.**
 - **An Application's `keyrings` is reconciled within the Keyrings the Application running the CLI can access**, since a Keyring is invisible to an Application without access to it: one it cannot see is never revoked, and naming one fails as `not found, or not available to this Application`.
 
 ## 15.31.0 — 2026-12-08
