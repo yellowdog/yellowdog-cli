@@ -4377,3 +4377,16 @@ def test_import_with_explorer_imports_first_then_opens_on_its_window(
     )
     assert start.scope.namespace is None
     assert platform.calls == []
+
+
+def test_a_reused_import_says_refresh_fetches_it_again(
+    platform, tmp_path, capsys, import_now
+):
+    path = _downloaded(tmp_path, _portal_zip(["team-render"]))
+    _shown_import(capsys, _import_ctx(usage_import=str(path)))
+    out = _shown_import(
+        capsys,
+        _import_ctx(usage_from="2026-11-01T00:00:00Z", usage_until=PORTAL_UNTIL),
+    )
+    assert "Reusing report imported from 'file.zip'" in out
+    assert "'--refresh' fetches it again" in out

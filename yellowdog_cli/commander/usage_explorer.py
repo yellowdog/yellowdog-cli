@@ -3094,10 +3094,16 @@ class UsageExplorer(QDialog):
         lines: list[str] = []
         covered = document.get("namespaces")
         if document.get("namespace") is None and isinstance(covered, list):
-            # An Application allowed to read usage in some namespaces only
+            # A download from the portal narrowed to some namespaces, or an
+            # Application allowed to read usage in some namespaces only
+            reason = (
+                "the report was downloaded for"
+                if document.get("imported")
+                else "this Application can read usage in"
+            )
             lines.append(
-                f"Reporting on the {_plural(len(covered), 'namespace')} this"
-                f" Application can read usage in: {', '.join(map(str, covered))}"
+                f"Reporting on the {_plural(len(covered), 'namespace')} {reason}:"
+                f" {', '.join(map(str, covered))}"
             )
         if not document["groups"]:
             lines.append(

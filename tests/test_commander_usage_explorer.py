@@ -3898,3 +3898,13 @@ def test_an_imported_kept_report_says_so_in_its_tooltip(explorer):
 
 def test_import_report_has_a_tooltip(explorer):
     assert explorer._import.toolTip()
+
+
+def test_a_filtered_import_says_what_it_was_downloaded_for():
+    body = document(["namespace"], [group({"namespace": "yd-demo"}, 1, 1.0, 0.0, 1.0)])
+    body.update(namespaces=["yd-demo"], imported="file2.zip")
+    lines, _ = UsageExplorer._notes_of(body)
+    assert (
+        lines[0]
+        == "Reporting on the 1 namespace the report was downloaded for: yd-demo"
+    )

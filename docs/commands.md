@@ -2570,6 +2570,7 @@ yd usage --import ~/Downloads/usage.zip --cost
 - **It must be of this Application's account.** A zip of another account, one without the report's three CSV files, or one whose window has not ended is refused (exit code 1), and nothing is kept.
 - **It is then a kept report like any other.** `--reports` lists it, marking it `(imported)` (`imported` under `--json`, the zip's file name), the command beneath uses it again by its window, and it is removed by the same rules.
 - **A download narrowed to some namespaces** is shown for those alone, named on a line of their own. `-n` of one of them reads it from the import, and `-n` of any other fetches that namespace's report.
+- **Within 10 minutes of its window's end**, a narrowed import also answers a report on every namespace for that window, as any kept report would, naming its namespaces; `--refresh` fetches the whole report.
 - **It may count namespaces this Application cannot read usage in**, since the portal's download is the account's own report, made by whoever downloaded it.
 - **Importing a report of the same window again replaces it**, as fetching it again would.
 

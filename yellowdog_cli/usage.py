@@ -484,8 +484,10 @@ def _source_text(report: Report) -> str:
         imported = f"imported from '{report.imported}'"
         if not report.from_cache:
             return f"Report {imported}{where}"
-        # A kept import of every namespace, read for the one asked for, too
-        return f"Reusing report {imported}{where}"
+        # A kept import of every namespace, read for the one asked for, too;
+        # one narrowed to some namespaces may answer a window asked for
+        # every namespace, which '--refresh' fetches whole
+        return f"Reusing report {imported}{where}; '--refresh' fetches it again"
     if not report.from_cache:
         return f"Report fetched now{where}"
     # A kept report of every namespace, read for the one asked for
