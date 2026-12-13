@@ -198,6 +198,7 @@ def _ctx(**args) -> RunContext:
         "usage_pdf": None,
         "usage_pdf_landscape": False,
         "usage_explorer": False,
+        "usage_import": None,
         "namespace": None,
         "property_overrides": None,
         **args,
@@ -4104,7 +4105,12 @@ def _import_ctx(account: str = "000000", **args) -> RunContext:
     A context whose Application is in 'account', named 'acme'.
     """
     ctx = _ctx(**args)
-    details = SimpleNamespace(accountId=account, accountName="acme")
+    details = SimpleNamespace(
+        accountId=account,
+        accountName="acme",
+        allNamespacesReadable=True,
+        readableNamespaces=None,
+    )
     ctx.client.application_client.get_application_details.return_value = details
     return ctx
 
@@ -4216,3 +4222,158 @@ class TestImport:
         assert message in str(raised.value)
         assert usage_report.reports_kept(ctx) == []
         assert platform.calls == []
+
+
+def _shown_import(capsys, ctx: RunContext) -> str:
+    with output_settings.configured(ctx.args):
+        usage.show_usage(ctx)
+    return capsys.readouterr().out
+
+
+@pytest.fixture
+def import_now(monkeypatch):
+    """
+    import_report()'s 'now' after the portal's window, as a real run's is.
+    """
+    real = usage_report.import_report
+    monkeypatch.setattr(
+        usage_report,
+        "import_report",
+        lambda ctx, path, now=None: real(ctx, path, now=IMPORT_NOW),
+    )
+    monkeypatch.setattr(
+        usage, "import_report", usage_report.import_report, raising=False
+    )
+
+
+class TestTheImportCommand:
+    def test_import_shows_the_report_and_says_where_it_came_from(
+        self, platform, tmp_path, capsys, import_now
+    ):
+        path = _downloaded(tmp_path, _portal_zip())
+        out = _shown_import(capsys, _import_ctx(usage_import=str(path)))
+        assert "Report imported from 'file.zip'" in out
+        assert "team-render" in out
+        assert platform.calls == []
+
+    def test_a_filtered_import_names_its_namespaces(
+        self, platform, tmp_path, capsys, import_now
+    ):
+        path = _downloaded(tmp_path, _portal_zip(["team-render", "team-train"]))
+        out = _shown_import(capsys, _import_ctx(usage_import=str(path)))
+        assert (
+            "Reporting on the 2 namespaces the report was downloaded for:"
+            " team-render, team-train"
+        ) in out
+        assert "can read usage in" not in out
+
+    def test_the_json_document_names_the_import(
+        self, platform, tmp_path, capsys, import_now
+    ):
+        path = _downloaded(tmp_path, _portal_zip())
+        ctx = _import_ctx(usage_import=str(path), json_output=True, json=True)
+        document = loads(_shown_import(capsys, ctx))
+        assert document["imported"] == "file.zip"
+        assert document["reused"] is False
+        assert (document["from"], document["until"]) == (
+            "2026-11-01T00:00:00Z",
+            PORTAL_UNTIL,
+        )
+
+    def test_a_fetched_reports_json_document_has_no_import(self, platform, capsys):
+        out, _ = _show(capsys, json_output=True, json=True)
+        assert loads(out)["imported"] is None
+
+    def test_reopened_by_its_exact_window_it_is_reused(
+        self, platform, tmp_path, capsys, import_now
+    ):
+        path = _downloaded(tmp_path, _portal_zip())
+        _shown_import(capsys, _import_ctx(usage_import=str(path)))
+        out = _shown_import(
+            capsys,
+            _import_ctx(usage_from="2026-11-01T00:00:00Z", usage_until=PORTAL_UNTIL),
+        )
+        assert platform.calls == []
+        assert "Reusing report imported from 'file.zip'" in out
+
+    def test_a_namespace_in_the_filter_is_read_from_it(
+        self, platform, tmp_path, capsys, import_now
+    ):
+        path = _downloaded(tmp_path, _portal_zip(["team-render"]))
+        _shown_import(capsys, _import_ctx(usage_import=str(path)))
+        window = {"usage_from": "2026-11-01T00:00:00Z", "usage_until": PORTAL_UNTIL}
+        _shown_import(capsys, _import_ctx(namespace="team-render", **window))
+        assert platform.calls == []
+        _shown_import(capsys, _import_ctx(namespace="team-train", **window))
+        assert len(platform.calls) == 1
+
+    def test_reports_marks_an_import(self, platform, tmp_path, capsys, import_now):
+        path = _downloaded(tmp_path, _portal_zip())
+        _shown_import(capsys, _import_ctx(usage_import=str(path)))
+        ctx = _import_ctx(usage_reports=True)
+        with output_settings.configured(ctx.args):
+            usage.show_reports(ctx)
+        assert "(imported)" in capsys.readouterr().out
+        ctx = _import_ctx(usage_reports=True, json_output=True, json=True)
+        with output_settings.configured(ctx.args):
+            usage.show_reports(ctx)
+        [item] = loads(capsys.readouterr().out)
+        assert item["imported"] == "file.zip"
+
+    def test_reports_json_of_a_fetched_report_has_no_import(self, platform, capsys):
+        _show(capsys)
+        ctx = _ctx(usage_reports=True, json_output=True, json=True)
+        with output_settings.configured(ctx.args):
+            usage.show_reports(ctx)
+        [item] = loads(capsys.readouterr().out)
+        assert item["imported"] is None
+
+
+@pytest.mark.parametrize(
+    "argv, message",
+    [
+        (("--import", "f.zip", "--from", "2026-11-01"), "it takes no --from"),
+        (("--import", "f.zip", "--until", "2026-11-08"), "it takes no --until"),
+        (("--import", "f.zip", "-n", "team"), "it takes no --namespace"),
+        (("--import", "f.zip", "--refresh"), "it takes no --refresh"),
+        (("--reports", "--import", "f.zip"), "it takes no --import"),
+        (("--clear-reports", "--import", "f.zip"), "it takes no --import"),
+    ],
+)
+def test_import_refuses_what_chooses_another_report(argv, message, capsys):
+    with pytest.raises(SystemExit):
+        _parsed_usage(*argv)
+    assert message in capsys.readouterr().err
+
+
+def test_import_takes_the_display_options():
+    parsed = _parsed_usage("--import", "f.zip", "--by", "cr", "--cost", "--json")
+    assert parsed.usage_import == "f.zip"
+
+
+def test_import_with_explorer_imports_first_then_opens_on_its_window(
+    platform, tmp_path, monkeypatch, import_now
+):
+    from yellowdog_cli.commander import usage_explorer_app
+    from yellowdog_cli.utils import check_imports
+
+    monkeypatch.setattr(check_imports, "check_commander_imports", lambda: None)
+    kept_when_opened: list = []
+    calls: list = []
+
+    def opened(settings, start=None):
+        kept_when_opened.extend(usage_report.reports_kept(ctx))
+        calls.append(start)
+
+    monkeypatch.setattr(usage_explorer_app, "run_usage_explorer", opened)
+    path = _downloaded(tmp_path, _portal_zip())
+    ctx = _import_ctx(usage_explorer=True, usage_import=str(path))
+    usage.open_explorer(ctx)
+    [start] = calls
+    assert [item.report.imported for item in kept_when_opened] == ["file.zip"]
+    assert (start.scope.from_text, start.scope.until_text) == (
+        "2026-11-01T00:00:00Z",
+        PORTAL_UNTIL,
+    )
+    assert start.scope.namespace is None
+    assert platform.calls == []
