@@ -1328,6 +1328,10 @@ class UsageExplorer(QDialog):
         self._details_button.setToolTip("List the instance types with no list price")
         self._details_button.clicked.connect(self._toggle_details)
         self._details_button.hide()
+        # Laid out by its widget rect, as Show All is: on macOS a hidden push
+        # button still gives its row the style's layout margin, 12px of
+        # blank band
+        self._details_button.setAttribute(Qt.WidgetAttribute.WA_LayoutUsesWidgetRect)
         # The view's rows, beneath the table: '4 rows', or '500 of 1,234 rows'
         # where the rest are summed, with Show All beside it
         self._row_count = QLabel(self)
@@ -1337,6 +1341,7 @@ class UsageExplorer(QDialog):
         # Shown while the level's rows past the first VIEW_TOP_ROWS are summed
         self._show_all = QPushButton("Show All", self)
         self._show_all.setAutoDefault(False)
+        self._show_all.setAttribute(Qt.WidgetAttribute.WA_LayoutUsesWidgetRect)
         self._show_all.setToolTip(
             "Show every row of this level, not the first"
             f" {VIEW_TOP_ROWS:,} and the rest summed"

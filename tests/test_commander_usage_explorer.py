@@ -3908,3 +3908,15 @@ def test_a_filtered_import_says_what_it_was_downloaded_for():
         lines[0]
         == "Reporting on the 1 namespace the report was downloaded for: yd-demo"
     )
+
+
+def test_the_hidden_buttons_beneath_the_table_take_no_room(explorer):
+    """
+    Show All and Details are laid out by their widget rects: on macOS a
+    hidden push button still gives its row the style's 12px of layout
+    margin, a blank band under the row count and above the report line.
+    Offscreen the style has no such margin, so the attribute is what can
+    be checked here; the band is measured on a real window.
+    """
+    for button in (explorer._show_all, explorer._details_button):
+        assert button.testAttribute(Qt.WidgetAttribute.WA_LayoutUsesWidgetRect)
