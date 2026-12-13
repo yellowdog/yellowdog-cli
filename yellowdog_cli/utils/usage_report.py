@@ -90,7 +90,7 @@ from yellowdog_cli.utils.limits import (
     USAGE_REPORTS_UNUSED_SECONDS,
 )
 from yellowdog_cli.utils.paths import user_cache_directory
-from yellowdog_cli.utils.printing import print_info
+from yellowdog_cli.utils.printing import plural, print_info
 from yellowdog_cli.utils.settings import USAGE_PROGRESS_LINES, USAGE_PROGRESS_PREFIX
 from yellowdog_cli.utils.usage_text import report_time, size_text
 
@@ -790,7 +790,8 @@ def import_report(ctx: RunContext, path: str, now: datetime | None = None) -> Re
                     f"'{name}' is not a usage report: it has no "
                     + ", ".join(f"{prefix} file" for prefix in missing)
                 )
-            summary, namespaces = _summary(archive)
+            summary, namespaces = _summary_of(_file_rows(archive, name, SUMMARY))
+            _check_columns(archive, name)
     except zipfile.BadZipFile as error:
         raise UsageReportError(f"'{name}' is not a zip file") from error
     window: list[datetime] = []
@@ -800,6 +801,11 @@ def import_report(ctx: RunContext, path: str, now: datetime | None = None) -> Re
         except (KeyError, ValueError) as error:
             raise UsageReportError(f"'{name}' has no readable {key}") from error
     from_time, until_time = window
+    if from_time > until_time:
+        raise UsageReportError(
+            f"'{name}' ends before it starts (From Time {summary['From Time']},"
+            f" Until Time {summary['Until Time']})"
+        )
     if until_time > now:
         raise UsageReportError(f"'{name}' ends after now ({summary['Until Time']})")
     details = entity_utils.get_application_details(ctx.client)
@@ -1302,8 +1308,14 @@ def _summary(archive: zipfile.ZipFile) -> tuple[dict[str, str], list[str] | None
     cells of the row after one holding 'Namespaces' alone (None for a report
     of every namespace).
     """
+    return _summary_of(_rows(archive, SUMMARY))
+
+
+def _summary_of(
+    summary_rows: list[list[str]],
+) -> tuple[dict[str, str], list[str] | None]:
     values: dict[str, str] = {}
-    rows = iter(_rows(archive, SUMMARY))
+    rows = iter(summary_rows)
     for row in rows:
         if [cell.strip() for cell in row] == [SUMMARY_NAMESPACES]:
             names = next(rows, [])
@@ -1311,6 +1323,72 @@ def _summary(archive: zipfile.ZipFile) -> tuple[dict[str, str], list[str] | None
         if len(row) >= 2:
             values[row[0]] = row[1]
     return values, None
+
+
+# The columns of an imported report's files that the report is read by,
+# each file's checked as it is imported
+_REQUIREMENT_COLUMNS = ("Namespace", "Name", "Tag", CREATED_BY, CR_ID)
+_INSTANCE_COLUMNS = (*SUMMED_COLUMNS, INSTANCE_ID, *STATUS_COLUMNS.values())
+
+
+def _file_rows(archive: zipfile.ZipFile, name: str, prefix: str) -> list[list[str]]:
+    """
+    The rows of the imported zip 'name''s file of that kind, refused unless
+    it is UTF-8 CSV text.
+    """
+    try:
+        return _rows(archive, prefix)
+    except UnicodeDecodeError as error:
+        raise UsageReportError(
+            f"'{name}' is not a usage report: its {prefix} file is not UTF-8 text"
+        ) from error
+    except csv.Error as error:
+        raise UsageReportError(
+            f"'{name}' is not a usage report: its {prefix} file is not CSV ({error})"
+        ) from error
+
+
+def _check_columns(archive: zipfile.ZipFile, name: str) -> None:
+    """
+    Refuse the imported zip 'name' unless its Compute Requirement and
+    Instance files have the columns the report is read by, and every time
+    an Instance spent in a status is a number or blank (none). A file with
+    no rows at all is a report of nothing.
+    """
+    for prefix, columns in (
+        (REQUIREMENTS, _REQUIREMENT_COLUMNS),
+        (INSTANCES, _INSTANCE_COLUMNS),
+    ):
+        rows = _file_rows(archive, name, prefix)
+        if not rows:
+            continue
+        headings = rows[0]
+        missing = [column for column in columns if column not in headings]
+        if missing:
+            raise UsageReportError(
+                f"'{name}' is not a usage report: its {prefix} file has no "
+                + ", ".join(f"'{column}'" for column in missing)
+                + f" {plural('column', len(missing))}"
+            )
+        if prefix != INSTANCES:
+            continue
+        timed = [(headings.index(c), c) for c in STATUS_COLUMNS.values()]
+        for number, row in enumerate(rows[1:], start=2):
+            for index, column in timed:
+                value = row[index].strip() if index < len(row) else ""
+                if value and not _is_number(value):
+                    raise UsageReportError(
+                        f"'{name}' is not a usage report: its {prefix} file has"
+                        f" '{value}' for '{column}' in row {number}"
+                    )
+
+
+def _is_number(text: str) -> bool:
+    try:
+        float(text)
+    except ValueError:
+        return False
+    return True
 
 
 def _rows(archive: zipfile.ZipFile, prefix: str) -> list[list[str]]:

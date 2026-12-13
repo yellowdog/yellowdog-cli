@@ -4073,24 +4073,32 @@ def _portal_zip(
     account: str = "000000",
     until: str = PORTAL_UNTIL,
     leave_out: str | None = None,
+    from_time: str = "2026-11-01T00:00:00Z",
+    requirements: list[str] = REQUIREMENTS,
+    instances: list[str] = INSTANCES,
+    encoding: str = "utf-8",
+    created_by: str = APP_RENDER,
 ) -> bytes:
     """
     A report zip as the portal downloads it: the API's files, the summary's
-    rows ended by CRLF, with who downloaded it and any namespace filter.
+    rows ended by CRLF, with who downloaded it and any namespace filter,
+    the summary written in 'encoding'.
     """
     summary = [
         f"Account ID,{account}",
-        "From Time,2026-11-01T00:00:00Z",
+        f"From Time,{from_time}",
         f"Until Time,{until}",
-        f"Created By ID,{APP_RENDER}",
+        f"Created By ID,{created_by}",
     ]
     if namespaces is not None:
         summary += ["Namespaces", ",".join(namespaces)]
     files = {
-        "summary_000000_20261213_0947.csv": "\r\n".join(summary) + "\r\n",
-        "compute-requirements_000000_20261213_0947.csv": "\r\n".join(REQUIREMENTS)
+        "summary_000000_20261213_0947.csv": ("\r\n".join(summary) + "\r\n").encode(
+            encoding
+        ),
+        "compute-requirements_000000_20261213_0947.csv": "\r\n".join(requirements)
         + "\r\n",
-        "instances_000000_20261213_0947.csv": "\r\n".join(INSTANCES) + "\r\n",
+        "instances_000000_20261213_0947.csv": "\r\n".join(instances) + "\r\n",
     }
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
@@ -4197,6 +4205,31 @@ class TestImport:
             ("bad until", "'file.zip' has no readable Until Time"),
             ("until after now", "'file.zip' ends after now"),
             (
+                "backwards window",
+                "'file.zip' ends before it starts (From Time 2026-11-20T00:00:00Z,"
+                f" Until Time {PORTAL_UNTIL})",
+            ),
+            (
+                "not UTF-8",
+                "'file.zip' is not a usage report: its summary file is not UTF-8 text",
+            ),
+            (
+                "instances headings",
+                "'file.zip' is not a usage report: its instances file has no"
+                " 'Compute Requirement ID', 'Provider',",
+            ),
+            (
+                "requirements headings",
+                "'file.zip' is not a usage report: its compute-requirements file"
+                " has no 'Namespace', 'Tag', 'Created by ID', 'Compute Requirement ID'"
+                " columns",
+            ),
+            (
+                "unreadable seconds",
+                "'file.zip' is not a usage report: its instances file has 'zz'"
+                " for 'Running (s)' in row 3",
+            ),
+            (
                 "another account",
                 "'file.zip' is a usage report of account 999999, not of this"
                 " Application's account, 000000",
@@ -4210,6 +4243,18 @@ class TestImport:
             "no instances file": _portal_zip(leave_out="instances_"),
             "bad until": _portal_zip(until="soon"),
             "until after now": _portal_zip(until="2027-01-01T00:00:00Z"),
+            "backwards window": _portal_zip(from_time="2026-11-20T00:00:00Z"),
+            "not UTF-8": _portal_zip(created_by="Zo\u00e9", encoding="latin-1"),
+            "instances headings": _portal_zip(instances=["Host Name,Spot", "h,false"]),
+            "requirements headings": _portal_zip(requirements=["Name", "render-1"]),
+            "unreadable seconds": _portal_zip(
+                instances=[
+                    *INSTANCES[:2],
+                    _instance(CR_TRAIN, "t3a.small", running=1).replace(
+                        ",0,1,0,0,0,0,", ",0,zz,0,0,0,0,"
+                    ),
+                ]
+            ),
             "another account": _portal_zip(account="999999"),
         }
         path = (
@@ -4222,6 +4267,13 @@ class TestImport:
         assert message in str(raised.value)
         assert usage_report.reports_kept(ctx) == []
         assert platform.calls == []
+
+    def test_a_blank_time_in_a_status_is_no_time(self, platform, tmp_path):
+        blank = _instance(CR_TRAIN, "t3a.small", running=1).replace(
+            ",0,1,0,0,0,0,", ",,1,,,,,"
+        )
+        path = _downloaded(tmp_path, _portal_zip(instances=[INSTANCES_HEADER, blank]))
+        assert _import(_import_ctx(), path).imported == "file.zip"
 
 
 def _shown_import(capsys, ctx: RunContext) -> str:
