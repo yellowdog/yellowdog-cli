@@ -1,16 +1,24 @@
 # The whole unit suite on Windows, with every extra installed, as 'make tox'
-# runs it elsewhere: on every push to next-version, and by hand with the
-# Actions tab's "Run workflow", which GitHub offers only once the workflow is
-# on the default branch, 'main'. Advisory: no branch requires it.
+# runs it elsewhere: on every push to next-version, on every pull request into
+# next-version or main, and by hand with the Actions tab's "Run workflow",
+# which GitHub offers only once the workflow is on the default branch, 'main'. Advisory: no branch requires it.
 name: Windows tests
 
 on:
   push:
     branches: [next-version]
+  pull_request:
+    branches: [next-version, main]
   workflow_dispatch:
 
 permissions:
   contents: read
+
+# A pull request's newer push cancels its run still going; a push to
+# next-version is always run to the end
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   tests:
