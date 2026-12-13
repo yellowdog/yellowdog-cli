@@ -1466,6 +1466,15 @@ def test_a_report_kept_without_its_size_is_shown_without_it(platform, capsys):
 class TestPruning:
     NOW = 1_800_000_000.0
     DAY = 24 * 60 * 60
+    # The limits, which the tests below follow, and the first pins to the
+    # values docs/commands.md states
+    UNUSED_DAYS = usage_report.USAGE_REPORTS_UNUSED_DAYS
+    KEPT = usage_report.USAGE_REPORTS_KEPT
+
+    def test_the_limits_are_those_documented(self):
+        assert usage_report.USAGE_REPORTS_UNUSED_DAYS == 60
+        assert usage_report.USAGE_REPORTS_KEPT == 20
+        assert usage_report.USAGE_REPORTS_MAX_BYTES == 500 * 1000 * 1000
 
     def _report_dir(
         self,
@@ -1498,8 +1507,11 @@ class TestPruning:
         usage_report.prune(tmp_path, keep=just, now=self.NOW)
         assert sorted(path.name for path in tmp_path.iterdir()) == ["just", "whole"]
 
-    def test_remnants_take_no_place_among_the_twenty(self, tmp_path):
-        kept = [self._report_dir(tmp_path, f"r{n:02}", 1 + n / 10) for n in range(19)]
+    def test_remnants_take_no_place_among_those_kept(self, tmp_path):
+        kept = [
+            self._report_dir(tmp_path, f"r{n:02}", 1 + n / 10)
+            for n in range(self.KEPT - 1)
+        ]
         # Emptied last night: the directory's time is newer than any report's
         for n in range(3):
             self._report_dir(tmp_path, f"gone{n}", 0, files=("summed-v2.csv",))
@@ -1521,21 +1533,24 @@ class TestPruning:
         assert _report(_ctx()).from_cache
         assert not remnant.exists() and report.directory.exists()
 
-    def test_reports_unused_for_thirty_days_are_removed(self, tmp_path):
-        old = self._report_dir(tmp_path, "old", 31)
-        recent = self._report_dir(tmp_path, "recent", 29)
-        just = self._report_dir(tmp_path, "just", 40)  # the one just fetched
+    def test_reports_unused_for_the_days_allowed_are_removed(self, tmp_path):
+        old = self._report_dir(tmp_path, "old", self.UNUSED_DAYS + 1)
+        recent = self._report_dir(tmp_path, "recent", self.UNUSED_DAYS - 1)
+        # The one just fetched
+        just = self._report_dir(tmp_path, "just", self.UNUSED_DAYS + 10)
         usage_report.prune(tmp_path, keep=just, now=self.NOW)
         assert not old.exists()
         assert recent.exists() and just.exists()
 
-    def test_beyond_twenty_the_least_recently_used_are_removed(self, tmp_path):
-        kept = [self._report_dir(tmp_path, f"r{n:02}", n / 10) for n in range(25)]
+    def test_beyond_those_kept_the_least_recently_used_are_removed(self, tmp_path):
+        kept = [
+            self._report_dir(tmp_path, f"r{n:02}", n / 10) for n in range(self.KEPT + 5)
+        ]
         just = self._report_dir(tmp_path, "just", 1)
         usage_report.prune(tmp_path, keep=just, now=self.NOW)
         remaining = sorted(path.name for path in tmp_path.iterdir())
-        # The 19 most recently used, and the one just fetched
-        assert remaining == sorted([p.name for p in kept[:19]] + ["just"])
+        # The most recently used, and the one just fetched
+        assert remaining == sorted([p.name for p in kept[: self.KEPT - 1]] + ["just"])
 
     def test_over_the_size_allowed_the_least_recently_used_are_removed(
         self, tmp_path, monkeypatch
@@ -1552,7 +1567,7 @@ class TestPruning:
         assert remaining == ["just", "r0"]
 
     def test_a_partial_directory_is_removed_only_once_old(self, tmp_path):
-        stale = self._report_dir(tmp_path, "abc.part-123", 31)
+        stale = self._report_dir(tmp_path, "abc.part-123", self.UNUSED_DAYS + 1)
         live = self._report_dir(tmp_path, "def.part-456", 0)
         just = self._report_dir(tmp_path, "just", 0)
         usage_report.prune(tmp_path, keep=just, now=self.NOW)
@@ -1561,7 +1576,7 @@ class TestPruning:
     def test_a_removal_that_fails_is_logged_and_left(
         self, tmp_path, monkeypatch, caplog
     ):
-        old = self._report_dir(tmp_path, "old", 31)
+        old = self._report_dir(tmp_path, "old", self.UNUSED_DAYS + 1)
         just = self._report_dir(tmp_path, "just", 0)
 
         def refuse(path, *args, **kwargs):
@@ -1576,16 +1591,16 @@ class TestPruning:
 
     def test_a_report_read_again_is_kept_as_recently_used(self, platform, tmp_path):
         report = _report(_ctx())
-        month_ago = time.time() - 31 * self.DAY
-        os.utime(report.directory, (month_ago, month_ago))
+        long_ago = time.time() - (self.UNUSED_DAYS + 1) * self.DAY
+        os.utime(report.directory, (long_ago, long_ago))
         assert _report(_ctx()).from_cache  # read, so touched
         _report(_ctx(namespace="team-render"))  # a fetch, which prunes
         assert report.directory.exists()
 
     def test_a_fetch_prunes_the_kept_reports(self, platform, tmp_path):
         first = _report(_ctx())
-        month_ago = time.time() - 31 * self.DAY
-        os.utime(first.directory, (month_ago, month_ago))
+        long_ago = time.time() - (self.UNUSED_DAYS + 1) * self.DAY
+        os.utime(first.directory, (long_ago, long_ago))
         _report(_ctx(namespace="team-render"), refresh=True)
         assert not first.directory.exists()
 
