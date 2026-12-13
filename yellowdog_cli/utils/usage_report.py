@@ -90,7 +90,7 @@ from yellowdog_cli.utils.limits import (
     USAGE_REPORTS_UNUSED_SECONDS,
 )
 from yellowdog_cli.utils.paths import user_cache_directory
-from yellowdog_cli.utils.printing import print_info
+from yellowdog_cli.utils.printing import plural, print_info
 from yellowdog_cli.utils.settings import USAGE_PROGRESS_LINES, USAGE_PROGRESS_PREFIX
 from yellowdog_cli.utils.usage_text import report_time, size_text
 
@@ -112,6 +112,9 @@ SUMMARY = "summary"
 REQUIREMENTS = "compute-requirements"
 INSTANCES = "instances"
 _REPORT_FILES = (SUMMARY, REQUIREMENTS, INSTANCES)
+# The summary's row heading a report's namespace filter, as the portal
+# writes it: the names follow in the next row
+SUMMARY_NAMESPACES = "Namespaces"
 
 # Instances alike in these columns, every one a grouping, a filter or a
 # price reads but the Instance's ID, and in the statuses they spent time in
@@ -256,6 +259,9 @@ class Report:
     # The account's name, looked up as it was fetched (None if it could not
     # be, or for a report kept without it)
     account_name: str | None = None
+    # The file name of a report imported (import_report()) rather than
+    # fetched (None)
+    imported: str | None = None
     # What the run has read of it (_contents()), kept so that it is read
     # once; never copied by dataclasses.replace()
     _read: _Contents | None = field(default=None, init=False, repr=False, compare=False)
@@ -751,6 +757,98 @@ class Fetched:
     namespace: str | None = None
     # The account's name (account_name())
     account_name: str | None = None
+    # The file name of a report imported rather than fetched
+    imported: str | None = None
+
+
+def import_report(ctx: RunContext, path: str, now: datetime | None = None) -> Report:
+    """
+    yd usage --import: a report zip downloaded from the portal, kept as a
+    report of every namespace of the configuration's account and
+    Application, as one fetched would be (replacing one kept for the same
+    window), with the namespaces its download was narrowed to and its file
+    name. Refused, with nothing kept, unless it holds the report's three
+    files and a window that has ended, and is of the Application's account.
+    """
+    from yellowdog_cli.utils import entity_utils
+
+    now = now or datetime.now(timezone.utc)
+    file = Path(path).expanduser()
+    name = file.name
+    try:
+        content = file.read_bytes()
+    except OSError as error:
+        raise UsageReportError(
+            f"Cannot read '{path}': {error.strerror or error}"
+        ) from error
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as archive:
+            names = archive.namelist()
+            missing = [p for p in _REPORT_FILES if _member(names, p) is None]
+            if missing:
+                raise UsageReportError(
+                    f"'{name}' is not a usage report: it has no "
+                    + ", ".join(f"{prefix} file" for prefix in missing)
+                )
+            summary, namespaces = _summary_of(_file_rows(archive, name, SUMMARY))
+            _check_columns(archive, name)
+    except zipfile.BadZipFile as error:
+        raise UsageReportError(f"'{name}' is not a zip file") from error
+    window: list[datetime] = []
+    for key in ("From Time", "Until Time"):
+        try:
+            window.append(_instant(summary[key]))
+        except (KeyError, ValueError) as error:
+            raise UsageReportError(f"'{name}' has no readable {key}") from error
+    from_time, until_time = window
+    if from_time > until_time:
+        raise UsageReportError(
+            f"'{name}' ends before it starts (From Time {summary['From Time']},"
+            f" Until Time {summary['Until Time']})"
+        )
+    if until_time > now:
+        raise UsageReportError(f"'{name}' ends after now ({summary['Until Time']})")
+    details = entity_utils.get_application_details(ctx.client)
+    account = summary.get("Account ID")
+    if account != details.accountId:
+        raise UsageReportError(
+            f"'{name}' is a usage report of account {account}, not of this"
+            f" Application's account, {details.accountId}"
+        )
+    root = reports_directory()
+    if root is None:
+        import tempfile
+
+        root = Path(tempfile.mkdtemp(prefix=f"{USAGE_CACHE_DIRECTORY_NAME}-"))
+    scope = report_scope(ctx, None)
+    directory = root / report_key(scope, from_time, until_time)
+    _keep(
+        root,
+        directory,
+        Fetched(
+            content,
+            namespaces,
+            scope=scope,
+            account=report_account(ctx),
+            namespace=None,
+            account_name=_non_empty_text(details.accountName),
+            imported=name,
+        ),
+    )
+    prune(root, keep=directory)
+    report = _read_kept(directory)
+    if report is None:
+        raise UsageReportError(
+            f"The usage report kept in '{directory}' could not be read"
+        )
+    report.from_cache = False
+    _LOG.debug(
+        "Imported %s, a usage report from %s to %s",
+        name,
+        report.from_time,
+        report.until_time,
+    )
+    return report
 
 
 def _fetch(
@@ -1116,6 +1214,7 @@ def _keep(root: Path, directory: Path, fetched: Fetched) -> None:
                     "scope": fetched.scope,
                     "account": fetched.account,
                     "namespace": fetched.namespace,
+                    "imported": fetched.imported,
                 }
             ),
             encoding="utf-8",
@@ -1135,7 +1234,7 @@ def _read_kept(directory: Path) -> Report | None:
         with zipfile.ZipFile(directory / REPORT_ZIP) as archive:
             if any(_member(archive.namelist(), p) is None for p in _REPORT_FILES):
                 return None
-            summary = dict(row[:2] for row in _rows(archive, SUMMARY) if len(row) >= 2)
+            summary = _summary(archive)[0]
     except (OSError, ValueError, zipfile.BadZipFile):
         return None
     return Report(
@@ -1148,6 +1247,7 @@ def _read_kept(directory: Path) -> Report | None:
         namespaces=_names(fetched.get("namespaces")),
         refused=_names(fetched.get("refused")) or [],
         account_name=_non_empty_text(fetched.get("accountName")),
+        imported=_non_empty_text(fetched.get("imported")),
     )
 
 
@@ -1199,6 +1299,96 @@ def _text(archive: zipfile.ZipFile, prefix: str) -> io.TextIOWrapper:
     if name is None:
         raise UsageReportError(f"The usage report has no {prefix} file")
     return io.TextIOWrapper(archive.open(name), encoding="utf-8", newline="")
+
+
+def _summary(archive: zipfile.ZipFile) -> tuple[dict[str, str], list[str] | None]:
+    """
+    The summary's values, from its rows of a key and a value; and the
+    namespaces a report downloaded from the portal was narrowed to, the
+    cells of the row after one holding 'Namespaces' alone (None for a report
+    of every namespace).
+    """
+    return _summary_of(_rows(archive, SUMMARY))
+
+
+def _summary_of(
+    summary_rows: list[list[str]],
+) -> tuple[dict[str, str], list[str] | None]:
+    values: dict[str, str] = {}
+    rows = iter(summary_rows)
+    for row in rows:
+        if [cell.strip() for cell in row] == [SUMMARY_NAMESPACES]:
+            names = next(rows, [])
+            return values, [name.strip() for name in names if name.strip()]
+        if len(row) >= 2:
+            values[row[0]] = row[1]
+    return values, None
+
+
+# The columns of an imported report's files that the report is read by,
+# each file's checked as it is imported
+_REQUIREMENT_COLUMNS = ("Namespace", "Name", "Tag", CREATED_BY, CR_ID)
+_INSTANCE_COLUMNS = (*SUMMED_COLUMNS, INSTANCE_ID, *STATUS_COLUMNS.values())
+
+
+def _file_rows(archive: zipfile.ZipFile, name: str, prefix: str) -> list[list[str]]:
+    """
+    The rows of the imported zip 'name''s file of that kind, refused unless
+    it is UTF-8 CSV text.
+    """
+    try:
+        return _rows(archive, prefix)
+    except UnicodeDecodeError as error:
+        raise UsageReportError(
+            f"'{name}' is not a usage report: its {prefix} file is not UTF-8 text"
+        ) from error
+    except csv.Error as error:
+        raise UsageReportError(
+            f"'{name}' is not a usage report: its {prefix} file is not CSV ({error})"
+        ) from error
+
+
+def _check_columns(archive: zipfile.ZipFile, name: str) -> None:
+    """
+    Refuse the imported zip 'name' unless its Compute Requirement and
+    Instance files have the columns the report is read by, and every time
+    an Instance spent in a status is a number or blank (none). A file with
+    no rows at all is a report of nothing.
+    """
+    for prefix, columns in (
+        (REQUIREMENTS, _REQUIREMENT_COLUMNS),
+        (INSTANCES, _INSTANCE_COLUMNS),
+    ):
+        rows = _file_rows(archive, name, prefix)
+        if not rows:
+            continue
+        headings = rows[0]
+        missing = [column for column in columns if column not in headings]
+        if missing:
+            raise UsageReportError(
+                f"'{name}' is not a usage report: its {prefix} file has no "
+                + ", ".join(f"'{column}'" for column in missing)
+                + f" {plural('column', len(missing))}"
+            )
+        if prefix != INSTANCES:
+            continue
+        timed = [(headings.index(c), c) for c in STATUS_COLUMNS.values()]
+        for number, row in enumerate(rows[1:], start=2):
+            for index, column in timed:
+                value = row[index].strip() if index < len(row) else ""
+                if value and not _is_number(value):
+                    raise UsageReportError(
+                        f"'{name}' is not a usage report: its {prefix} file has"
+                        f" '{value}' for '{column}' in row {number}"
+                    )
+
+
+def _is_number(text: str) -> bool:
+    try:
+        float(text)
+    except ValueError:
+        return False
+    return True
 
 
 def _rows(archive: zipfile.ZipFile, prefix: str) -> list[list[str]]:

@@ -526,6 +526,13 @@ KEPT_TOOLTIP = (
     " see it again, without fetching it"
 )
 NO_KEPT_TOOLTIP = "No reports are kept for this configuration yet"
+IMPORT_BUTTON = "Import Report\u2026"
+IMPORT_TOOLTIP = (
+    "Import a usage report zip downloaded from the YellowDog portal"
+    " (yd usage --import), and show it"
+)
+IMPORT_CAPTION = "Import Usage Report"
+IMPORT_FILTER = "Zip files (*.zip)"
 # Kept Reports' tooltip, and the note beneath an empty table, when the kept
 # reports could not be listed (a configuration yd usage refuses, say): never
 # taken for none kept
@@ -1083,6 +1090,11 @@ class UsageExplorer(QDialog):
         # Kept Reports
         self._reports_runner = UsageRunner(self, working_dir, base_args)
         self._reports_runner.finished.connect(self._on_reports)
+        # Import Report (yd usage --import), and the directory its dialog
+        # opens in: the last import's, else the one commands run in
+        self._import_runner = UsageRunner(self, working_dir, base_args)
+        self._import_runner.finished.connect(self._on_imported)
+        self._import_directory: str | None = None
         # Save CSV (yd usage --csv): the view shown as `yd usage --csv` prints it,
         # to the file the user named (_csv_target)
         self._csv_runner = UsageRunner(
@@ -1116,6 +1128,10 @@ class UsageExplorer(QDialog):
         self._kept.setMenu(QMenu(self._kept))
         self._kept.setEnabled(False)
         self._kept.setToolTip(NO_KEPT_TOOLTIP)
+        self._import = QPushButton(IMPORT_BUTTON, self)
+        self._import.setAutoDefault(False)
+        self._import.setToolTip(IMPORT_TOOLTIP)
+        self._import.clicked.connect(self._choose_import)
         for field in (self._from, self._until):
             field.textEdited.connect(self._typed_window)
             field.editingFinished.connect(self._await_fetch)
@@ -1445,6 +1461,8 @@ class UsageExplorer(QDialog):
         window_row.addWidget(self._from, 1)
         window_row.addWidget(QLabel("Until", self))
         window_row.addWidget(self._until, 1)
+        # Import Report before Kept Reports, which Refresh Report lines up under
+        window_row.addWidget(self._import)
         window_row.addWidget(self._kept)
         scope_row = QHBoxLayout()
         scope_row.addWidget(QLabel("Namespace:", self))
@@ -1707,6 +1725,7 @@ class UsageExplorer(QDialog):
         self._namespace_runner.stop_all()
         self._reports_runner.stop_all()
         self._csv_runner.stop_all()
+        self._import_runner.stop_all()
         self._tick.stop()
         self.close()
 
@@ -1818,13 +1837,62 @@ class UsageExplorer(QDialog):
                     f"{KEPT_SEPARATOR}{namespace or ALL_NAMESPACES}"
                 ),
             )
+            imported = item.get("imported")
             action.setToolTip(
-                f"Fetched {_shown_time(item.get('fetched', ''))} UTC, last used"
+                (f"Imported from {imported}" if imported else "Fetched")
+                + f" {_shown_time(item.get('fetched', ''))} UTC, last used"
                 f" {_shown_time(item.get('lastUsed', ''))} UTC"
             )
             action.triggered.connect(partial(self._use_kept_report, item))
         self._kept.setEnabled(bool(reports))
         self._kept.setToolTip(failure or (KEPT_TOOLTIP if reports else NO_KEPT_TOOLTIP))
+
+    def _choose_import(self) -> None:
+        """
+        Import Report: a zip chosen, imported by yd usage --import (the
+        cheapest view of it, '--by none', its document giving the window),
+        and then shown as a kept report is (_on_imported()).
+        """
+        try:
+            self._base_args()
+        except UnusableArguments as error:
+            self._say([str(error)], error=True)
+            return
+        path = self._file_dialogs.select_file(
+            caption=IMPORT_CAPTION,
+            directory=self._import_directory or self._working_dir(),
+            file_pattern=IMPORT_FILTER,
+        )
+        if path is None:
+            return
+        self._import_directory = os.path.dirname(path)
+        self._import_runner.run(["--import", path, "--by", "none"])
+
+    def _on_imported(self, result: RunResult) -> None:
+        """
+        An import done: its report shown at the top level for its own window
+        and every namespace, as a kept report chosen is, and Kept Reports
+        listed again; a failure said beneath the table and logged, the view
+        shown left as it is.
+        """
+        if result.exit_code == STOPPED_EXIT_CODE:
+            return
+        document = result.document
+        if result.exit_code != 0 or not isinstance(document, dict):
+            lines = error_lines(result.error) or [result.error.strip()]
+            self.logged.emit(
+                FAILED_LOG.format(
+                    command="yd usage --import",
+                    code=result.exit_code,
+                    message=lines[0],
+                )
+            )
+            self._say(lines, error=True)
+            return
+        self._use_kept_report(
+            {"from": document.get("from"), "until": document.get("until")}
+        )
+        self._list_reports()
 
     def _use_kept_report(self, item: dict) -> None:
         """
@@ -3026,10 +3094,16 @@ class UsageExplorer(QDialog):
         lines: list[str] = []
         covered = document.get("namespaces")
         if document.get("namespace") is None and isinstance(covered, list):
-            # An Application allowed to read usage in some namespaces only
+            # A download from the portal narrowed to some namespaces, or an
+            # Application allowed to read usage in some namespaces only
+            reason = (
+                "the report was downloaded for"
+                if document.get("imported")
+                else "this Application can read usage in"
+            )
             lines.append(
-                f"Reporting on the {_plural(len(covered), 'namespace')} this"
-                f" Application can read usage in: {', '.join(map(str, covered))}"
+                f"Reporting on the {_plural(len(covered), 'namespace')} {reason}:"
+                f" {', '.join(map(str, covered))}"
             )
         if not document["groups"]:
             lines.append(
