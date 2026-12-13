@@ -4058,3 +4058,161 @@ class TestOpenExplorer:
         usage.open_explorer(_ctx(usage_explorer=True, namespace=""))
         [(_, start)] = calls
         assert start.scope.namespace is None
+
+
+# --- yd usage --import -----------------------------------------------------
+
+PORTAL_UNTIL = "2026-11-08T00:00:00.276Z"
+# After the portal's window: an import is never of a window still running
+IMPORT_NOW = datetime(2026, 12, 13, 9, 47, tzinfo=timezone.utc)
+
+
+def _portal_zip(
+    namespaces: list[str] | None = None,
+    account: str = "000000",
+    until: str = PORTAL_UNTIL,
+    leave_out: str | None = None,
+) -> bytes:
+    """
+    A report zip as the portal downloads it: the API's files, the summary's
+    rows ended by CRLF, with who downloaded it and any namespace filter.
+    """
+    summary = [
+        f"Account ID,{account}",
+        "From Time,2026-11-01T00:00:00Z",
+        f"Until Time,{until}",
+        f"Created By ID,{APP_RENDER}",
+    ]
+    if namespaces is not None:
+        summary += ["Namespaces", ",".join(namespaces)]
+    files = {
+        "summary_000000_20261213_0947.csv": "\r\n".join(summary) + "\r\n",
+        "compute-requirements_000000_20261213_0947.csv": "\r\n".join(REQUIREMENTS)
+        + "\r\n",
+        "instances_000000_20261213_0947.csv": "\r\n".join(INSTANCES) + "\r\n",
+    }
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, text in files.items():
+            if leave_out is None or not name.startswith(leave_out):
+                archive.writestr(zipfile.ZipInfo(name, _ZIP_TIME), text)
+    return buffer.getvalue()
+
+
+def _import_ctx(account: str = "000000", **args) -> RunContext:
+    """
+    A context whose Application is in 'account', named 'acme'.
+    """
+    ctx = _ctx(**args)
+    details = SimpleNamespace(accountId=account, accountName="acme")
+    ctx.client.application_client.get_application_details.return_value = details
+    return ctx
+
+
+def _downloaded(tmp_path: Path, content: bytes, name: str = "file.zip") -> Path:
+    path = tmp_path / "downloads" / name
+    path.parent.mkdir(exist_ok=True)
+    path.write_bytes(content)
+    return path
+
+
+def _import(ctx: RunContext, path: Path | str) -> usage_report.Report:
+    return usage_report.import_report(ctx, str(path), now=IMPORT_NOW)
+
+
+class TestImport:
+    def test_an_import_is_kept_as_a_report_of_every_namespace(self, platform, tmp_path):
+        ctx = _import_ctx()
+        report = _import(ctx, _downloaded(tmp_path, _portal_zip()))
+        assert report.imported == "file.zip"
+        assert report.from_cache is False
+        assert report.namespaces is None
+        assert (report.from_time, report.until_time) == (
+            "2026-11-01T00:00:00Z",
+            PORTAL_UNTIL,
+        )
+        assert report.account_name == "acme"
+        assert platform.calls == []
+        [kept] = usage_report.reports_kept(ctx)
+        assert kept.report.imported == "file.zip"
+        assert kept.namespace is None
+
+    def test_a_fetched_report_is_not_imported(self, platform):
+        assert _report(_ctx()).imported is None
+
+    @pytest.mark.parametrize("names", [["yd-demo"], ["yd-demo", "yd-cli-system-tests"]])
+    def test_a_filtered_download_keeps_its_namespaces(self, platform, tmp_path, names):
+        ctx = _import_ctx()
+        report = _import(ctx, _downloaded(tmp_path, _portal_zip(names)))
+        assert report.namespaces == names
+        [kept] = usage_report.reports_kept(ctx)
+        assert kept.report.namespaces == names
+
+    def test_the_namespaces_rows_are_not_read_as_summary_values(self):
+        content = _portal_zip(["yd-demo", "yd-cli-system-tests"])
+        with zipfile.ZipFile(io.BytesIO(content)) as archive:
+            values, namespaces = usage_report._summary(archive)
+        assert values == {
+            "Account ID": "000000",
+            "From Time": "2026-11-01T00:00:00Z",
+            "Until Time": PORTAL_UNTIL,
+            "Created By ID": APP_RENDER,
+        }
+        assert namespaces == ["yd-demo", "yd-cli-system-tests"]
+
+    def test_a_summary_without_a_filter_has_none(self):
+        with zipfile.ZipFile(io.BytesIO(_zip())) as archive:
+            assert usage_report._summary(archive)[1] is None
+
+    def test_importing_the_same_window_again_replaces_it(self, platform, tmp_path):
+        ctx = _import_ctx()
+        _import(ctx, _downloaded(tmp_path, _portal_zip()))
+        _import(ctx, _downloaded(tmp_path, _portal_zip(["yd-demo"]), "file3.zip"))
+        [kept] = usage_report.reports_kept(ctx)
+        assert kept.report.imported == "file3.zip"
+        assert kept.report.namespaces == ["yd-demo"]
+
+    def test_a_path_with_a_tilde_is_expanded(self, platform, tmp_path, monkeypatch):
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("USERPROFILE", str(tmp_path))
+        (tmp_path / "file.zip").write_bytes(_portal_zip())
+        report = _import(_import_ctx(), "~/file.zip")
+        assert report.imported == "file.zip"
+
+    @pytest.mark.parametrize(
+        "case, message",
+        [
+            ("missing file", "Cannot read '"),
+            ("not a zip", "'file.zip' is not a zip file"),
+            (
+                "no instances file",
+                "'file.zip' is not a usage report: it has no instances file",
+            ),
+            ("bad until", "'file.zip' has no readable Until Time"),
+            ("until after now", "'file.zip' ends after now"),
+            (
+                "another account",
+                "'file.zip' is a usage report of account 999999, not of this"
+                " Application's account, 000000",
+            ),
+        ],
+    )
+    def test_a_refused_import_keeps_nothing(self, platform, tmp_path, case, message):
+        ctx = _import_ctx()
+        contents = {
+            "not a zip": b"not a zip",
+            "no instances file": _portal_zip(leave_out="instances_"),
+            "bad until": _portal_zip(until="soon"),
+            "until after now": _portal_zip(until="2027-01-01T00:00:00Z"),
+            "another account": _portal_zip(account="999999"),
+        }
+        path = (
+            tmp_path / "downloads" / "file.zip"
+            if case == "missing file"
+            else _downloaded(tmp_path, contents[case])
+        )
+        with pytest.raises(usage_report.UsageReportError) as raised:
+            _import(ctx, path)
+        assert message in str(raised.value)
+        assert usage_report.reports_kept(ctx) == []
+        assert platform.calls == []
