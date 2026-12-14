@@ -18,7 +18,7 @@ import re
 from collections import Counter
 from collections.abc import Callable, Mapping
 from copy import deepcopy
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from fnmatch import fnmatchcase
 from typing import Any, cast
 
@@ -84,6 +84,7 @@ from yellowdog_cli.utils.entity_utils import (
     get_all_applications,
     get_all_groups,
     get_all_users,
+    get_application_details,
     get_application_group_summaries,
     get_application_keyrings,
     get_user_attribute_definitions,
@@ -115,6 +116,7 @@ from yellowdog_cli.utils.property_names import (
     PROP_IMAGE_ID,
     PROP_IMAGES_ID,
     PROP_KEYRING_NAME,
+    PROP_KEYRINGS,
     PROP_NAME,
     PROP_NAMESPACE,
     PROP_NAMESPACES,
@@ -198,6 +200,10 @@ class Exported:
     specification: dict  # 'resource' first, then the properties
     references: tuple[Reference, ...] = ()
     notes: tuple[str, ...] = ()  # warnings: an unnamed reference, grants, variables
+    # An Application written without its Keyring access because it is not
+    # the one running the export (named here), which could see only the
+    # Keyrings both can access; the export warns of them all at once
+    keyrings_unseen_by: str | None = None
 
 
 @dataclass(frozen=True)
@@ -881,49 +887,59 @@ def find_applications(ctx: RunContext, selection: Selection) -> list[Found]:
     ]
 
 
-def _has_keyring_access(ctx: RunContext, application_id: str) -> bool:
+def _own_keyrings(ctx: RunContext) -> list[str] | None:
     """
-    Whether the Application is an accessor of any Keyring the export can
-    read; Keyrings that cannot be listed for a missing permission give no
-    access to say anything of.
+    The names of the Keyrings the CLI's own Application has access to,
+    sorted; None where Keyrings may not be read.
     """
+    application_id = cast(str, get_application_details(ctx.client).id)
     try:
-        return bool(get_application_keyrings(ctx.client, application_id))
+        return [
+            cast(str, keyring.name)
+            for keyring in get_application_keyrings(ctx.client, application_id)
+        ]
     except Exception as e:
         if classify(e) != ExitCode.PERMISSION:
             raise
-        _LOG.debug(
-            "The Keyrings Application '%s' can use could not be read",
-            application_id,
-            exc_info=True,
-        )
-        return False
+        _LOG.debug("Keyrings could not be read", exc_info=True)
+        return None
 
 
 def export_application(ctx: RunContext, found: Found) -> Exported:
     """
-    An Application: its name, its description and its Groups by name,
-    referring to them. Its Keyring access is not written, since 'yd
-    resource create' refuses a grant to an existing Application without
-    '--regenerate-app-keys': where it has any, a note says so.
+    An Application: its name, its description, its Groups by name and, for
+    the CLI's own Application, the Keyrings it has access to by name,
+    referring to them (an Application's 'keyrings' is made to match, so an
+    export applied again changes nothing). Another Application's are left
+    out, which leaves its access alone: a Keyring is invisible to an
+    Application without access to it, so only those both can access could
+    be seen. Left out too where Keyrings may not be read; a note says why.
     """
     application: Application = ctx.client.account_client.get_application(found.key)
     links = _Links(RN_APPLICATION, found.name, [], [])
     groups = _group_names(links, get_application_group_summaries(ctx.client, found.key))
-    if _has_keyring_access(ctx, found.key):
+    specification = {
+        PROP_NAME: application.name,
+        PROP_DESCRIPTION: application.description,
+        PROP_GROUPS: groups,
+    }
+    own = get_application_details(ctx.client)
+    if own.id != found.key:
+        return replace(
+            links.exported(_specification(RN_APPLICATION, specification)),
+            keyrings_unseen_by=own.name,
+        )
+    keyrings = _own_keyrings(ctx)
+    if keyrings is None:
         links.notes.append(
-            f"Application '{found.name}': its Keyring access is not exported"
+            f"Application '{found.name}': its Keyring access could not be read,"
+            " so is not exported"
         )
-    return links.exported(
-        _specification(
-            RN_APPLICATION,
-            {
-                PROP_NAME: application.name,
-                PROP_DESCRIPTION: application.description,
-                PROP_GROUPS: groups,
-            },
-        )
-    )
+    else:
+        for keyring in keyrings:
+            links.add(keyring, _keyring_reference)
+        specification[PROP_KEYRINGS] = keyrings
+    return links.exported(_specification(RN_APPLICATION, specification))
 
 
 def find_users(ctx: RunContext, selection: Selection) -> list[Found]:

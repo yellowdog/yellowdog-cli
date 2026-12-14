@@ -12,15 +12,17 @@
       * [HTTPS Proxy Support](#https-proxy-support)
       * [Specifying Common Properties using the Command Line or Environment Variables](#specifying-common-properties-using-the-command-line-or-environment-variables)
          * [Details](#details-3)
-      * [Overriding Arbitrary TOML Properties on the Command Line](#overriding-arbitrary-toml-properties-on-the-command-line)
+      * [Secrets from a Secrets Store](#secrets-from-a-secrets-store)
          * [Details](#details-4)
-      * [Support for .env Files](#support-for-env-files)
+      * [Overriding Arbitrary TOML Properties on the Command Line](#overriding-arbitrary-toml-properties-on-the-command-line)
          * [Details](#details-5)
+      * [Support for .env Files](#support-for-env-files)
+         * [Details](#details-6)
       * [Variable Substitutions in Common Properties](#variable-substitutions-in-common-properties)
    * [Which Value Wins](#which-value-wins)
 
 <!-- Created by https://github.com/ekalinin/github-markdown-toc -->
-<!-- Added by: pwt, at: Mon Nov 23 15:12:03 GMT 2026 -->
+<!-- Added by: pwt, at: Tue Dec  8 13:35:21 GMT 2026 -->
 
 <!--te-->
 
@@ -232,6 +234,38 @@ If all the required common properties are set using the command line or environm
 #### Details
 
 **Properties without an option or a variable.** `usePAC` has an option (`--pac`) but no environment variable. `requestTimeout` has an environment variable but no option; `--property common.requestTimeout=<seconds>` sets it on the command line. `certificates`, `importCommon` and `variables` have neither.
+
+### Secrets from a Secrets Store
+
+To keep the Application's secret, or a secret a specification needs, out of your configuration and `.env` files, fetch it from your secrets store as the command runs, into an environment variable the CLI reads. With HashiCorp Vault:
+
+```bash
+# The Application's secret, for this one command
+YD_SECRET=$(vault kv get -field=secret secret/yellowdog/render) yd workrequirement submit
+
+# A secret a specification uses as {{aws_secret_key}}, for this one command
+YD_VAR_aws_secret_key=$(vault kv get -field=secret_key secret/render/aws) yd resource create render-keys.json
+```
+
+Any store with a command-line tool works the same way, for example 1Password's `op read "op://Render/AWS/secret_key"` or `aws secretsmanager get-secret-value --secret-id render/aws --query SecretString --output text`.
+
+In PowerShell, set the variable, run the command, and remove the variable:
+
+```powershell
+$env:YD_SECRET = vault kv get -field=secret secret/yellowdog/render
+yd workrequirement submit
+Remove-Item Env:YD_SECRET
+```
+
+#### Details
+
+**The one-command form is the narrowest.** A variable set before the command is in that command's environment alone; `export YD_SECRET=$(...)` keeps it for the rest of the shell session, and every command run from it.
+
+**Shell history holds the fetch, not the secret.** Command substitution records `vault kv get ...` in the history, never its result. Prefer an environment variable to `--secret` or `-v name=value`, whose value is on the command line, where other users of the machine can see it while the command runs.
+
+**What shows a secret.** `yd variables` redacts the Application's key and secret, however they are set, and any variable of your own whose name looks secret (see [yd variables](commands.md#yd-variables)), and the `--debug` trace never holds a variable's value. A specification is printed after substitution by `--dry-run` and `--jsonnet-dry-run`, so a secret substituted into one is shown there.
+
+**Variable names on Windows.** Windows upper-cases environment variable names, so a `YD_VAR_` variable set there defines an upper-case name: `$env:YD_VAR_AWS_SECRET_KEY` defines `{{AWS_SECRET_KEY}}`.
 
 ### Overriding Arbitrary TOML Properties on the Command Line
 

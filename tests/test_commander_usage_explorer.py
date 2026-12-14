@@ -482,11 +482,21 @@ KEPT = [
 ]
 
 
+# The window of the report 'yd usage --import' imports in the fake CLI
+IMPORTED_FROM = "2026-12-01T00:00:00Z"
+IMPORTED_UNTIL = "2026-12-08T09:31:15.276Z"
+
+
 def is_view(command: str, args: list[str]) -> bool:
     """
     Whether a child is a view's yd usage run, not the kept reports' listing.
     """
-    return command == "yd usage" and "--reports" not in args and "--csv" not in args
+    return (
+        command == "yd usage"
+        and "--reports" not in args
+        and "--csv" not in args
+        and "--import" not in args
+    )
 
 
 # What the fake 'yd usage --csv' prints, a quoted comma and all
@@ -503,6 +513,12 @@ def usage_answer(command: str, args: list[str]):
         return json.dumps(NAMESPACES), "", 0, 0
     if "--reports" in args:
         return json.dumps(KEPT), "", 0, 0
+    if "--import" in args:
+        imported = document([], [group({}, 20, 53.2, 12.0, 279.80, 0.7)], False)
+        imported.update(
+            {"from": IMPORTED_FROM, "until": IMPORTED_UNTIL, "imported": "file.zip"}
+        )
+        return json.dumps(imported), "", 0, 0
     if "--csv" in args:
         return CSV_OUTPUT, "WARNING: a note on stderr\n", 0, 0
     by = value_of(args, "--by") or "namespace"
@@ -558,6 +574,7 @@ def settle(explorer) -> None:
                     explorer._namespace_runner,
                     explorer._reports_runner,
                     explorer._csv_runner,
+                    explorer._import_runner,
                 )
             )
         )
@@ -3795,3 +3812,111 @@ def test_a_failed_start_is_fetched_again_as_given(unfetched, children):
         DRILLED_START.scope, list(DRILLED_START.levels)
     )
     assert unfetched.breadcrumb_text() == f"All{CRUMB_SEPARATOR}team-render"
+
+
+# --- Import Report ----------------------------------------------------------
+
+
+def choose_import(explorer, monkeypatch, path: str | None) -> list[dict]:
+    """
+    Click Import Report… with the dialog answering 'path' (None: dismissed),
+    returning what the dialog was asked.
+    """
+    asked: list[dict] = []
+
+    def select_file(**kwargs):
+        asked.append(kwargs)
+        return path
+
+    monkeypatch.setattr(explorer._file_dialogs, "select_file", select_file)
+    explorer._import.click()
+    settle(explorer)
+    return asked
+
+
+def test_import_report_runs_the_import_and_shows_its_window(
+    explorer, children, monkeypatch, tmp_path
+):
+    from yellowdog_cli.commander.usage_explorer import ALL_NAMESPACES
+    from yellowdog_cli.utils.usage_text import window_time
+
+    path = str(tmp_path / "downloads" / "file.zip")
+    asked = choose_import(explorer, monkeypatch, path)
+    assert asked[0]["file_pattern"] == "Zip files (*.zip)"
+    [args] = [a for c, a in children.started if "--import" in a]
+    assert args == [*BASE_ARGS, "--import", path, "--by", "none"]
+    assert explorer._preset.currentText() == "Custom"
+    assert explorer._from.text() == window_time(IMPORTED_FROM)
+    assert explorer._until.text() == window_time(IMPORTED_UNTIL)
+    assert explorer._namespace.currentText() == ALL_NAMESPACES
+    # The view ran for the report's window, and Kept Reports was listed again
+    assert value_of(usage_args(children), "--from") == window_time(IMPORTED_FROM)
+    started = [a for _, a in children.started]
+    imported_at = next(i for i, a in enumerate(started) if "--import" in a)
+    assert any("--reports" in a for a in started[imported_at + 1 :])
+
+
+def test_the_next_import_opens_where_the_last_was_chosen(
+    explorer, children, monkeypatch, tmp_path
+):
+    downloads = tmp_path / "downloads"
+    choose_import(explorer, monkeypatch, str(downloads / "file.zip"))
+    asked = choose_import(explorer, monkeypatch, None)
+    assert asked[0]["directory"] == str(downloads)
+
+
+def test_a_dismissed_import_runs_nothing(explorer, children, monkeypatch):
+    started = len(children.started)
+    choose_import(explorer, monkeypatch, None)
+    assert len(children.started) == started
+
+
+def test_a_failed_import_is_said_and_logged(explorer, children, monkeypatch, tmp_path):
+    def answer(command, args):
+        if "--import" in args:
+            return "", "ERROR : 'file.zip' is not a zip file\n", 1, 0
+        return usage_answer(command, args)
+
+    children.answer = answer
+    shown = explorer._model.rowCount()
+    choose_import(explorer, monkeypatch, str(tmp_path / "file.zip"))
+    message = "'file.zip' is not a zip file"
+    assert f"yd usage --import failed (exit 1): {message}" in explorer.log_lines
+    assert message in explorer._notes.toPlainText()
+    # The view shown stays
+    assert explorer._model.rowCount() == shown
+
+
+def test_an_imported_kept_report_says_so_in_its_tooltip(explorer):
+    from yellowdog_cli.commander.usage_explorer import RunResult
+
+    kept = [dict(KEPT[1], imported="file.zip")]
+    explorer._on_reports(RunResult(0, kept, 0, "", ["--reports"]))
+    [action] = explorer._kept.menu().actions()
+    assert action.toolTip().startswith("Imported from file.zip 2026-11-25 15:02 UTC")
+
+
+def test_import_report_has_a_tooltip(explorer):
+    assert explorer._import.toolTip()
+
+
+def test_a_filtered_import_says_what_it_was_downloaded_for():
+    body = document(["namespace"], [group({"namespace": "yd-demo"}, 1, 1.0, 0.0, 1.0)])
+    body.update(namespaces=["yd-demo"], imported="file2.zip")
+    lines, _ = UsageExplorer._notes_of(body)
+    assert (
+        lines[0]
+        == "Reporting on the 1 namespace the report was downloaded for: yd-demo"
+    )
+
+
+def test_the_hidden_buttons_beneath_the_table_take_no_room(explorer):
+    """
+    Show All and Details are laid out by their widget rects: on macOS a
+    hidden push button still gives its row the style's 12px of layout
+    margin, a blank band under the row count and above the report line.
+    Offscreen the style has no such margin, so the attribute is what can
+    be checked here; the band is measured on a real window.
+    """
+    for button in (explorer._show_all, explorer._details_button):
+        assert button.testAttribute(Qt.WidgetAttribute.WA_LayoutUsesWidgetRect)

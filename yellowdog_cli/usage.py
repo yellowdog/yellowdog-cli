@@ -51,6 +51,7 @@ from yellowdog_cli.utils.usage_report import (
     creator_names,
     filter_of,
     grouped_usage,
+    import_report,
     kept_space,
     namespace_exists,
     report_namespaces,
@@ -99,8 +100,9 @@ def open_explorer(ctx: RunContext) -> None:
     yd usage --explorer: the Usage Explorer on its own, opened on the view
     the command line describes and fetched at once, its runs given the
     configuration file read here (a file dialog asking where none was) and
-    the '--property' values; nothing fetched here. Returns when the window
-    closes.
+    the '--property' values; nothing fetched here, but a zip '--import'
+    names is imported first, and the explorer opened on its window. Returns
+    when the window closes.
     """
     # Here rather than at the top: Qt and the commander package are the
     # 'commander' extra's, imported by this option alone
@@ -115,11 +117,14 @@ def open_explorer(ctx: RunContext) -> None:
     from yellowdog_cli.commander.usage_views import view_from_args
 
     args = ctx.args
+    # An import kept first, then opened on its own window and every
+    # namespace, where the explorer's first run finds it
+    imported = import_report(ctx, args.usage_import) if args.usage_import else None
     # The window and keys as show_usage() reads them
     start = view_from_args(
-        args.usage_from or "7 days ago",
-        args.usage_until or "now",
-        args.namespace,
+        imported.from_time if imported else args.usage_from or "7 days ago",
+        imported.until_time if imported else args.usage_until or "now",
+        None if imported else args.namespace,
         ("namespace",) if args.usage_by is None else args.usage_by,
         args.usage_where,
         args.usage_sort,
@@ -174,6 +179,7 @@ def show_reports(ctx: RunContext) -> None:
                     "lastUsed": _iso(item.last_used),
                     "bytes": item.report.fetched_bytes,
                     "reportFile": str(item.report.path),
+                    "imported": item.report.imported,
                     "command": reuse_command(item),
                 }
                 for item in kept
@@ -196,7 +202,8 @@ def show_reports(ctx: RunContext) -> None:
                 _shown_text(item.report.from_time),
                 _shown_text(item.report.until_time),
                 item.namespace or "(all)",
-                _shown(item.report.fetched),
+                _shown(item.report.fetched)
+                + (" (imported)" if item.report.imported else ""),
                 _shown(item.last_used),
                 (
                     "-"
@@ -263,15 +270,6 @@ def show_usage(ctx: RunContext) -> None:
         _check_pdf_directory(ctx.args.usage_pdf)
     if ctx.args.usage_csv_file:
         _check_directory(ctx.args.usage_csv_file, "the CSV")
-    from_text = ctx.args.usage_from or "7 days ago"
-    until_text = ctx.args.usage_until or "now"
-    from_time = _parsed("--from", from_text)
-    until_time = _parsed("--until", until_text)
-    if from_time >= until_time:
-        raise ValueError(
-            f"The window's start ({_shown(from_time)}) is not before its end"
-            f" ({_shown(until_time)})"
-        )
     namespace = ctx.args.namespace or None
     # None of them for '--by none': every Instance counted is one group
     by = list(("namespace",) if ctx.args.usage_by is None else ctx.args.usage_by)
@@ -280,32 +278,21 @@ def show_usage(ctx: RunContext) -> None:
     chosen = ctx.args.usage_status or None
     statuses = tuple(s for s in STATUS_COLUMNS if chosen is None or s in chosen)
 
-    report = usage_report(
-        ctx,
-        from_time,
-        until_time,
-        namespace,
-        refresh=bool(ctx.args.usage_refresh),
+    report = (
+        import_report(ctx, ctx.args.usage_import)
+        if ctx.args.usage_import
+        else _window_report(ctx, namespace)
     )
     # Where the report came from, said as soon as it is in hand, before
     # any lookups and price searches that follow
-    age = "from an earlier run" if report.from_cache else "fetched now"
-    when = _shown(report.fetched)
-    if report.fetched_bytes is not None:
-        when += f", {size_text(report.fetched_bytes)}"
-    age += f" ({when})"
-    # A kept report of every namespace, read for the one asked for
-    reused = (
-        "Reusing the report of every namespace"
-        if report.only_namespace
-        else "Reusing report"
-    )
-    print_info(
-        f"{reused if report.from_cache else 'Report'} {age},"
-        f" in '{shown_path(report.path)}'"
-        + ("; '--refresh' fetches it again" if report.from_cache else "")
-    )
-    if namespace is None and report.namespaces is not None:
+    print_info(_source_text(report))
+    if namespace is None and report.namespaces is not None and report.imported:
+        # The namespaces the portal's download was narrowed to
+        print_info(
+            f"Reporting on the {counted(len(report.namespaces), 'namespace')}"
+            f" the report was downloaded for: {', '.join(report.namespaces)}"
+        )
+    elif namespace is None and report.namespaces is not None:
         # The Application may read usage only in these (usage_report._fetch())
         print_info(
             f"Reporting on the {counted(len(report.namespaces), 'namespace')}"
@@ -363,6 +350,7 @@ def show_usage(ctx: RunContext) -> None:
         "fetched": report.fetched.isoformat().replace("+00:00", "Z"),
         "reused": report.from_cache,
         "reportFile": str(report.path),
+        "imported": report.imported,
         "groups": [_group_json(group, costing, whole, statuses) for group in shown],
         "total": _total_json(whole, len(groups), costing, statuses),
         **(
@@ -460,6 +448,55 @@ def show_usage(ctx: RunContext) -> None:
     # alone
     if by:
         print_info(_rows_text(len(shown), len(groups)))
+
+
+def _window_report(ctx: RunContext, namespace: str | None) -> Report:
+    """
+    The report for the window '--from' and '--until' give, kept or fetched.
+    """
+    from_time = _parsed("--from", ctx.args.usage_from or "7 days ago")
+    until_time = _parsed("--until", ctx.args.usage_until or "now")
+    if from_time >= until_time:
+        raise ValueError(
+            f"The window's start ({_shown(from_time)}) is not before its end"
+            f" ({_shown(until_time)})"
+        )
+    return usage_report(
+        ctx,
+        from_time,
+        until_time,
+        namespace,
+        refresh=bool(ctx.args.usage_refresh),
+    )
+
+
+def _source_text(report: Report) -> str:
+    """
+    Where the report came from: fetched now, kept from an earlier run, or
+    imported (now, or by an earlier run), with when and its size, and where
+    it is kept.
+    """
+    when = _shown(report.fetched)
+    if report.fetched_bytes is not None:
+        when += f", {size_text(report.fetched_bytes)}"
+    where = f" ({when}), in '{shown_path(report.path)}'"
+    if report.imported:
+        imported = f"imported from '{report.imported}'"
+        if not report.from_cache:
+            return f"Report {imported}{where}"
+        # A kept import of every namespace, read for the one asked for, too;
+        # one narrowed to some namespaces may answer a window asked for
+        # every namespace, which '--refresh' fetches whole
+        return f"Reusing report {imported}{where}; '--refresh' fetches it again"
+    if not report.from_cache:
+        return f"Report fetched now{where}"
+    # A kept report of every namespace, read for the one asked for
+    reused = (
+        "Reusing the report of every namespace"
+        if report.only_namespace
+        else "Reusing report"
+    )
+    return f"{reused} from an earlier run{where}; '--refresh' fetches it again"
 
 
 def table_cells(

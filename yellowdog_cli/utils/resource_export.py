@@ -268,6 +268,9 @@ def _read(
 
     # Each resource is exported once, however many refer to it
     queued = {(export_type, item.name) for export_type, item, _ in pending}
+    # How many Applications each exporting Application could not see the
+    # Keyrings of, warned of once
+    unseen: dict[str, int] = {}
     while pending:
         export_type, item, reason = pending.pop(0)
         exporter = EXPORTERS[export_type]
@@ -284,6 +287,10 @@ def _read(
         )
         for note in exported.notes:
             warn(note)
+        if exported.keyrings_unseen_by is not None:
+            unseen[exported.keyrings_unseen_by] = (
+                unseen.get(exported.keyrings_unseen_by, 0) + 1
+            )
         if not options.with_dependencies:
             continue
         for reference in exported.references:
@@ -296,6 +303,12 @@ def _read(
                     (reference.export_type, dependency, f"a dependency of {item.name}")
                 )
 
+    for own, count in unseen.items():
+        warn(
+            f"Keyring access is not exported for {counted(count, 'Application')}"
+            f" other than '{own}': a Keyring is invisible to an Application"
+            " without access to it, so only those both can access could be seen"
+        )
     ordered = sorted(
         export.exported.values(),
         key=lambda pair: (

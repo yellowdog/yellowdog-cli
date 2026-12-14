@@ -1453,7 +1453,7 @@ How each type is written:
 
 - **Groups** are written with their roles, each role and the namespaces of its scope by name.
 - **Applications and Users** are written with their Groups by name, a User by its `username` (Internal Users) or `name` (External Users).
-- **An Application's Keyring access** is not written, so the specification leaves its access as it is. A warning names each Application that has any.
+- **An Application's Keyring access** is written as its `keyrings`, which `--with-dependencies` follows, for the Application running the export alone. Another Application's is left out, since only the Keyrings both can access could be seen, and one warning counts those left out.
 - **Attribute Definitions.** Only the account's own Attribute Definitions, named `user.…`, are exported, the Platform's own being read-only.
 - **`--name`** matches a Namespace Policy's namespace, by which it is named, an Allowance's description, a Credential's Keyring's name and a User's `name`.
 - **Credentials' secrets.** Each Credential's required fields other than its name and description are written as variables, since the Platform does not return them: `{{<keyring>_<credential>_<field>}}`. They are numbered where two Credentials' would share a name, which a warning lists, and are supplied with `-v` or `YD_VAR_*` to `yd resource create`.
@@ -2186,7 +2186,7 @@ Key options:
 - `--hide-user-data` — show each `userData` value (in Compute Source Templates, Compute Requirement Templates, Compute Requirements and Compute Sources) as a summary of its size rather than the script in full, as for `yd list`, `--output-file` included
 - `--substitute-ids`/`-U`, `--strip-ids`, `--output-file <file>` — as for `yd list`, a `.jsonnet` file included; see [Taking Resources One at a Time with `yd list` or `yd show`](resources.md#taking-resources-one-at-a-time-with-yd-list-or-yd-show). `--substitute-ids` is refused unless at least one of the IDs is a Compute Source Template's, a Compute Requirement Template's or an Allowance's
 
-A User is always shown with `groups`, the names of the Groups it belongs to, as an Application is and as `yd list users --details` shows them.
+A User is always shown with `groups`, the names of the Groups it belongs to, as an Application is and as `yd list users --details` shows them. An Application is also shown with `keyrings`, the names of the Keyrings it has access to, as its specification takes them; they are left out, with a warning, where Keyrings may not be read, and finding them reads every Keyring. For an Application other than the one running the command, only the Keyrings both can access are shown, since a Keyring is invisible to an Application without access to it, and a warning says so.
 
 `--show-source-report` and `--show-exhaustion` also apply to a Provisioned Worker Pool's ID, reporting on its Compute Requirement after the pool; a Configured Worker Pool, which has no Compute Requirement, is shown with a warning and no reports. Each is refused unless at least one of the IDs is a Compute Requirement's or a Worker Pool's.
 
@@ -2363,6 +2363,7 @@ Key options:
 - `--refresh`/`-R` — fetch the report again (see below), and with `--cost` the list prices
 - `--reports` — list the reports kept from earlier runs for this account and Application, rather than show one (see below); it takes no other report option
 - `--clear-reports` — remove every report kept from earlier runs, of every account, rather than show one; it takes no other report option
+- `--import <zip-file>` — show a usage report zip downloaded from the YellowDog portal, keeping it with the reports fetched (see **Importing a report** below); it takes no `--from`, `--until`, `--namespace` or `--refresh`
 - `--cost` — add each group's estimated cost at the cloud providers' list prices (see **Cost** below)
 - `--columns <column>[,...]` — the figure columns the table and `--csv` show, shown in this order whatever the order given: `instances`, `running`, `stopped`, `pending`, `stopping`, `terminating`, `unknown`, `total`, `cost` (with `--cost`), `share`. Without it, the Instances (none totalled by `instance-id`, each row being one), running and stopped time (or the statuses `--status` gives), the total, the cost and the share. A status `--status` does not count, or counts alone, is a usage error (exit code 2)
 - `--status <status>[,...]` — count only the time in these statuses, one or several separated by commas: `pending`, `running`, `stopping`, `stopped`, `terminating`, `unknown`; every status if not given (see **Statuses** below)
@@ -2430,6 +2431,9 @@ yd usage --from 2026-10-01 --until 2026-11-01 --cost --pdf usage-october.pdf
 
 # The same view in the Usage Explorer, to drill into
 yd usage --from 2026-10-01 --until 2026-11-01 --cost --explorer
+
+# A report downloaded from the YellowDog portal, by Compute Requirement
+yd usage --import ~/Downloads/usage.zip --by namespace,cr
 ```
 
 A date with no time, such as `2026-10-01`, is midnight in your local time zone; the summary line shows the window in UTC. To give a date in another time zone, add it: `--from '2026-10-01 UTC'` is midnight UTC wherever the command runs, and an offset (`'2026-10-01 09:00 +02:00'`) or an abbreviation (`EST`) works too, though a name such as `Europe/Paris` does not.
@@ -2546,16 +2550,29 @@ A later run for the same `--namespace` uses a report kept rather than fetching t
 - **Of several kept reports that match**, the last fetched is used.
 - **A namespace with no report of its own** (`-n team-render`) is read from a kept report of every namespace for the same window, which holds the same rows, and the line above the table says `Reusing the report of every namespace`. Where the Application may read usage in some namespaces only, this is done only for a namespace that report covered; any other is fetched.
 - **`--refresh`** fetches a new one regardless.
-- **Each run that fetches or uses a report removes** the reports not used for 30 days, then the least recently used beyond 20, then the least recently used until the reports take no more than 500 MB, so the directory stays bounded.
+- **Each run that fetches or uses a report removes** the reports not used for 60 days, then the least recently used beyond 20, then the least recently used until the reports take no more than 500 MB, so the directory stays bounded.
 - **`yd usage --clear-reports` removes them all**, of every account, saying how many and the space freed. `yd usage --reports` and `yd doctor` say where they are kept and how much space they take. Deleting the directory by hand is safe too: a report whose files have gone is fetched again when next asked for, and what is left of it is removed.
 
-**Listing the kept reports.** `yd usage --reports` lists the reports kept for the configuration's account and Application, the last fetched first: each one's window, the namespace it was fetched for (`(all)` for every namespace), when it was fetched and last used, and its size. Beneath the table is the command that uses each again, its window and namespace as `--from`, `--until` and `-n`; add `--by` and the rest as usual. Listing a report does not count as using it. The last line says how many reports are kept for every account, the space they take of the 500 MB allowed, and where. With `--json` the list is an array, each report with `from`, `until`, `namespace`, `namespaces`, `fetched`, `lastUsed`, `bytes`, `reportFile` and `command`.
+**Listing the kept reports.** `yd usage --reports` lists the reports kept for the configuration's account and Application, the last fetched first: each one's window, the namespace it was fetched for (`(all)` for every namespace), when it was fetched and last used, and its size. Beneath the table is the command that uses each again, its window and namespace as `--from`, `--until` and `-n`; add `--by` and the rest as usual. Listing a report does not count as using it. The last line says how many reports are kept for every account, the space they take of the 500 MB allowed, and where. With `--json` the list is an array, each report with `from`, `until`, `namespace`, `namespaces`, `fetched`, `lastUsed`, `bytes`, `reportFile`, `imported` and `command`.
 
 ```shell
 yd usage --reports
 yd usage --from 2026-10-01T00:00:00Z --until 2026-11-01T00:00:00Z -n team-render --by cr
 yd usage --clear-reports
 ```
+
+**Importing a report.** `yd usage --import` shows a usage report downloaded from the YellowDog portal as a zip, with every option that shapes the table (`--by`, `--where`, `--cost`, `--pdf`, `--explorer` and the rest), and keeps it with the reports fetched:
+
+```shell
+yd usage --import ~/Downloads/usage.zip --cost
+```
+
+- **It must be of this Application's account.** A zip of another account, one without the report's three CSV files, one whose files lack the columns the report is read by or hold a time that is not a number, or one whose window has not ended or ends before it starts is refused (exit code 1), and nothing is kept.
+- **It is then a kept report like any other.** `--reports` lists it, marking it `(imported)` (`imported` under `--json`, the zip's file name), the command beneath uses it again by its window, and it is removed by the same rules.
+- **A download narrowed to some namespaces** is shown for those alone, named on a line of their own. `-n` of one of them reads it from the import, and `-n` of any other fetches that namespace's report.
+- **Within 10 minutes of its window's end**, a narrowed import also answers a report on every namespace for that window, as any kept report would, naming its namespaces; `--refresh` fetches the whole report.
+- **It may count namespaces this Application cannot read usage in**, since the portal's download is the account's own report, made by whoever downloaded it.
+- **Importing a report of the same window again replaces it**, as fetching it again would.
 
 ## yd application
 

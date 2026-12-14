@@ -198,6 +198,7 @@ def _ctx(**args) -> RunContext:
         "usage_pdf": None,
         "usage_pdf_landscape": False,
         "usage_explorer": False,
+        "usage_import": None,
         "namespace": None,
         "property_overrides": None,
         **args,
@@ -1465,6 +1466,15 @@ def test_a_report_kept_without_its_size_is_shown_without_it(platform, capsys):
 class TestPruning:
     NOW = 1_800_000_000.0
     DAY = 24 * 60 * 60
+    # The limits, which the tests below follow, and the first pins to the
+    # values docs/commands.md states
+    UNUSED_DAYS = usage_report.USAGE_REPORTS_UNUSED_DAYS
+    KEPT = usage_report.USAGE_REPORTS_KEPT
+
+    def test_the_limits_are_those_documented(self):
+        assert usage_report.USAGE_REPORTS_UNUSED_DAYS == 60
+        assert usage_report.USAGE_REPORTS_KEPT == 20
+        assert usage_report.USAGE_REPORTS_MAX_BYTES == 500 * 1000 * 1000
 
     def _report_dir(
         self,
@@ -1497,8 +1507,11 @@ class TestPruning:
         usage_report.prune(tmp_path, keep=just, now=self.NOW)
         assert sorted(path.name for path in tmp_path.iterdir()) == ["just", "whole"]
 
-    def test_remnants_take_no_place_among_the_twenty(self, tmp_path):
-        kept = [self._report_dir(tmp_path, f"r{n:02}", 1 + n / 10) for n in range(19)]
+    def test_remnants_take_no_place_among_those_kept(self, tmp_path):
+        kept = [
+            self._report_dir(tmp_path, f"r{n:02}", 1 + n / 10)
+            for n in range(self.KEPT - 1)
+        ]
         # Emptied last night: the directory's time is newer than any report's
         for n in range(3):
             self._report_dir(tmp_path, f"gone{n}", 0, files=("summed-v2.csv",))
@@ -1520,21 +1533,24 @@ class TestPruning:
         assert _report(_ctx()).from_cache
         assert not remnant.exists() and report.directory.exists()
 
-    def test_reports_unused_for_thirty_days_are_removed(self, tmp_path):
-        old = self._report_dir(tmp_path, "old", 31)
-        recent = self._report_dir(tmp_path, "recent", 29)
-        just = self._report_dir(tmp_path, "just", 40)  # the one just fetched
+    def test_reports_unused_for_the_days_allowed_are_removed(self, tmp_path):
+        old = self._report_dir(tmp_path, "old", self.UNUSED_DAYS + 1)
+        recent = self._report_dir(tmp_path, "recent", self.UNUSED_DAYS - 1)
+        # The one just fetched
+        just = self._report_dir(tmp_path, "just", self.UNUSED_DAYS + 10)
         usage_report.prune(tmp_path, keep=just, now=self.NOW)
         assert not old.exists()
         assert recent.exists() and just.exists()
 
-    def test_beyond_twenty_the_least_recently_used_are_removed(self, tmp_path):
-        kept = [self._report_dir(tmp_path, f"r{n:02}", n / 10) for n in range(25)]
+    def test_beyond_those_kept_the_least_recently_used_are_removed(self, tmp_path):
+        kept = [
+            self._report_dir(tmp_path, f"r{n:02}", n / 10) for n in range(self.KEPT + 5)
+        ]
         just = self._report_dir(tmp_path, "just", 1)
         usage_report.prune(tmp_path, keep=just, now=self.NOW)
         remaining = sorted(path.name for path in tmp_path.iterdir())
-        # The 19 most recently used, and the one just fetched
-        assert remaining == sorted([p.name for p in kept[:19]] + ["just"])
+        # The most recently used, and the one just fetched
+        assert remaining == sorted([p.name for p in kept[: self.KEPT - 1]] + ["just"])
 
     def test_over_the_size_allowed_the_least_recently_used_are_removed(
         self, tmp_path, monkeypatch
@@ -1551,7 +1567,7 @@ class TestPruning:
         assert remaining == ["just", "r0"]
 
     def test_a_partial_directory_is_removed_only_once_old(self, tmp_path):
-        stale = self._report_dir(tmp_path, "abc.part-123", 31)
+        stale = self._report_dir(tmp_path, "abc.part-123", self.UNUSED_DAYS + 1)
         live = self._report_dir(tmp_path, "def.part-456", 0)
         just = self._report_dir(tmp_path, "just", 0)
         usage_report.prune(tmp_path, keep=just, now=self.NOW)
@@ -1560,7 +1576,7 @@ class TestPruning:
     def test_a_removal_that_fails_is_logged_and_left(
         self, tmp_path, monkeypatch, caplog
     ):
-        old = self._report_dir(tmp_path, "old", 31)
+        old = self._report_dir(tmp_path, "old", self.UNUSED_DAYS + 1)
         just = self._report_dir(tmp_path, "just", 0)
 
         def refuse(path, *args, **kwargs):
@@ -1575,16 +1591,16 @@ class TestPruning:
 
     def test_a_report_read_again_is_kept_as_recently_used(self, platform, tmp_path):
         report = _report(_ctx())
-        month_ago = time.time() - 31 * self.DAY
-        os.utime(report.directory, (month_ago, month_ago))
+        long_ago = time.time() - (self.UNUSED_DAYS + 1) * self.DAY
+        os.utime(report.directory, (long_ago, long_ago))
         assert _report(_ctx()).from_cache  # read, so touched
         _report(_ctx(namespace="team-render"))  # a fetch, which prunes
         assert report.directory.exists()
 
     def test_a_fetch_prunes_the_kept_reports(self, platform, tmp_path):
         first = _report(_ctx())
-        month_ago = time.time() - 31 * self.DAY
-        os.utime(first.directory, (month_ago, month_ago))
+        long_ago = time.time() - (self.UNUSED_DAYS + 1) * self.DAY
+        os.utime(first.directory, (long_ago, long_ago))
         _report(_ctx(namespace="team-render"), refresh=True)
         assert not first.directory.exists()
 
@@ -4058,3 +4074,386 @@ class TestOpenExplorer:
         usage.open_explorer(_ctx(usage_explorer=True, namespace=""))
         [(_, start)] = calls
         assert start.scope.namespace is None
+
+
+# --- yd usage --import -----------------------------------------------------
+
+PORTAL_UNTIL = "2026-11-08T00:00:00.276Z"
+# After the portal's window: an import is never of a window still running
+IMPORT_NOW = datetime(2026, 12, 13, 9, 47, tzinfo=timezone.utc)
+
+
+def _portal_zip(
+    namespaces: list[str] | None = None,
+    account: str = "000000",
+    until: str = PORTAL_UNTIL,
+    leave_out: str | None = None,
+    from_time: str = "2026-11-01T00:00:00Z",
+    requirements: list[str] = REQUIREMENTS,
+    instances: list[str] = INSTANCES,
+    encoding: str = "utf-8",
+    created_by: str = APP_RENDER,
+) -> bytes:
+    """
+    A report zip as the portal downloads it: the API's files, the summary's
+    rows ended by CRLF, with who downloaded it and any namespace filter,
+    the summary written in 'encoding'.
+    """
+    summary = [
+        f"Account ID,{account}",
+        f"From Time,{from_time}",
+        f"Until Time,{until}",
+        f"Created By ID,{created_by}",
+    ]
+    if namespaces is not None:
+        summary += ["Namespaces", ",".join(namespaces)]
+    files = {
+        "summary_000000_20261213_0947.csv": ("\r\n".join(summary) + "\r\n").encode(
+            encoding
+        ),
+        "compute-requirements_000000_20261213_0947.csv": "\r\n".join(requirements)
+        + "\r\n",
+        "instances_000000_20261213_0947.csv": "\r\n".join(instances) + "\r\n",
+    }
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, text in files.items():
+            if leave_out is None or not name.startswith(leave_out):
+                archive.writestr(zipfile.ZipInfo(name, _ZIP_TIME), text)
+    return buffer.getvalue()
+
+
+def _import_ctx(account: str = "000000", **args) -> RunContext:
+    """
+    A context whose Application is in 'account', named 'acme'.
+    """
+    ctx = _ctx(**args)
+    details = SimpleNamespace(
+        accountId=account,
+        accountName="acme",
+        allNamespacesReadable=True,
+        readableNamespaces=None,
+    )
+    ctx.client.application_client.get_application_details.return_value = details
+    return ctx
+
+
+def _downloaded(tmp_path: Path, content: bytes, name: str = "file.zip") -> Path:
+    path = tmp_path / "downloads" / name
+    path.parent.mkdir(exist_ok=True)
+    path.write_bytes(content)
+    return path
+
+
+def _import(ctx: RunContext, path: Path | str) -> usage_report.Report:
+    return usage_report.import_report(ctx, str(path), now=IMPORT_NOW)
+
+
+class TestImport:
+    def test_an_import_is_kept_as_a_report_of_every_namespace(self, platform, tmp_path):
+        ctx = _import_ctx()
+        report = _import(ctx, _downloaded(tmp_path, _portal_zip()))
+        assert report.imported == "file.zip"
+        assert report.from_cache is False
+        assert report.namespaces is None
+        assert (report.from_time, report.until_time) == (
+            "2026-11-01T00:00:00Z",
+            PORTAL_UNTIL,
+        )
+        assert report.account_name == "acme"
+        assert platform.calls == []
+        [kept] = usage_report.reports_kept(ctx)
+        assert kept.report.imported == "file.zip"
+        assert kept.namespace is None
+
+    def test_a_fetched_report_is_not_imported(self, platform):
+        assert _report(_ctx()).imported is None
+
+    @pytest.mark.parametrize("names", [["yd-demo"], ["yd-demo", "yd-cli-system-tests"]])
+    def test_a_filtered_download_keeps_its_namespaces(self, platform, tmp_path, names):
+        ctx = _import_ctx()
+        report = _import(ctx, _downloaded(tmp_path, _portal_zip(names)))
+        assert report.namespaces == names
+        [kept] = usage_report.reports_kept(ctx)
+        assert kept.report.namespaces == names
+
+    def test_the_namespaces_rows_are_not_read_as_summary_values(self):
+        content = _portal_zip(["yd-demo", "yd-cli-system-tests"])
+        with zipfile.ZipFile(io.BytesIO(content)) as archive:
+            values, namespaces = usage_report._summary(archive)
+        assert values == {
+            "Account ID": "000000",
+            "From Time": "2026-11-01T00:00:00Z",
+            "Until Time": PORTAL_UNTIL,
+            "Created By ID": APP_RENDER,
+        }
+        assert namespaces == ["yd-demo", "yd-cli-system-tests"]
+
+    def test_a_summary_without_a_filter_has_none(self):
+        with zipfile.ZipFile(io.BytesIO(_zip())) as archive:
+            assert usage_report._summary(archive)[1] is None
+
+    def test_importing_the_same_window_again_replaces_it(self, platform, tmp_path):
+        ctx = _import_ctx()
+        _import(ctx, _downloaded(tmp_path, _portal_zip()))
+        _import(ctx, _downloaded(tmp_path, _portal_zip(["yd-demo"]), "file3.zip"))
+        [kept] = usage_report.reports_kept(ctx)
+        assert kept.report.imported == "file3.zip"
+        assert kept.report.namespaces == ["yd-demo"]
+
+    def test_a_path_with_a_tilde_is_expanded(self, platform, tmp_path, monkeypatch):
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("USERPROFILE", str(tmp_path))
+        (tmp_path / "file.zip").write_bytes(_portal_zip())
+        report = _import(_import_ctx(), "~/file.zip")
+        assert report.imported == "file.zip"
+
+    @pytest.mark.parametrize(
+        "case, message",
+        [
+            ("missing file", "Cannot read '"),
+            ("not a zip", "'file.zip' is not a zip file"),
+            (
+                "no instances file",
+                "'file.zip' is not a usage report: it has no instances file",
+            ),
+            ("bad until", "'file.zip' has no readable Until Time"),
+            ("until after now", "'file.zip' ends after now"),
+            (
+                "backwards window",
+                "'file.zip' ends before it starts (From Time 2026-11-20T00:00:00Z,"
+                f" Until Time {PORTAL_UNTIL})",
+            ),
+            (
+                "not UTF-8",
+                "'file.zip' is not a usage report: its summary file is not UTF-8 text",
+            ),
+            (
+                "instances headings",
+                "'file.zip' is not a usage report: its instances file has no"
+                " 'Compute Requirement ID', 'Provider',",
+            ),
+            (
+                "requirements headings",
+                "'file.zip' is not a usage report: its compute-requirements file"
+                " has no 'Namespace', 'Tag', 'Created by ID', 'Compute Requirement ID'"
+                " columns",
+            ),
+            (
+                "unreadable seconds",
+                "'file.zip' is not a usage report: its instances file has 'zz'"
+                " for 'Running (s)' in row 3",
+            ),
+            (
+                "another account",
+                "'file.zip' is a usage report of account 999999, not of this"
+                " Application's account, 000000",
+            ),
+        ],
+    )
+    def test_a_refused_import_keeps_nothing(self, platform, tmp_path, case, message):
+        ctx = _import_ctx()
+        contents = {
+            "not a zip": b"not a zip",
+            "no instances file": _portal_zip(leave_out="instances_"),
+            "bad until": _portal_zip(until="soon"),
+            "until after now": _portal_zip(until="2027-01-01T00:00:00Z"),
+            "backwards window": _portal_zip(from_time="2026-11-20T00:00:00Z"),
+            "not UTF-8": _portal_zip(created_by="Zo\u00e9", encoding="latin-1"),
+            "instances headings": _portal_zip(instances=["Host Name,Spot", "h,false"]),
+            "requirements headings": _portal_zip(requirements=["Name", "render-1"]),
+            "unreadable seconds": _portal_zip(
+                instances=[
+                    *INSTANCES[:2],
+                    _instance(CR_TRAIN, "t3a.small", running=1).replace(
+                        ",0,1,0,0,0,0,", ",0,zz,0,0,0,0,"
+                    ),
+                ]
+            ),
+            "another account": _portal_zip(account="999999"),
+        }
+        path = (
+            tmp_path / "downloads" / "file.zip"
+            if case == "missing file"
+            else _downloaded(tmp_path, contents[case])
+        )
+        with pytest.raises(usage_report.UsageReportError) as raised:
+            _import(ctx, path)
+        assert message in str(raised.value)
+        assert usage_report.reports_kept(ctx) == []
+        assert platform.calls == []
+
+    def test_a_blank_time_in_a_status_is_no_time(self, platform, tmp_path):
+        blank = _instance(CR_TRAIN, "t3a.small", running=1).replace(
+            ",0,1,0,0,0,0,", ",,1,,,,,"
+        )
+        path = _downloaded(tmp_path, _portal_zip(instances=[INSTANCES_HEADER, blank]))
+        assert _import(_import_ctx(), path).imported == "file.zip"
+
+
+def _shown_import(capsys, ctx: RunContext) -> str:
+    with output_settings.configured(ctx.args):
+        usage.show_usage(ctx)
+    return capsys.readouterr().out
+
+
+@pytest.fixture
+def import_now(monkeypatch):
+    """
+    import_report()'s 'now' after the portal's window, as a real run's is.
+    """
+    real = usage_report.import_report
+    monkeypatch.setattr(
+        usage_report,
+        "import_report",
+        lambda ctx, path, now=None: real(ctx, path, now=IMPORT_NOW),
+    )
+    monkeypatch.setattr(
+        usage, "import_report", usage_report.import_report, raising=False
+    )
+
+
+class TestTheImportCommand:
+    def test_import_shows_the_report_and_says_where_it_came_from(
+        self, platform, tmp_path, capsys, import_now
+    ):
+        path = _downloaded(tmp_path, _portal_zip())
+        out = _shown_import(capsys, _import_ctx(usage_import=str(path)))
+        assert "Report imported from 'file.zip'" in out
+        assert "team-render" in out
+        assert platform.calls == []
+
+    def test_a_filtered_import_names_its_namespaces(
+        self, platform, tmp_path, capsys, import_now
+    ):
+        path = _downloaded(tmp_path, _portal_zip(["team-render", "team-train"]))
+        out = _shown_import(capsys, _import_ctx(usage_import=str(path)))
+        assert (
+            "Reporting on the 2 namespaces the report was downloaded for:"
+            " team-render, team-train"
+        ) in out
+        assert "can read usage in" not in out
+
+    def test_the_json_document_names_the_import(
+        self, platform, tmp_path, capsys, import_now
+    ):
+        path = _downloaded(tmp_path, _portal_zip())
+        ctx = _import_ctx(usage_import=str(path), json_output=True, json=True)
+        document = loads(_shown_import(capsys, ctx))
+        assert document["imported"] == "file.zip"
+        assert document["reused"] is False
+        assert (document["from"], document["until"]) == (
+            "2026-11-01T00:00:00Z",
+            PORTAL_UNTIL,
+        )
+
+    def test_a_fetched_reports_json_document_has_no_import(self, platform, capsys):
+        out, _ = _show(capsys, json_output=True, json=True)
+        assert loads(out)["imported"] is None
+
+    def test_reopened_by_its_exact_window_it_is_reused(
+        self, platform, tmp_path, capsys, import_now
+    ):
+        path = _downloaded(tmp_path, _portal_zip())
+        _shown_import(capsys, _import_ctx(usage_import=str(path)))
+        out = _shown_import(
+            capsys,
+            _import_ctx(usage_from="2026-11-01T00:00:00Z", usage_until=PORTAL_UNTIL),
+        )
+        assert platform.calls == []
+        assert "Reusing report imported from 'file.zip'" in out
+
+    def test_a_namespace_in_the_filter_is_read_from_it(
+        self, platform, tmp_path, capsys, import_now
+    ):
+        path = _downloaded(tmp_path, _portal_zip(["team-render"]))
+        _shown_import(capsys, _import_ctx(usage_import=str(path)))
+        window = {"usage_from": "2026-11-01T00:00:00Z", "usage_until": PORTAL_UNTIL}
+        _shown_import(capsys, _import_ctx(namespace="team-render", **window))
+        assert platform.calls == []
+        _shown_import(capsys, _import_ctx(namespace="team-train", **window))
+        assert len(platform.calls) == 1
+
+    def test_reports_marks_an_import(self, platform, tmp_path, capsys, import_now):
+        path = _downloaded(tmp_path, _portal_zip())
+        _shown_import(capsys, _import_ctx(usage_import=str(path)))
+        ctx = _import_ctx(usage_reports=True)
+        with output_settings.configured(ctx.args):
+            usage.show_reports(ctx)
+        assert "(imported)" in capsys.readouterr().out
+        ctx = _import_ctx(usage_reports=True, json_output=True, json=True)
+        with output_settings.configured(ctx.args):
+            usage.show_reports(ctx)
+        [item] = loads(capsys.readouterr().out)
+        assert item["imported"] == "file.zip"
+
+    def test_reports_json_of_a_fetched_report_has_no_import(self, platform, capsys):
+        _show(capsys)
+        ctx = _ctx(usage_reports=True, json_output=True, json=True)
+        with output_settings.configured(ctx.args):
+            usage.show_reports(ctx)
+        [item] = loads(capsys.readouterr().out)
+        assert item["imported"] is None
+
+
+@pytest.mark.parametrize(
+    "argv, message",
+    [
+        (("--import", "f.zip", "--from", "2026-11-01"), "it takes no --from"),
+        (("--import", "f.zip", "--until", "2026-11-08"), "it takes no --until"),
+        (("--import", "f.zip", "-n", "team"), "it takes no --namespace"),
+        (("--import", "f.zip", "--refresh"), "it takes no --refresh"),
+        (("--reports", "--import", "f.zip"), "it takes no --import"),
+        (("--clear-reports", "--import", "f.zip"), "it takes no --import"),
+    ],
+)
+def test_import_refuses_what_chooses_another_report(argv, message, capsys):
+    with pytest.raises(SystemExit):
+        _parsed_usage(*argv)
+    assert message in capsys.readouterr().err
+
+
+def test_import_takes_the_display_options():
+    parsed = _parsed_usage("--import", "f.zip", "--by", "cr", "--cost", "--json")
+    assert parsed.usage_import == "f.zip"
+
+
+def test_import_with_explorer_imports_first_then_opens_on_its_window(
+    platform, tmp_path, monkeypatch, import_now
+):
+    from yellowdog_cli.commander import usage_explorer_app
+    from yellowdog_cli.utils import check_imports
+
+    monkeypatch.setattr(check_imports, "check_commander_imports", lambda: None)
+    kept_when_opened: list = []
+    calls: list = []
+
+    def opened(settings, start=None):
+        kept_when_opened.extend(usage_report.reports_kept(ctx))
+        calls.append(start)
+
+    monkeypatch.setattr(usage_explorer_app, "run_usage_explorer", opened)
+    path = _downloaded(tmp_path, _portal_zip())
+    ctx = _import_ctx(usage_explorer=True, usage_import=str(path))
+    usage.open_explorer(ctx)
+    [start] = calls
+    assert [item.report.imported for item in kept_when_opened] == ["file.zip"]
+    assert (start.scope.from_text, start.scope.until_text) == (
+        "2026-11-01T00:00:00Z",
+        PORTAL_UNTIL,
+    )
+    assert start.scope.namespace is None
+    assert platform.calls == []
+
+
+def test_a_reused_import_says_refresh_fetches_it_again(
+    platform, tmp_path, capsys, import_now
+):
+    path = _downloaded(tmp_path, _portal_zip(["team-render"]))
+    _shown_import(capsys, _import_ctx(usage_import=str(path)))
+    out = _shown_import(
+        capsys,
+        _import_ctx(usage_from="2026-11-01T00:00:00Z", usage_until=PORTAL_UNTIL),
+    )
+    assert "Reusing report imported from 'file.zip'" in out
+    assert "'--refresh' fetches it again" in out

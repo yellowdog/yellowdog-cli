@@ -106,7 +106,7 @@ USAGE_REPORT_REUSE_SECONDS = 600
 # The kept usage reports: each fetch or use removes those unused for this
 # long, then the least recently used beyond this many, then the least
 # recently used until they take no more than this many bytes
-USAGE_REPORTS_UNUSED_DAYS = 30
+USAGE_REPORTS_UNUSED_DAYS = 60
 USAGE_REPORTS_UNUSED_SECONDS = USAGE_REPORTS_UNUSED_DAYS * 24 * 60 * 60
 USAGE_REPORTS_KEPT = 20
 USAGE_REPORTS_MAX_BYTES = 500 * 1000 * 1000

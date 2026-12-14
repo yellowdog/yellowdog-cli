@@ -13,45 +13,47 @@
       * [Renaming a Resource](#renaming-a-resource)
          * [Rename Details](#rename-details)
       * [Resource Matching](#resource-matching)
+   * [The CLI or the Terraform Provider](#the-cli-or-the-terraform-provider)
+         * [Details](#details-4)
    * [Resource Specification Definitions](#resource-specification-definitions)
    * [Exporting Resources as Specifications](#exporting-resources-as-specifications)
-         * [Details](#details-4)
+         * [Details](#details-5)
       * [Usage Scenario: Moving or Copying Resources to a New Namespace](#usage-scenario-moving-or-copying-resources-to-a-new-namespace)
       * [Taking Resources One at a Time with yd list or yd show](#taking-resources-one-at-a-time-with-yd-list-or-yd-show)
    * [Specifying a Resource on the Command Line](#specifying-a-resource-on-the-command-line)
-         * [Details](#details-5)
+         * [Details](#details-6)
    * [Preprocessing Resource Specifications](#preprocessing-resource-specifications)
    * [Keyrings](#keyrings)
    * [Credentials](#credentials)
    * [Compute Source Templates](#compute-source-templates)
-         * [Details](#details-6)
-   * [Compute Requirement Templates](#compute-requirement-templates)
          * [Details](#details-7)
+   * [Compute Requirement Templates](#compute-requirement-templates)
+         * [Details](#details-8)
    * [Image Families](#image-families)
       * [Image Groups and Images on Their Own](#image-groups-and-images-on-their-own)
          * [Image Group and Image Details](#image-group-and-image-details)
-         * [Details](#details-8)
-   * [Configured Worker Pools](#configured-worker-pools)
          * [Details](#details-9)
-   * [Allowances](#allowances)
+   * [Configured Worker Pools](#configured-worker-pools)
          * [Details](#details-10)
+   * [Allowances](#allowances)
+         * [Details](#details-11)
    * [Attribute Definitions](#attribute-definitions)
       * [String Attribute Definitions](#string-attribute-definitions)
       * [Numeric Attribute Definitions](#numeric-attribute-definitions)
    * [Namespace Policies](#namespace-policies)
    * [Groups](#groups)
-         * [Details](#details-11)
-   * [Applications](#applications)
          * [Details](#details-12)
+   * [Applications](#applications)
+         * [Details](#details-13)
       * [Granting Keyring Access](#granting-keyring-access)
          * [Keyring Access Details](#keyring-access-details)
       * [Creating and Regenerating Application Keys](#creating-and-regenerating-application-keys)
    * [Users](#users)
-         * [Details](#details-13)
+         * [Details](#details-14)
    * [Namespaces](#namespaces)
 
 <!-- Created by https://github.com/ekalinin/github-markdown-toc -->
-<!-- Added by: pwt, at: Tue Dec  8 10:59:52 GMT 2026 -->
+<!-- Added by: pwt, at: Tue Dec  8 13:53:59 GMT 2026 -->
 
 <!--te-->
 
@@ -250,6 +252,34 @@ Resources match on **resource names** and (where applicable) **resource namespac
 
 However, this means that **caution is required** when updating or removing resources, since matching uses **only** the **namespace/name** of the resource, never its `ydid`, Allowances aside (see [Allowances](#allowances)). A resource with a given name could have been removed and replaced in the Platform by some other means, and the resource specification would still match it.
 
+## The CLI or the Terraform Provider
+
+YellowDog resources can also be managed with the YellowDog Terraform provider. The two work differently: Terraform records what it manages in its state, while the CLI looks each resource up on the Platform by name every time it runs. A common split is Terraform for long-lived infrastructure, such as cloud networking, IAM, templates and Keyrings, and the CLI for the work that runs on it, quick changes and audits.
+
+**Choose the CLI when:**
+
+- **You want no state to manage.** There is no state file to store, lock or share: anyone with a key and the specification files can run it.
+- **The work is operational too.** The same tool creates templates, then provisions Worker Pools, submits and follows Work Requirements, resubmits Tasks and reports usage.
+- **You are adopting what already exists.** `yd resource export` writes existing resources as specifications, and `yd resource plan` shows what a run would change.
+- **You are scripting or iterating:** CI jobs, demos and quick fixes, with Jsonnet, variable substitution and `--json` output with exit codes.
+
+**Choose Terraform when:**
+
+- **You want resources deleted by omission.** Terraform's state records what it created, so a resource removed from the configuration is deleted, and drift is detected. The CLI removes a resource only when asked, with `yd resource remove`.
+- **YellowDog is one part of a larger stack.** One plan can create cloud networking and IAM roles and the YellowDog templates that use them, passing values between providers.
+- **You want Terraform's workflow:** plan review in pull requests, modules, workspaces per environment, state locking for teams and policy checks.
+- **You tear down whole environments,** which `terraform destroy` does in dependency order.
+
+See the provider's documentation for the resource types it covers.
+
+#### Details
+
+**Manage each resource with one tool.** A resource managed by both is changed back and forth: Terraform reports the CLI's changes as drift and reverts them, and the CLI makes the member lists it manages (an Application's `groups` and `keyrings`, an Image Family's `imageGroups`) match its own specifications. Keep a resource Terraform owns out of the CLI's specification files.
+
+**Identity differs.** The CLI identifies a resource by its name, so renaming one in a specification replaces it, bar the types [`yd resource rename`](#renaming-a-resource) handles. Terraform identifies a resource by its address in the configuration, mapped to the Platform's ID in its state.
+
+**Secrets.** Terraform's state holds the values it manages, including secrets, so it needs protecting. The CLI keeps nothing between runs; its secrets come from files, variables or a secrets store as each command runs (see [Secrets from a Secrets Store](configuration.md#secrets-from-a-secrets-store)).
+
 ## Resource Specification Definitions
 
 The JSON specification for each type of resource is given by the YellowDog Platform REST API documentation at https://docs.yellowdog.ai/api, or as a schema, built from the installed SDK, by `yd schema resources`.
@@ -323,7 +353,7 @@ yd resource export compute-requirement-templates --name 'render-*' --with-depend
 
 **What is left out.** Nothing the Platform assigns is written, an ID included. A property at the value the Platform gives it when a specification leaves it out is left out too, so the file holds what someone chose.
 
-**Applications' Keyring access.** An Application is written with its Groups but without its Keyring access, with a warning naming it. Granting access to an existing Application needs `yd resource create --regenerate-app-keys`, so add `keyrings` to its specification by hand when that is what you want.
+**Applications' Keyring access.** The Application running the export is written with its `keyrings`, the Keyrings it has access to, so creating it from the export again changes nothing and needs no key. Any other Application is written without `keyrings`, which leaves its access as it is, and one warning counts them: a Keyring is invisible to an Application without access to it, so only the Keyrings both can access could be seen. `keyrings` is left out too where Keyrings may not be read.
 
 **Credentials.** The Platform returns a Credential's name, description and type, but none of its other fields.
 
@@ -337,7 +367,7 @@ yd resource export credentials --name render-keys -o credentials.json
 yd resource create credentials.json -v render_keys_aws_creds_accesskeyid=AKIAIOSFODNN7EXAMPLE -v render_keys_aws_creds_secretaccesskey=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
 ```
 
-**Dependencies.** `--with-dependencies` follows a Compute Requirement Template's Compute Source Templates and Image Families, a Compute Source Template's Image Family, an Allowance's template, a Credential's Keyring, and an Application's or a User's Groups, transitively, each resource once. Without it, references stay names that `yd resource create` looks up on the Platform.
+**Dependencies.** `--with-dependencies` follows a Compute Requirement Template's Compute Source Templates and Image Families, a Compute Source Template's Image Family, an Allowance's template, a Credential's Keyring, the exporting Application's Keyrings, and an Application's or a User's Groups, transitively, each resource once. Without it, references stay names that `yd resource create` looks up on the Platform.
 
 **The round trip.** `yd resource plan` of an export, against the account it came from, shows every resource `Unchanged`, with three exceptions: a Credential is `Unknown`, its secrets not being comparable; an Allowance is `New`, Allowances never being updated; and a Configured Worker Pool fails, since the Platform refuses a pool whose name is taken.
 
@@ -995,6 +1025,8 @@ If you already hold the Application's current key, give it as `apiKey` instead, 
 Revoking access, or listing Keyrings already granted, needs no key.
 
 #### Keyring Access Details
+
+**Keyrings are seen as the CLI's own Application sees them.** A Keyring is invisible to an Application without access to it, so `keyrings` is reconciled within the Keyrings the Application running the CLI can access: one it cannot see is never revoked, and naming one fails as not found.
 
 **Every Keyring named must exist** (or be created earlier in the same run), or the Application fails before anything is changed. A grant or revocation that fails fails the Application, after the others have been tried.
 

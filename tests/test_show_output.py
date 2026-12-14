@@ -544,6 +544,69 @@ class TestMembers:
         _, output = _run([_ydid("user")], client, _args(), capsys)
         assert loads(output)["groups"] == ["administrators"]
 
+    def _application_with_keyrings(self, client: MagicMock, app_id: str) -> None:
+        application = _Obj("render-app")
+        application.name = "render-app"  # type: ignore[attr-defined]
+        client.account_client.get_application.return_value = application
+        client.account_client.get_application_groups.return_value.list_all.return_value = []
+        accessor = lambda accessor_type, accessor_id: SimpleNamespace(  # noqa: E731
+            accessorType=accessor_type, accessorId=accessor_id, accessorName="x"
+        )
+        held = {
+            "render-keys": [accessor("Application", app_id)],
+            "admin-keys": [accessor("Application", "ydid:app:000000:other")],
+            "aws-keys": [accessor("User", app_id), accessor("Application", app_id)],
+        }
+        keyrings = client.keyring_client
+        keyrings.find_all_keyrings.return_value = [
+            SimpleNamespace(id=f"kid-{name}", name=name) for name in held
+        ]
+        keyrings.get_keyring.side_effect = lambda kid: SimpleNamespace(
+            name=kid.removeprefix("kid-"), accessors=held[kid.removeprefix("kid-")]
+        )
+
+    def test_an_application_is_shown_with_its_keyrings(self, capsys):
+        client = MagicMock()
+        app_id = _ydid("app")
+        self._application_with_keyrings(client, app_id)
+        _, output = _run([app_id], client, _args(), capsys)
+        assert loads(output)["keyrings"] == ["aws-keys", "render-keys"]
+
+    def test_another_applications_keyrings_are_shown_with_their_limit(self, capsys):
+        client = MagicMock()
+        app_id = _ydid("app")
+        self._application_with_keyrings(client, app_id)
+        client.application_client.get_application_details.return_value = (
+            SimpleNamespace(id="ydid:app:000000:self", name="exporter")
+        )
+        _run([app_id], client, _args(), capsys)
+        assert any(
+            "only the Keyrings Application 'exporter' can also access" in warning
+            for warning in _WARNINGS
+        )
+
+    def test_its_own_applications_keyrings_are_shown_without_a_limit(self, capsys):
+        client = MagicMock()
+        app_id = _ydid("app")
+        self._application_with_keyrings(client, app_id)
+        client.application_client.get_application_details.return_value = (
+            SimpleNamespace(id=app_id, name="render-app")
+        )
+        _run([app_id], client, _args(), capsys)
+        assert not any("only the Keyrings" in warning for warning in _WARNINGS)
+
+    def test_an_application_whose_keyrings_cannot_be_read_is_shown_without(
+        self, capsys
+    ):
+        client = MagicMock()
+        app_id = _ydid("app")
+        self._application_with_keyrings(client, app_id)
+        client.keyring_client.find_all_keyrings.side_effect = _http_error(403)
+        failures, output = _run([app_id], client, _args(), capsys)
+        assert failures == 0
+        assert "keyrings" not in loads(output)
+        assert any("Keyrings" in warning for warning in _WARNINGS)
+
 
 # ---------------------------------------------------------------------------
 # Failures

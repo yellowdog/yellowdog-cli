@@ -2,6 +2,23 @@
 
 The user-visible changes in each release of the YellowDog CLI, the newest first. Releases up to v13.1.0 are not recorded here.
 
+## 15.32.0 — 2026-12-14
+
+### Upgrading
+
+These changes alter what an existing script or configuration will see:
+
+- **`yd resource export` writes the `keyrings` of the Application running it**, the Keyrings it has access to, which `--with-dependencies` follows, where the access was left out with a warning. Applying such an export makes that Application's access match it again, revoking any Keyring access granted since the export. Other Applications are still written without `keyrings`, since a Keyring is invisible to an Application without access to it, and one warning counts them.
+
+### Other changes
+
+- **`yd show` of an Application includes `keyrings`**, the names of the Keyrings it has access to, beside its `groups`, so the JSON is a specification `yd resource create` leaves unchanged. For another Application, only the Keyrings the Application running the command can also access are shown, with a warning saying so. Where Keyrings may not be read, they are left out with a warning.
+- **YellowDog SDK 16.5.3 is now the minimum.**
+- **`yd usage --import <zip-file>` shows a usage report downloaded from the YellowDog portal**, keeping it with the reports fetched, so `--reports`, every option that shapes the table and the Usage Explorer's Kept Reports work on it; the explorer's **Import Report…** does the same. A report of another account is refused.
+- **`yd usage` keeps a report for 60 days unused**, not 30, before removing it (the limits of 20 reports and 500 MB are unchanged).
+- **The Usage Explorer leaves no blank band beneath the table on macOS** when there is no note and no Show All: the row count and the report line sit together.
+- **An Application's `keyrings` is reconciled within the Keyrings the Application running the CLI can access**, since a Keyring is invisible to an Application without access to it: one it cannot see is never revoked, and naming one fails as `not found, or not available to this Application`.
+
 ## 15.31.0 — 2026-12-08
 
 ### Upgrading

@@ -40,8 +40,10 @@ from yellowdog_cli.utils.entity_names import (
     RN_STRING_ATTRIBUTE_DEFINITION,
 )
 from yellowdog_cli.utils.entity_utils import (
+    get_application_details,
     get_application_group_summaries,
     get_application_id_by_name,
+    get_application_keyrings,
     get_compute_requirement_template_id_by_name,
     get_compute_source_template_id_by_name,
     get_group_applications,
@@ -85,6 +87,7 @@ from yellowdog_cli.utils.property_names import (
     PROP_IMAGE_FAMILY_NAME,
     PROP_IMAGE_GROUP_NAME,
     PROP_KEYRING_NAME,
+    PROP_KEYRINGS,
     PROP_NAME,
     PROP_NAMESPACE,
 )
@@ -648,12 +651,29 @@ def _application(ctx: RunContext, ydid: str) -> list[ShowItem]:
     group_names = [
         group.name for group in get_application_group_summaries(ctx.client, ydid)
     ]
-    return [
-        (
-            application,
-            {PROP_GROUPS: group_names, RESOURCE_PROPERTY_NAME: RN_APPLICATION},
+    added: dict[str, Any] = {PROP_GROUPS: group_names}
+    # The Keyrings it has access to by name, as an Application specification
+    # takes them; left out, with a warning, where Keyrings may not be read
+    try:
+        added[PROP_KEYRINGS] = [
+            keyring.name for keyring in get_application_keyrings(ctx.client, ydid)
+        ]
+        # A Keyring is invisible to an Application without access to it, so
+        # another Application's are only those this one can access too
+        own = get_application_details(ctx.client)
+        if own.id != ydid:
+            print_warning(
+                f"Application '{application.name}': only the Keyrings Application"
+                f" '{own.name}' can also access are shown"
+            )
+    except Exception as e:
+        if classify(e) != ExitCode.PERMISSION:
+            raise
+        print_warning(
+            f"The Keyrings '{application.name}' has access to cannot be shown:"
+            " this Application may not read Keyrings"
         )
-    ]
+    return [(application, {**added, RESOURCE_PROPERTY_NAME: RN_APPLICATION})]
 
 
 def _user(ctx: RunContext, ydid: str) -> list[ShowItem]:

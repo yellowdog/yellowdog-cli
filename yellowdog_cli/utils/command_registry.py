@@ -937,6 +937,9 @@ MCP_EXCLUDED_OPTIONS: frozenset[str] = frozenset(
         "--pdf-landscape",
         # yd-usage's Usage Explorer, a window on the server's machine
         "--explorer",
+        # yd-usage's import, a file on the server's machine; and the server's
+        # '--refresh' refuses it
+        "--import",
         # Machine maintenance, not platform work
         "--upgrade-rclone",
         "--which-rclone",
@@ -4069,7 +4072,33 @@ _USAGE_REPORT_OPTIONS: tuple[tuple[str, str, object], ...] = (
     ("usage_pdf", "--pdf", None),
     ("usage_pdf_landscape", "--pdf-landscape", False),
     ("usage_explorer", "--explorer", False),
+    ("usage_import", "--import", None),
 )
+
+
+# What '--import' refuses: the options choosing another report than the
+# one imported, with their defaults
+_IMPORT_REFUSED: tuple[tuple[str, str, object], ...] = (
+    ("usage_from", "--from", "7 days ago"),
+    ("usage_until", "--until", "now"),
+    ("namespace", "--namespace", None),
+    ("usage_refresh", "--refresh", False),
+)
+
+
+def check_usage_import(args: Namespace, parser: ArgumentParser) -> None:
+    """
+    On yd-usage, refuse '--import' with an option that chooses the report
+    shown: the imported report is shown for its own window and namespaces.
+    """
+    if not getattr(args, "usage_import", None):
+        return
+    for dest, flag, default in _IMPORT_REFUSED:
+        if getattr(args, dest, default) not in (default, None, False, ""):
+            parser.error(
+                "--import shows the imported report's own window and"
+                f" namespaces: it takes no {flag}"
+            )
 
 
 def check_usage_pdf(args: Namespace, parser: ArgumentParser) -> None:
@@ -4270,6 +4299,18 @@ COMMANDS["yd-usage"] = Command(
             ),
         ),
         option(
+            "--import",
+            dest="usage_import",
+            metavar="<zip-file>",
+            required=False,
+            completes=Completes.FILE,
+            help=(
+                "import a usage report zip downloaded from the YellowDog"
+                " portal, keep it with the reports fetched, and show it; it"
+                " must be of this Application's account"
+            ),
+        ),
+        option(
             "--cost",
             dest="usage_cost",
             action="store_true",
@@ -4390,6 +4431,7 @@ COMMANDS["yd-usage"] = Command(
         check_usage_cost_counts_running,
         check_usage_columns,
         check_usage_reports_alone,
+        check_usage_import,
         check_usage_pdf,
         check_usage_explorer,
     ),
