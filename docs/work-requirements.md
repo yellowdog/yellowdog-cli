@@ -337,7 +337,7 @@ Each `TaskErrorSelector` has three optional fields, each itself a Selection of p
 
 | Field               | Selection of      | Description                                                                                                |
 |:--------------------|:------------------|:-----------------------------------------------------------------------------------------------------------|
-| `errorTypes`        | strings           | Task error types — e.g. `"ALLOCATION_LOST"`, `"PROCESS_NON_ZERO_EXIT"`, `"TIMED_OUT"`.                     |
+| `errorTypes`        | strings           | Task error types — e.g. `"NODE_LOST"`, `"PROCESS_NON_ZERO_EXIT"`, `"TIMED_OUT"`.                           |
 | `statusesAtFailure` | TaskStatus names  | The status the Task was in when the error happened — e.g. `"EXECUTING"`, `"DOWNLOADING"`, `"UPLOADING"`. |
 | `processExitCodes`  | integers          | The Task process exit code — e.g. `137` (OOM), `143` (SIGTERM). Implies `errorType = PROCESS_NON_ZERO_EXIT`. |
 
@@ -347,7 +347,9 @@ The values an `errorTypes` Selection matches:
 
 | Error type                | When it is recorded                                                                                     |
 |:--------------------------|:--------------------------------------------------------------------------------------------------------|
-| `ALLOCATION_LOST`         | The Task lost the Worker it was allocated to, as when its instance goes away (a spot instance reclaimed, say). |
+| `NODE_LOST`               | The node running the Task was lost without a preemption warning: it was terminated, it became unreachable, or it was preempted on a provider whose preemption warnings the Agent cannot detect. |
+| `NODE_PREEMPTED`          | The node running the Task was lost after its Agent received a preemption warning (a spot instance reclaimed, say). Elsewhere a preempted node is recorded as `NODE_LOST`. |
+| `ALLOCATION_LOST`         | Deprecated: select `NODE_LOST` and `NODE_PREEMPTED` instead.                                            |
 | `RESOURCE_REQUEST_FAILED` | A request for the resources the Task needed failed.                                                     |
 | `TIMED_OUT`               | The Task ran past its timeout (`timeout`, or its Task Group's `taskTimeout`), while `EXECUTING`. Its process, stopped, then records a second error, `PROCESS_NON_ZERO_EXIT` with exit code 143, which did not cause the failure. |
 | `UNABLE_START_PROCESS`    | The Agent could not start the Task's process.                                                           |
@@ -391,7 +393,7 @@ Each entry in a Task's `errors` carries the three things a `TaskErrorSelector` s
 
 ### `retryPolicy`
 
-A retry policy says how many times a failed Task is retried, and on which errors. This one retries a Task up to three times when it lost its Worker or was stopped with exit code 143:
+A retry policy says how many times a failed Task is retried, and on which errors. This one retries a Task up to three times when its node was lost or preempted, or it was stopped with exit code 143:
 
 ```json
 {
@@ -399,7 +401,7 @@ A retry policy says how many times a failed Task is retried, and on which errors
     "maxRetries": 3,
     "retryErrors": {
       "includes": [
-        {"errorTypes": {"includes": ["ALLOCATION_LOST"]}},
+        {"errorTypes": {"includes": ["NODE_LOST", "NODE_PREEMPTED"]}},
         {"processExitCodes": {"includes": [143]}}
       ]
     }
@@ -413,7 +415,7 @@ A Task can tell which attempt it is from the `YD_RETRY_NUMBER` environment varia
 
 ### `failurePolicy`
 
-When a Task's retries are used up, or its error is not one `retryPolicy.retryErrors` selects, a `failurePolicy` can resubmit the Task to another Task Group in the same Work Requirement. This one sends Tasks that lost their Worker to `on-demand-tg`, and Tasks that ran out of memory (exit code 137) to `high-memory-tg`:
+When a Task's retries are used up, or its error is not one `retryPolicy.retryErrors` selects, a `failurePolicy` can resubmit the Task to another Task Group in the same Work Requirement. This one sends Tasks whose node was lost or preempted to `on-demand-tg`, and Tasks that ran out of memory (exit code 137) to `high-memory-tg`:
 
 ```json
 {
@@ -422,7 +424,7 @@ When a Task's retries are used up, or its error is not one `retryPolicy.retryErr
       {
         "destinationTaskGroup": "on-demand-tg",
         "resubmitErrors": {
-          "includes": [{"errorTypes": {"includes": ["ALLOCATION_LOST"]}}]
+          "includes": [{"errorTypes": {"includes": ["NODE_LOST", "NODE_PREEMPTED"]}}]
         }
       },
       {
@@ -514,7 +516,7 @@ The minimal replacement for `maximumTaskRetries = N` (with no error filtering) i
 [workRequirement.retryPolicy]
     maxRetries = 3
     retryErrors.includes = [
-        { errorTypes = { includes = ["ALLOCATION_LOST"] } },
+        { errorTypes = { includes = ["NODE_LOST", "NODE_PREEMPTED"] } },
         { processExitCodes = { includes = [143] } },
     ]
 ```
@@ -527,7 +529,7 @@ The minimal replacement for `maximumTaskRetries = N` (with no error filtering) i
     "maxRetries": 3,
     "retryErrors": {
       "includes": [
-        {"errorTypes": {"includes": ["ALLOCATION_LOST"]}},
+        {"errorTypes": {"includes": ["NODE_LOST", "NODE_PREEMPTED"]}},
         {"processExitCodes": {"includes": [143]}}
       ]
     }
@@ -745,7 +747,7 @@ Every property the `workRequirement` section of a TOML configuration file can se
     csvFiles = ["file1.csv", "file3.csv:3"]
     environment = {MY_VAR = "100"}
     failurePolicy = {resubmissionDestinations = [
-      {destinationTaskGroup = "on-demand-tg", resubmitErrors = {includes = [{errorTypes = {includes = ["ALLOCATION_LOST"]}}]}},
+      {destinationTaskGroup = "on-demand-tg", resubmitErrors = {includes = [{errorTypes = {includes = ["NODE_LOST", "NODE_PREEMPTED"]}}]}},
     ]}
     finishIfAllTasksFinished = true
     finishIfAnyTaskFailed = false
@@ -761,7 +763,7 @@ Every property the `workRequirement` section of a TOML configuration file can se
     ram = [0.5, 2.0]
     regions = ["eu-west-2"]
     retryPolicy = {maxRetries = 3, retryErrors = {includes = [
-      {errorTypes = {includes = ["ALLOCATION_LOST"]}},
+      {errorTypes = {includes = ["NODE_LOST", "NODE_PREEMPTED"]}},
       {errorTypes = {includes = ["PROCESS_NON_ZERO_EXIT"]}, processExitCodes = {includes = [143]}},
     ]}}
     setTaskNames = false
@@ -819,7 +821,7 @@ Every property a JSON specification can set at the Work Requirement level. `task
     "maxRetries": 3,
     "retryErrors": {
       "includes": [
-        {"errorTypes": {"includes": ["ALLOCATION_LOST"]}},
+        {"errorTypes": {"includes": ["NODE_LOST", "NODE_PREEMPTED"]}},
         {
           "errorTypes": {"includes": ["PROCESS_NON_ZERO_EXIT"]},
           "processExitCodes": {"includes": [143]}
@@ -889,7 +891,7 @@ Every property a JSON specification can set at the Task Group level. `taskData`,
         "resubmissionDestinations": [
           {
             "destinationTaskGroup": "second-task-group",
-            "resubmitErrors": {"includes": [{"errorTypes": {"includes": ["ALLOCATION_LOST"]}}]}
+            "resubmitErrors": {"includes": [{"errorTypes": {"includes": ["NODE_LOST", "NODE_PREEMPTED"]}}]}
           }
         ]
       },
@@ -897,7 +899,7 @@ Every property a JSON specification can set at the Task Group level. `taskData`,
         "maxRetries": 3,
         "retryErrors": {
           "includes": [
-            {"errorTypes": {"includes": ["ALLOCATION_LOST"]}},
+            {"errorTypes": {"includes": ["NODE_LOST", "NODE_PREEMPTED"]}},
             {
               "errorTypes": {"includes": ["PROCESS_NON_ZERO_EXIT"]},
               "processExitCodes": {"includes": [143]}

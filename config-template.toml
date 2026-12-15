@@ -191,7 +191,7 @@
     # required; 'retryErrors' is optional (all errors are retried if omitted).
     # Optional
     # retryPolicy = {maxRetries = 3, retryErrors = {includes = [
-    #     {errorTypes = {includes = ["ALLOCATION_LOST"]}}
+    #     {errorTypes = {includes = ["NODE_LOST", "NODE_PREEMPTED"]}}
     # ]}}
 
     # Where a task is resubmitted when its retries are exhausted: the first
@@ -199,7 +199,7 @@
     # Optional
     # failurePolicy = {resubmissionDestinations = [
     #     {destinationTaskGroup = "on-demand-tg", resubmitErrors = {includes = [
-    #         {errorTypes = {includes = ["ALLOCATION_LOST"]}}
+    #         {errorTypes = {includes = ["NODE_LOST", "NODE_PREEMPTED"]}}
     #     ]}}
     # ]}
 

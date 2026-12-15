@@ -4,6 +4,11 @@ The user-visible changes in each release of the YellowDog CLI, the newest first.
 
 ## Unreleased
 
+### Other changes
+
+- **YellowDog SDK 16.6.0 is now the minimum.**
+- **The Task error types `NODE_LOST` and `NODE_PREEMPTED` replace `ALLOCATION_LOST`**, which is deprecated. A `retryPolicy` or `failurePolicy` selecting `ALLOCATION_LOST` should select both new types instead; the documentation's examples and `config-template.toml` now do.
+
 ## 15.32.1 — 2026-12-15
 
 ### Other changes
