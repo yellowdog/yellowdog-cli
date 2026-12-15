@@ -261,6 +261,8 @@ The file dialogs — choosing a configuration or definition file, and the two di
 
 The three selectors accept with a **Select** button rather than Qt's **Open**: they nominate a file for a later command to read, and nothing is opened by pressing it. The two directory-browsing dialogs do say **Open**, because there they really do open the chosen file in the default application for its type.
 
+The two directory-browsing dialogs leave the main window usable while they are open, and stay open as you open files from them, so you can open one result after another; **Close** closes one. Pressing the button again brings the dialog already open on that directory to the front rather than opening a second, and quitting Commander closes them.
+
 Those two also carry a **Use Finder** button (**Use Explorer** on Windows, **Use File Manager** on Linux). It hands the directory you are looking at, including a subdirectory you have navigated into, to the platform's own file viewer and closes the dialog. That is the way to delete or rename anything in the `results` directory, since the Qt dialog is deliberately read-only.
 
 Directories expand in place, as in the Finder's list view: click the triangle beside one to see what is in it without leaving the directory you are in. Double-clicking a directory still descends into it. The left-hand of the two buttons at the top right switches to a flat listing of the current directory alone.
@@ -408,7 +410,7 @@ To collect your results, press **Download Matching Objects**, untick anything yo
 - **Path** — the object path to match for download and deletion. If left blank, all objects matching the current tag are used. Wildcards, `{{variable}}` substitution, and absolute rclone paths are all accepted (see [Naming and Matching Assumptions](#naming-and-matching-assumptions)).
 - **Download Matching Objects** — downloads matching objects into a `results` directory alongside the configuration file. It first lists what the path matched and lets you choose which of those items to fetch.
 - **Dry Run Download/Deletion** — when ticked, reports what would be downloaded or deleted without transferring or removing anything, and without offering a selection.
-- **Browse Results Directory** — browses the `results` directory in a read-only [file dialog](#file-dialogs), previewing whatever you highlight. Selecting a file opens it in the default application for its type; dismissing the dialog opens nothing. A button switches to the platform's file viewer when you need to change the directory's contents rather than look at them.
+- **Browse Results Directory** — browses the `results` directory in a read-only [file dialog](#file-dialogs), previewing whatever you highlight, while the main window stays usable. Opening a file opens it in the default application for its type and leaves the dialog open for the next; closing it opens nothing. A button switches to the platform's file viewer when you need to change the directory's contents rather than look at them.
 - **Delete Matching Objects** — deletes matching objects from remote storage. Like the download, it first lists what the path matched and lets you choose which of those items to remove.
 
 ### Dry Runs and the Selection Dialogs
@@ -494,7 +496,7 @@ A backslash has no special meaning, so Windows paths can be entered as they are.
 
 ## Utility Actions
 
-- **Browse Config Directory** — browses the configuration file's directory in the same read-only [file dialog](#file-dialogs); selecting a file opens it in the default application for its type.
+- **Browse Config Directory** — browses the configuration file's directory in the same read-only [file dialog](#file-dialogs), which leaves the main window usable; opening a file opens it in the default application for its type.
 - **Show Config** — opens the selected configuration file in a window of its own, which can stay open beside the main window while you work.
 - **Show WR JSON** / **Show WP JSON** — open the Work Requirement / Worker Pool definition file in a window of its own (the file selected in Panel 2 or 3, or the one referenced by the configuration).
 - **Deselect...** — clears selected files: the configuration file, and any explicitly selected Work Requirement and Worker Pool definition files (reverting to the definitions in the configuration file). A dialog lets you choose which.

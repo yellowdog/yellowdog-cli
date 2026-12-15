@@ -2,6 +2,12 @@
 
 The user-visible changes in each release of the YellowDog CLI, the newest first. Releases up to v13.1.0 are not recorded here.
 
+## 15.32.1 — 2026-12-15
+
+### Other changes
+
+- **Commander's Browse Results Directory and Browse Config Directory no longer block the main window**, and stay open as files are opened from them, so several results can be opened in turn; their **Cancel** button is now **Close**. Pressing either button again brings its open dialog to the front.
+
 ## 15.32.0 — 2026-12-14
 
 ### Upgrading

@@ -46,7 +46,7 @@ def never_browses(window, monkeypatch):
     def refuse(*_args, **_kwargs):
         raise AssertionError("a browse dialog was opened for a missing directory")
 
-    monkeypatch.setattr(window._file_dialogs, "browse", refuse)
+    monkeypatch.setattr(window._file_dialogs, "build_browse_dialog", refuse)
 
 
 def test_a_missing_results_directory_is_reported_in_a_dialog(
@@ -108,11 +108,15 @@ def test_an_existing_results_directory_browses_instead_of_notifying(
 ):
     (tmp_path / RESULTS_DIR).mkdir()
     browsed: list[str] = []
-    monkeypatch.setattr(
-        window._file_dialogs,
-        "browse",
-        lambda caption, directory: browsed.append(directory) or None,
-    )
+    real_build = window._file_dialogs.build_browse_dialog
+
+    def build(caption, directory):
+        browsed.append(directory)
+        return real_build(caption, directory)
+
+    monkeypatch.setattr(window._file_dialogs, "build_browse_dialog", build)
+    # Built for real, but not shown: what is asserted is that it was asked for
+    monkeypatch.setattr(window._file_dialogs, "show_browser", lambda _dialog: None)
     shown = commander_dialogs.drive_notice(window, monkeypatch)
 
     window._browse_results_directory_action()

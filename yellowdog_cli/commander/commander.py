@@ -263,6 +263,8 @@ class YellowDogApp(WorkPanel, ComputePanel, ResultsPanel):
         self._help_dialog: HelpDialog | None = None
         # The open file viewers, by absolute path (_display_file())
         self._file_viewers = {}
+        # The open browse dialogs, by absolute directory (_open_file_viewer())
+        self._browse_dialogs = {}
         # The Usage Explorer, once opened; like them it has no parent. The
         # button follows the configuration selection (_follow_config_selection)
         self._usage_explorer = None
@@ -847,11 +849,13 @@ class YellowDogApp(WorkPanel, ComputePanel, ResultsPanel):
             SETTING_WINDOW_GEOMETRY, self.saveGeometry()
         )
         self._discovery.stop()
-        # The file viewers and the Help window have no parent (see
-        # _display_file()), so the window's closing does not close them, and
-        # an open one would keep the application running after it
+        # The file viewers, the browse dialogs and the Help window have no
+        # parent (see _display_file()), so the window's closing does not close
+        # them, and an open one would keep the application running after it
         for viewer in list(self._file_viewers.values()):
             viewer.close()
+        for browser in list(self._browse_dialogs.values()):
+            browser.close()
         if self._help_dialog is not None:
             self._help_dialog.close()
         if self._usage_explorer is not None:

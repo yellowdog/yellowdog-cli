@@ -30,7 +30,7 @@ from PyQt6.QtWidgets import (
 from yellowdog_cli._version import __version__
 from yellowdog_cli.commander.arguments import QuotingError, split_arguments
 from yellowdog_cli.commander.config_discovery import ConfigDiscovery
-from yellowdog_cli.commander.file_dialogs import FileDialogs
+from yellowdog_cli.commander.file_dialogs import BrowseDialog, FileDialogs
 from yellowdog_cli.commander.file_viewer import FileViewer, language_of
 from yellowdog_cli.commander.output_pane import OutputPane
 from yellowdog_cli.commander.selection import path_would_be_globbed
@@ -170,6 +170,7 @@ class WindowBase(QMainWindow):
     _output_font: QFont
     _file_dialogs: FileDialogs
     _file_viewers: dict[str, FileViewer]
+    _browse_dialogs: dict[str, BrowseDialog]
     _usage_explorer: UsageExplorer | None
     _output: OutputPane
     _config_file: str | None
@@ -556,15 +557,32 @@ class WindowBase(QMainWindow):
         """
         Browse a directory using Qt's own file dialog rather than the platform's
         file viewer, so the listing looks and behaves like the file selectors
-        elsewhere in the window. A chosen file is handed to the platform's
-        default application for its type; dismissing the dialog does nothing.
+        elsewhere in the window. The dialog is modeless, one per directory (a
+        second browse of it raises the one open), and stays open as each file
+        opened is handed to the platform's default application for its type.
         """
         if not exists(directory):
             self._output.log(f"Directory '{directory}' does not (yet) exist")
             return
-        file_name = self._file_dialogs.browse(f"Browse '{directory}'", directory)
-        if file_name is None:
+        key = abspath(directory)
+        browser = self._browse_dialogs.get(key)
+        if browser is not None:
+            browser.raise_()
+            browser.activateWindow()
             return
+        browser = self._file_dialogs.build_browse_dialog(
+            f"Browse '{directory}'", directory
+        )
+        browser.file_opened.connect(self._open_browsed_file)
+        self._browse_dialogs[key] = browser
+        browser.finished.connect(lambda *_: self._browse_dialogs.pop(key, None))
+        self._file_dialogs.show_browser(browser)
+
+    def _open_browsed_file(self, file_name: str):
+        """
+        Hand a file opened in a browse dialog to the platform's default
+        application, saying in the output window why it could not be.
+        """
         try:
             self._file_dialogs.open_with_default_application(file_name)
         except OSError as e:  # On Windows, a file with no application for its type
