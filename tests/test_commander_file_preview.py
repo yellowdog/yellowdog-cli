@@ -329,19 +329,31 @@ def pane_splitter(dialog) -> tuple[QSplitter, int]:
 
 def drive_file_dialog(window, monkeypatch, interact) -> dict:
     """
-    Arm whichever file dialog the next _select_file / _save_file / browse call
-    builds, so 'interact' runs inside that dialog's real exec(). Returns a dict
-    that the dialog is recorded in, for assertions after it has closed.
+    Arm whichever file dialog the next select_file / save_file call or browse
+    (_open_file_viewer) builds, so 'interact' runs inside that dialog's real
+    exec(), or, for the modeless browse dialog, once it is really shown, the
+    call returning when it has closed. Returns a dict that the dialog is
+    recorded in, for assertions after it has closed.
     """
     captured: dict = {}
     real_run = window._file_dialogs._run_file_dialog
+    # The class's, not the instance's: a second call in one test would
+    # otherwise take the first call's patch for the real thing, and run the
+    # first interaction on the second dialog
+    real_show = type(window._file_dialogs).show_browser
 
     def run(dialog):
         captured["dialog"] = dialog
         gui_harness.arm_modal(dialog, interact)
         return real_run(dialog)
 
+    def show(dialog):
+        captured["dialog"] = dialog
+        real_show(dialog)
+        gui_harness.run_modeless(dialog, interact)
+
     monkeypatch.setattr(window._file_dialogs, "_run_file_dialog", run)
+    monkeypatch.setattr(window._file_dialogs, "show_browser", show)
     return captured
 
 
@@ -662,7 +674,7 @@ def test_highlighting_a_file_in_the_real_dialog_fills_the_preview(window, tmp_pa
         seen["name"] = pane.name_label.text()
         seen["body"] = pane.text_view.toPlainText()
         seen["visible"] = pane.text_view.isVisible()
-        gui_harness.button_labelled(open_dialog, "Cancel").click()
+        gui_harness.button_labelled(open_dialog, "Close").click()
 
     gui_harness.run_modal(dialog, interact)
 
@@ -682,7 +694,7 @@ def test_the_preview_sits_beside_the_listing_rather_than_over_it(window, tmp_pat
         geometry["view"] = rect_in(view, open_dialog)
         geometry["pane"] = rect_in(pane, open_dialog)
         geometry["pane_visible"] = pane.isVisible()
-        gui_harness.button_labelled(open_dialog, "Cancel").click()
+        gui_harness.button_labelled(open_dialog, "Close").click()
 
     gui_harness.run_modal(dialog, interact)
 
@@ -705,24 +717,22 @@ def test_the_file_the_user_opens_is_handed_to_the_default_application(
         window._file_dialogs, "open_with_default_application", opened.append
     )
 
-    real_build = window._file_dialogs.build_browse_dialog
+    seen = {}
 
-    def build(caption, directory):
-        dialog = real_build(caption, directory)
+    def interact(dialog):
+        highlight(dialog, "task_2.log")
+        press(dialog, "Open")
+        QApplication.processEvents()
+        seen["still_open"] = dialog.isVisible()
+        press(dialog, "Close")
 
-        def interact(open_dialog):
-            highlight(open_dialog, "task_2.log")
-            gui_harness.button_labelled(open_dialog, "Open").click()
-
-        gui_harness.arm_modal(dialog, interact)
-        return dialog
-
-    monkeypatch.setattr(window._file_dialogs, "build_browse_dialog", build)
-
+    drive_file_dialog(window, monkeypatch, interact)
     window._open_file_viewer(str(tmp_path))
 
     # Qt gives '/' separators, which Windows takes as well as its own
     assert [normpath(path) for path in opened] == [normpath(tmp_path / "task_2.log")]
+    # Kept open, so the next result can be opened from it
+    assert seen["still_open"]
 
 
 def test_dismissing_the_dialog_opens_nothing(window, tmp_path, monkeypatch):
@@ -732,23 +742,125 @@ def test_dismissing_the_dialog_opens_nothing(window, tmp_path, monkeypatch):
         window._file_dialogs, "open_with_default_application", opened.append
     )
 
-    real_build = window._file_dialogs.build_browse_dialog
+    def interact(dialog):
+        highlight(dialog, "task_1.log")
+        press(dialog, "Close")
 
-    def build(caption, directory):
-        dialog = real_build(caption, directory)
-
-        def interact(open_dialog):
-            highlight(open_dialog, "task_1.log")
-            gui_harness.button_labelled(open_dialog, "Cancel").click()
-
-        gui_harness.arm_modal(dialog, interact)
-        return dialog
-
-    monkeypatch.setattr(window._file_dialogs, "build_browse_dialog", build)
-
+    drive_file_dialog(window, monkeypatch, interact)
     window._open_file_viewer(str(tmp_path))
 
     assert opened == []
+
+
+# --- The browse dialog is modeless --------------------------------------------
+# Shown, not exec'd: the main window stays usable while results are browsed, and
+# the dialog stays open as each file is opened from it.
+
+
+def test_browsing_leaves_the_main_window_usable(window, tmp_path):
+    window._open_file_viewer(str(tmp_path))
+    browser = window._browse_dialogs[str(tmp_path)]
+    try:
+        # _open_file_viewer has returned with the dialog still up: no nested
+        # loop is holding the window, and the dialog blocks no other window
+        assert browser.isVisible()
+        assert not browser.isModal()
+        assert browser.parent() is None
+    finally:
+        browser.close()
+
+
+def test_browsing_a_directory_again_raises_the_dialog_open_on_it(
+    window, tmp_path, monkeypatch
+):
+    window._open_file_viewer(str(tmp_path))
+    browser = window._browse_dialogs[str(tmp_path)]
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("a second browse dialog was built for one directory")
+
+    monkeypatch.setattr(window._file_dialogs, "build_browse_dialog", refuse)
+    try:
+        window._open_file_viewer(str(tmp_path))
+        assert window._browse_dialogs == {str(tmp_path): browser}
+    finally:
+        browser.close()
+
+
+def test_a_closed_browse_dialog_is_forgotten(window, tmp_path):
+    window._open_file_viewer(str(tmp_path))
+    window._browse_dialogs[str(tmp_path)].close()
+
+    assert window._browse_dialogs == {}
+
+
+def test_quitting_closes_an_open_browse_dialog(window, tmp_path):
+    window._open_file_viewer(str(tmp_path))
+    browser = window._browse_dialogs[str(tmp_path)]
+    closed: list[int] = []
+    browser.finished.connect(closed.append)
+
+    window.shutdown()
+
+    # Parentless, so nothing else would close it, and it would keep the
+    # application running after the main window had gone
+    assert closed, "the browse dialog was left open at shutdown"
+
+
+def test_open_on_a_directory_goes_into_it_and_opens_nothing(
+    window, tmp_path, monkeypatch
+):
+    (tmp_path / "task_1").mkdir()
+    opened: list[str] = []
+    monkeypatch.setattr(
+        window._file_dialogs, "open_with_default_application", opened.append
+    )
+    seen = {}
+
+    def interact(dialog):
+        highlight(dialog, "task_1")
+        press(dialog, "Open")
+        QApplication.processEvents()
+        seen["directory"] = realpath(dialog.directory().absolutePath())
+        seen["still_open"] = dialog.isVisible()
+        press(dialog, "Close")
+
+    drive_file_dialog(window, monkeypatch, interact)
+    window._open_file_viewer(str(tmp_path))
+
+    assert opened == []
+    assert seen["directory"] == realpath(str(tmp_path / "task_1"))
+    assert seen["still_open"]
+
+
+def test_a_file_that_cannot_be_opened_is_logged_and_the_dialog_stays_open(
+    window, tmp_path, monkeypatch
+):
+    # On Windows, a file with no application for its type raises OSError, which
+    # escaping the slot would abort the application
+    (tmp_path / "task_1.log").write_text("Task started\n")
+
+    def no_application(path):
+        raise OSError("No application is associated with the specified file")
+
+    monkeypatch.setattr(
+        window._file_dialogs, "open_with_default_application", no_application
+    )
+    seen = {}
+
+    def interact(dialog):
+        highlight(dialog, "task_1.log")
+        press(dialog, "Open")
+        QApplication.processEvents()
+        seen["still_open"] = dialog.isVisible()
+        press(dialog, "Close")
+
+    drive_file_dialog(window, monkeypatch, interact)
+    window._open_file_viewer(str(tmp_path))
+
+    assert seen["still_open"]
+    assert "Cannot open '" in window.log_output.toPlainText()
+    assert "No application is associated" in window.log_output.toPlainText()
 
 
 def test_a_directory_that_does_not_exist_is_reported_and_no_dialog_opens(
@@ -847,10 +959,10 @@ def test_the_browse_dialog_still_says_open(window, tmp_path, monkeypatch):
             button.text().replace("&", "")
             for button in dialog.findChildren(QPushButton)
         ]
-        press(dialog, "Cancel")
+        press(dialog, "Close")
 
     drive_file_dialog(window, monkeypatch, interact)
-    window._file_dialogs.browse("Browse", str(tmp_path))
+    window._open_file_viewer(str(tmp_path))
 
     assert "Open" in labels["buttons"]
 
@@ -1067,7 +1179,7 @@ def test_a_nested_file_is_reachable_without_leaving_the_directory(
         view = listing_view(dialog)
         seen["row_height"] = view.visualRect(index).height()
         seen["directory"] = Path(dialog.directory().absolutePath())
-        press(dialog, "Cancel")
+        press(dialog, "Close")
 
     drive_file_dialog(window, monkeypatch, interact)
     window._open_file_viewer(str(tmp_path))
@@ -1120,7 +1232,7 @@ def expanded_level(window, monkeypatch, root: Path, group: Path, names: list[str
         view = listing_view(dialog)
         expand_to(dialog, group / names[0])
         seen["names"] = listed_names(view, group, len(names))
-        press(dialog, "Cancel")
+        press(dialog, "Close")
 
     drive_file_dialog(window, monkeypatch, interact)
     window._open_file_viewer(str(root))
@@ -1197,7 +1309,7 @@ def test_the_directory_the_dialog_opens_at_is_still_in_order(
         seen["names"] = listed_names(
             listing_view(dialog), tmp_path, len(NUMBERED_TASKS)
         )
-        press(dialog, "Cancel")
+        press(dialog, "Close")
 
     drive_file_dialog(window, monkeypatch, interact)
     window._open_file_viewer(str(tmp_path))
@@ -1221,6 +1333,7 @@ def test_a_file_inside_an_expanded_directory_is_opened_by_its_full_path(
         listing_view(dialog).setCurrentIndex(index)
         QApplication.processEvents()
         press(dialog, "Open")
+        press(dialog, "Close")
 
     drive_file_dialog(window, monkeypatch, interact)
     window._open_file_viewer(str(tmp_path))
@@ -1244,7 +1357,7 @@ def test_the_view_mode_the_user_switches_to_is_used_by_the_next_dialog(
     def reopen(dialog):
         reopened["mode"] = dialog.viewMode()
         reopened["view"] = listing_view(dialog).objectName()
-        press(dialog, "Cancel")
+        press(dialog, "Close")
 
     drive_file_dialog(window, monkeypatch, switch)
     window._file_dialogs.select_file(caption="Pick", directory=str(tmp_path))
@@ -1350,7 +1463,7 @@ def test_the_sidebar_width_the_user_drags_to_is_used_by_the_next_dialog(
 
     def reopen(dialog):
         reopened["sidebar"] = sidebar_width(dialog)
-        press(dialog, "Cancel")
+        press(dialog, "Close")
 
     drive_file_dialog(window, monkeypatch, drag)
     window._file_dialogs.select_file(caption="Pick", directory=str(tmp_path))
@@ -1448,7 +1561,7 @@ def test_the_width_the_user_drags_the_pane_to_is_used_by_the_next_dialog(
     def reopen(dialog):
         splitter, index = pane_splitter(dialog)
         reopened["width"] = splitter.sizes()[index]
-        press(dialog, "Cancel")
+        press(dialog, "Close")
 
     drive_file_dialog(window, monkeypatch, drag)
     window._file_dialogs.select_file(caption="Pick", directory=str(tmp_path))
@@ -1478,11 +1591,10 @@ def test_the_browse_dialog_offers_the_platform_file_viewer(
         window, monkeypatch, lambda dialog: press(dialog, NATIVE_VIEWER_BUTTON_TEXT)
     )
 
-    chosen = window._file_dialogs.browse("Browse", str(tmp_path))
+    window._open_file_viewer(str(tmp_path))
 
+    # Switching hands over the directory alone; it does not also open a file
     assert [realpath(path) for path in handed] == [realpath(str(tmp_path))]
-    # Switching hands over; it does not also report a file the user never picked.
-    assert chosen is None
 
 
 def test_the_platform_viewer_is_given_the_directory_on_screen(
@@ -1501,7 +1613,7 @@ def test_the_platform_viewer_is_given_the_directory_on_screen(
         press(dialog, NATIVE_VIEWER_BUTTON_TEXT)
 
     drive_file_dialog(window, monkeypatch, interact)
-    window._file_dialogs.browse("Browse", str(tmp_path))
+    window._open_file_viewer(str(tmp_path))
 
     assert [realpath(path) for path in handed] == [realpath(str(tmp_path / "task_1"))]
 
@@ -1523,10 +1635,10 @@ def test_the_platform_viewer_button_does_not_steal_the_default(
         assert dialog.focusWidget() is not None
         default = gui_harness.default_button(dialog)
         seen["default"] = None if default is None else default.text().replace("&", "")
-        press(dialog, "Cancel")
+        press(dialog, "Close")
 
     drive_file_dialog(window, monkeypatch, interact)
-    window._file_dialogs.browse("Browse", str(tmp_path))
+    window._open_file_viewer(str(tmp_path))
 
     assert seen["default"] == "Open"
 
@@ -1563,10 +1675,10 @@ def test_the_platform_viewer_button_comes_ahead_of_the_accept_button(
         for button in box.buttons():
             label = button.text().replace("&", "")
             corners[label] = button.mapTo(dialog, button.rect().topLeft())
-        press(dialog, "Cancel")
+        press(dialog, "Close")
 
     drive_file_dialog(window, monkeypatch, interact)
-    window._file_dialogs.browse("Browse", str(tmp_path))
+    window._open_file_viewer(str(tmp_path))
 
     finder, accept = corners[NATIVE_VIEWER_BUTTON_TEXT], corners["Open"]
     assert finder.y() < accept.y(), "the button trails the dialog's own answers"
@@ -1592,10 +1704,10 @@ def test_the_platform_viewer_button_is_first_in_the_button_box(
         order["index"] = layout.indexOf(button)
         # Still a proper member of the box, with its role: only its position moved.
         order["role"] = box.buttonRole(button)
-        press(dialog, "Cancel")
+        press(dialog, "Close")
 
     drive_file_dialog(window, monkeypatch, interact)
-    window._file_dialogs.browse("Browse", str(tmp_path))
+    window._open_file_viewer(str(tmp_path))
 
     assert order["index"] == 0
     assert order["role"] == QDialogButtonBox.ButtonRole.ActionRole

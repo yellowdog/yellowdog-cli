@@ -33,7 +33,7 @@ import qt_guard
 # order the module's imports happen to be sorted into.
 qt_guard.require_qt()
 
-from PyQt6.QtCore import QTimer
+from PyQt6.QtCore import QEventLoop, QTimer
 from PyQt6.QtWidgets import QDialog, QListWidget, QPushButton, QWidget
 
 # Generous enough not to trip on a slow CI node, short enough that a genuine hang
@@ -179,21 +179,46 @@ def run_modal(
 
     record = _install(dialog, interact, watchdog_ms)
     result = dialog.exec()
+    _raise_for(record)
+    return result
 
+
+def run_modeless(
+    dialog: QDialog, interact, watchdog_ms: int = MODAL_WATCHDOG_MS
+) -> None:
+    """
+    Interact with a dialog the code under test has shown modelessly (show(),
+    not exec()), and wait in an event loop of the test's own until it closes,
+    so the test reads the outcome after it as it would after a modal run.
+    Watchdogged in the same way: a dialog the interaction leaves open is
+    rejected and reported as hung.
+    """
+    record = _install(dialog, interact, watchdog_ms)
+    loop = QEventLoop()
+    dialog.finished.connect(loop.quit)
+    loop.exec()
+    _raise_for(record)
+
+
+def _raise_for(record: dict) -> None:
+    """
+    Re-raise what a run's interaction hit, or report its hang or its never
+    running. By the record's title, since a dialog deleted on close cannot be
+    asked for its own.
+    """
     if record["error"] is not None:
         raise record["error"]
     if record["hung"]:
         raise DialogHung(
-            f"{dialog.windowTitle()!r} did not close after the interaction; the"
+            f"{record['title']!r} did not close after the interaction; the"
             f" watchdog rejected it. Usually the button box is not connected to"
             f" accept/reject, so clicking does nothing."
         )
     if not record["ran"]:
         raise AssertionError(
-            f"the interaction for {dialog.windowTitle()!r} never ran — exec()"
-            f" returned before the queued callback was delivered"
+            f"the interaction for {record['title']!r} never ran — the dialog"
+            f" closed before the queued callback was delivered"
         )
-    return result
 
 
 def shown(widget: QWidget, width: int | None = None) -> QWidget:

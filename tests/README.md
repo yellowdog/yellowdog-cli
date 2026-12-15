@@ -296,7 +296,7 @@ These are supported by four non-test modules and by fixtures in the root `confte
 
 | File | Role |
 |---|---|
-| `gui_harness.py` | Generic Qt helpers: run or arm a dialog so an interaction lands inside its real modal loop, watchdogged; count visible rows; find buttons |
+| `gui_harness.py` | Generic Qt helpers: run or arm a dialog so an interaction lands inside its real modal loop, or interact with one shown modelessly and wait for it to close (`run_modeless()`), watchdogged; count visible rows; find buttons |
 | `commander_dialogs.py` | Drivers for Commander's own confirmation, chooser, single-choice chooser, Resize dialog, process chooser and notice, for the cases where production builds and execs the dialog; `NOTHING` leaves a dialog to close itself, for a key it acts on after a delay |
 | `qt_guard.py` | `require_qt()` — the module-level skip, used instead of `pytest.importorskip` so that PyQt6-present-but-unusable skips rather than errors |
 | `mcp_guard.py` | `require_mcp()` — the same module-level skip for `test_mcp_server.py`, when the `mcp` extra is not installed or cannot be imported |

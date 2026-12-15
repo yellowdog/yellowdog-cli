@@ -6,7 +6,7 @@ store the dialogs' preferences are kept in.
 
 import re
 from codecs import getincrementaldecoder
-from os.path import basename, dirname, exists, getsize, isdir, join
+from os.path import basename, dirname, exists, getsize, isdir, isfile, join
 from shlex import quote
 from typing import cast
 
@@ -18,6 +18,7 @@ from PyQt6.QtCore import (
     QSize,
     QSortFilterProxyModel,
     Qt,
+    pyqtSignal,
 )
 from PyQt6.QtGui import QFont, QImage, QImageReader, QPixmap
 from PyQt6.QtWidgets import (
@@ -476,6 +477,24 @@ NATIVE_VIEWER_BUTTON_TEXT = (
 )
 
 
+class BrowseDialog(QFileDialog):
+    """
+    The browse dialog: Qt's file dialog, kept open when a file is opened, so
+    the user can open one result after another. Accepting a file emits
+    'file_opened' with its path instead of closing; accepting a directory
+    (Open, Return or a double-click on it) is Qt's own, which goes into it.
+    """
+
+    file_opened = pyqtSignal(str)
+
+    def accept(self):
+        selected = self.selectedFiles()
+        if selected and isfile(selected[0]):
+            self.file_opened.emit(selected[0])
+            return
+        super().accept()
+
+
 def _in_last_save_directory(suggested: str) -> str:
     """
     'suggested' (a directory, or a file to suggest) moved into the directory
@@ -492,8 +511,8 @@ class FileDialogs:
     Commander's file dialogs: Qt's own, non-native, each with the names-only
     listing and the preferences the user last left one with, and — for the ones
     that read an existing file — a preview pane. The window asks for a file to
-    select, a file to save to, or a directory to browse, and is handed back a
-    path or None.
+    select or a file to save to, and is handed back a path or None; or for a
+    directory to browse, in a modeless dialog it is handed to wire and show.
 
     Owns the one dialog preference that is kept for the session only, the
     preview pane's width; the others are in dialog_settings(), which is called
@@ -502,7 +521,9 @@ class FileDialogs:
     """
 
     def __init__(self, parent: QWidget, font: QFont):
-        self._parent = parent  # every dialog's parent; see _run_file_dialog
+        # Every dialog's parent but the browser's (build_browse_dialog()); see
+        # _run_file_dialog
+        self._parent = parent
         self._font = font  # the preview's text, in the output window's font
         # The width of the preview pane, for the session: set it once by
         # dragging, and every later dialog opens at that width.
@@ -568,31 +589,43 @@ class FileDialogs:
             _last_save_directory = dirname(path)
         return path
 
-    def browse(self, caption: str, directory: str) -> str | None:
-        """
-        Browse 'directory' and return the file the user opened, or None if the
-        dialog was dismissed.
-        """
-        return self._run_file_dialog(self.build_browse_dialog(caption, directory))
-
-    def build_browse_dialog(self, caption: str, directory: str) -> QFileDialog:
+    def build_browse_dialog(self, caption: str, directory: str) -> BrowseDialog:
         """
         Build (but do not show) the read-only browse dialog: Qt's own file
-        dialog rooted at 'directory', previewing whatever is highlighted.
+        dialog rooted at 'directory', previewing whatever is highlighted, its
+        Open emitting 'file_opened' and leaving it open (BrowseDialog), so its
+        other button is Close rather than Cancel: there is nothing to cancel.
 
         Read-only because this is a viewer, not a file manager: Qt's dialog
         otherwise offers renaming, deleting and creating folders inside the
         results directory, none of which is what the button promises.
+
+        No parent, unlike the other dialogs, because it is modeless and kept
+        open for reference: on Windows and Linux a window with a parent is kept
+        above it, as the file viewers' comment in _display_file() says, so the
+        window holding it closes it at shutdown instead.
         """
-        dialog = QFileDialog(self._parent, caption, directory)
+        dialog = BrowseDialog(None, caption, directory)
         dialog.setOption(QFileDialog.Option.DontUseNativeDialog, True)
         dialog.setOption(QFileDialog.Option.ReadOnly, True)
         dialog.setFileMode(QFileDialog.FileMode.ExistingFile)
         dialog.setLabelText(QFileDialog.DialogLabel.Accept, "Open")
+        dialog.setLabelText(QFileDialog.DialogLabel.Reject, "Close")
         self._add_preview_pane(dialog)
         self._apply_dialog_preferences(dialog)
         self._add_platform_viewer_button(dialog)
         return dialog
+
+    @staticmethod
+    def show_browser(dialog: BrowseDialog):
+        """
+        Show a browse dialog modelessly, deleted when it closes, and bring it to
+        the front. The seam a test replaces to interact with it.
+        """
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
 
     @staticmethod
     def open_with_default_application(path: str):
@@ -607,8 +640,9 @@ class FileDialogs:
     def _run_file_dialog(dialog: QFileDialog) -> str | None:
         """
         Run a file dialog and return the single path chosen, or None if it was
-        dismissed. Shared by browsing, selecting and saving, which differ in how
-        the dialog is set up and not at all in how it is run.
+        dismissed. Shared by selecting and saving, which differ in how the
+        dialog is set up and not at all in how it is run; browsing is modeless
+        (show_browser()).
         """
         try:
             if dialog.exec() != QDialog.DialogCode.Accepted.value:
@@ -850,8 +884,8 @@ class FileDialogs:
         ActionRole so Qt does not read the click as accepting or rejecting, and
         autoDefault off so Return still means Open — an autoDefault button that
         gains focus takes the default role from the accept button. The handler
-        rejects explicitly, which is what makes _run_file_dialog report no chosen
-        file: switching to the viewer is not picking something to open.
+        rejects explicitly: switching to the viewer is not picking something to
+        open.
         """
         button_box = dialog.findChild(QDialogButtonBox)
         if button_box is None:
