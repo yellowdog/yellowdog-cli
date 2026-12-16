@@ -1068,6 +1068,54 @@ class TestFishScript:
 # passed to a program; the Windows workflow (.github/workflows) runs both
 POWERSHELLS = [shell for shell in ("pwsh", "powershell") if shutil.which(shell)]
 
+POWERSHELL_ATTEMPTS = 3
+
+
+def _run_powershell(powershell: str, *args: str, cwd) -> str:
+    """
+    PowerShell's output, run again if a signal killed it (a negative return
+    code): on GitHub's macOS runners, 'pwsh' itself crashes now and then with
+    a segmentation fault. Any other failure, or a crash every time, fails.
+    """
+    for _ in range(POWERSHELL_ATTEMPTS):
+        result = subprocess.run(
+            [powershell, "-NoProfile", "-NonInteractive", *args],
+            capture_output=True,
+            text=True,
+            cwd=cwd,
+            timeout=60,
+        )
+        if result.returncode >= 0:
+            break
+    assert result.returncode == 0, result.stdout + result.stderr
+    return result.stdout
+
+
+class TestRunPowerShell:
+    @pytest.mark.parametrize(
+        "returncodes, runs, passes",
+        [
+            ([0], 1, True),
+            ([-11, 0], 2, True),
+            # The script's own failure is never run again
+            ([1, 0], 1, False),
+            ([-11, 1, 0], 2, False),
+            ([-11] * POWERSHELL_ATTEMPTS, POWERSHELL_ATTEMPTS, False),
+        ],
+    )
+    def test_only_a_crash_is_run_again(
+        self, monkeypatch, tmp_path, returncodes, runs, passes
+    ):
+        results = [subprocess.CompletedProcess([], c, "out", "") for c in returncodes]
+        remaining = iter(results)
+        monkeypatch.setattr(subprocess, "run", lambda *_, **__: next(remaining))
+        if passes:
+            assert _run_powershell("pwsh", cwd=tmp_path) == "out"
+        else:
+            with pytest.raises(AssertionError):
+                _run_powershell("pwsh", cwd=tmp_path)
+        assert len(results) - len(list(remaining)) == runs
+
 
 @pytest.mark.skipif(not POWERSHELLS, reason="needs PowerShell (pwsh or powershell)")
 @pytest.mark.parametrize("powershell", POWERSHELLS)
@@ -1083,12 +1131,7 @@ class TestPowerShellScript:
             f"ParseFile('{stub}', [ref]$null, [ref]$errors) | Out-Null;"
             " if ($errors) { $errors; exit 1 }"
         )
-        result = subprocess.run(
-            [powershell, "-NoProfile", "-Command", check],
-            capture_output=True,
-            text=True,
-        )
-        assert result.returncode == 0, result.stdout + result.stderr
+        _run_powershell(powershell, "-Command", check, cwd=tmp_path)
 
     @pytest.mark.parametrize("names", [False, True])
     def test_the_script_completes(self, tmp_path, powershell, names):
@@ -1129,15 +1172,8 @@ class TestPowerShellScript:
         )
         path = tmp_path / "check.ps1"
         path.write_text(script, encoding="utf-8")
-        result = subprocess.run(
-            [powershell, "-NoProfile", "-NonInteractive", "-File", str(path)],
-            capture_output=True,
-            text=True,
-            cwd=tmp_path,
-            timeout=60,
-        )
-        assert result.returncode == 0, result.stdout + result.stderr
-        assert result.stdout.splitlines() == [
+        output = _run_powershell(powershell, "-File", str(path), cwd=tmp_path)
+        assert output.splitlines() == [
             "[yd wr s]",
             "submit\tSubmit a Work Requirement",
             "start\tStart held (paused) Work Requirements",
