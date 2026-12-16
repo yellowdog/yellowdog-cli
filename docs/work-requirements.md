@@ -409,6 +409,17 @@ A retry policy says how many times a failed Task is retried, and on which errors
 }
 ```
 
+The same policy in `config.toml` applies to every Task Group that does not set a `retryPolicy` of its own:
+
+```toml
+[workRequirement.retryPolicy]
+    maxRetries = 3
+    retryErrors.includes = [
+        { errorTypes = { includes = ["NODE_LOST", "NODE_PREEMPTED"] } },
+        { processExitCodes = { includes = [143] } },
+    ]
+```
+
 `retryErrors` is optional: without it, every Task error is retried. `maxRetries` must be `0` or more. It defaults to `0`, which defines the policy but retries nothing.
 
 A Task can tell which attempt it is from the `YD_RETRY_NUMBER` environment variable, which the YellowDog Agent sets: `0` for its first run, `1` for its first retry, and so on. A Task can use it, for example, to resume from a checkpoint rather than start again.
@@ -437,6 +448,24 @@ When a Task's retries are used up, or its error is not one `retryPolicy.retryErr
   }
 }
 ```
+
+The same policy in `config.toml`, with a table for each destination:
+
+```toml
+[[workRequirement.failurePolicy.resubmissionDestinations]]
+    destinationTaskGroup = "on-demand-tg"
+    resubmitErrors.includes = [
+        { errorTypes = { includes = ["NODE_LOST", "NODE_PREEMPTED"] } },
+    ]
+
+[[workRequirement.failurePolicy.resubmissionDestinations]]
+    destinationTaskGroup = "high-memory-tg"
+    resubmitErrors.includes = [
+        { processExitCodes = { includes = [137] } },
+    ]
+```
+
+The destination Task Groups themselves are defined in the Work Requirement specification. They inherit a policy set in `config.toml` too, so give each one `"failurePolicy": null` to clear it.
 
 Destinations are evaluated **in order**, and the first matching entry wins. An entry without `resubmitErrors` matches every error.
 

@@ -187,8 +187,8 @@
     # ]
 
     # Retry policy for errored tasks, in place of maximumTaskRetries and
-    # retryableErrors (which it cannot be combined with). 'maxRetries' is
-    # required; 'retryErrors' is optional (all errors are retried if omitted).
+    # retryableErrors (which it cannot be combined with). 'maxRetries' defaults
+    # to 0 (no retries); all errors are retried if 'retryErrors' is omitted.
     # Optional
     # retryPolicy = {maxRetries = 3, retryErrors = {includes = [
     #     {errorTypes = {includes = ["NODE_LOST", "NODE_PREEMPTED"]}}
