@@ -620,7 +620,7 @@ yd task abort [options] [<target> ...]
 
 With no arguments, the user interactively selects the Work Requirements to target, and then which Tasks within those Work Requirements to abort.
 
-Aborting a Task sends `SIGTERM` to the Task's subprocess, giving it an opportunity to clean up. The Task is then reported as `FAILED`. If the Task Type has an `abort` clause configured in the Agent's `application.yaml`, that script takes over abort handling entirely.
+Aborting a Task sends `SIGTERM` to the Task's subprocess, giving it an opportunity to clean up. The Task then ends as `ABORTED`, and is not retried, whatever its Task Group's `retryPolicy`. If the Task Type has an `abort` clause configured in the Agent's `application.yaml`, that script takes over abort handling entirely.
 
 The namespace and tag (configured, or given with `--namespace`/`-n` and `--tag`/`-t`) are used to identify which Work Requirements to list for selection. Alternatively, targets can be supplied as positional arguments, each of which can be:
 
