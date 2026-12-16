@@ -7,7 +7,7 @@
 // Resubmission flow under test (failurePolicy destinations are evaluated
 // in order; the first matching entry wins):
 //
-//   spot-attempt ──(ALLOCATION_LOST persists after retries)──> on-demand-fallback
+//   spot-attempt ──(node lost/preempted after retries)───────> on-demand-fallback
 //                └─(OOM kill, exit 137)─────────────────────> high-memory
 //   on-demand-fallback ──(any non-permanent error exhausted)─> dead-letter
 //   high-memory ───────(FAILED and exit 137)────────────────> dead-letter
@@ -22,9 +22,9 @@
 //   * catch-all destination (no resubmitErrors)                    — on-demand-fallback
 //   * AND-within-one-selector (statusesAtFailure + processExitCodes) — high-memory
 //
-// NOTE: ALLOCATION_LOST is a platform preemption event and cannot be forced
-// from a bash exit code. The ALLOCATION_LOST branches are real, but to
-// observe them you need an actual spot preemption; the tasks below drive the
+// NOTE: NODE_LOST and NODE_PREEMPTED are platform events and cannot be forced
+// from a bash exit code. Those branches are real, but to observe them you
+// need an actual spot preemption or a lost node; the tasks below drive the
 // exit-code branches (137 / 143 / 2 / 1), which are fully deterministic.
 
 // --- Selection helpers -----------------------------------------------------
@@ -58,11 +58,11 @@ local exitWith(name, message, code) =
       instancePricingPreference: 'SPOT_ONLY',
       retryPolicy: {
         maxRetries: 3,
-        // Only retry transient preemptions (ALLOCATION_LOST) and SIGTERM
+        // Only retry lost or preempted nodes and SIGTERM
         // (143). Real application failures skip retry and hit failurePolicy.
         retryErrors: {
           includes: [
-            byErrorTypes(['ALLOCATION_LOST']),
+            byErrorTypes(['NODE_LOST', 'NODE_PREEMPTED']),
             byExitCodes([143]),
           ],
         },
@@ -72,7 +72,7 @@ local exitWith(name, message, code) =
           // Continued preemption -> guaranteed on-demand capacity.
           {
             destinationTaskGroup: 'on-demand-fallback',
-            resubmitErrors: { includes: [byErrorTypes(['ALLOCATION_LOST'])] },
+            resubmitErrors: { includes: [byErrorTypes(['NODE_LOST', 'NODE_PREEMPTED'])] },
           },
           // OOM kill (exit 137) -> larger-memory group.
           {
